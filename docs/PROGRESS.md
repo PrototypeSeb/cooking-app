@@ -4,12 +4,14 @@
 
 ### Shipped
 
-**Repo.** `git init` done. First commit is staged next — **blocked on the
-GitHub remote URL**, which wasn't provided (the repo already exists per the
-brief, but `gh` isn't installed in this environment, so it can't be
-discovered or created headlessly). `.env`, `data/notion-export/`, and
-`data/images-raw/` are confirmed absent from `git status` before every
-commit in this phase — verified by hand each time, not assumed.
+**Repo.** Committed and pushed to `https://github.com/PrototypeSeb/cooking-app`.
+The remote had a pre-existing GitHub-generated placeholder commit (a
+one-line `README.md`); rebased Phase 0's commit on top rather than force-
+pushing over it, keeping the real README. `.env`, `workers/api/.dev.vars`,
+`data/notion-export/`, and `data/images-raw/` were confirmed absent from
+`git status` before every commit in this phase, and the actual token/
+passcode values were grepped for in the committed diff before pushing —
+verified by hand each time, not assumed.
 
 **Scaffold.** Vite + React + TS + Tailwind v4 (`@tailwindcss/vite`), Vitest +
 Testing Library wired to `npm run test`. `manifest.json` declares
@@ -27,15 +29,16 @@ Phase 2 per the roadmap; Phase 0 only needed the manifest + installability.
 - Worker `cooking-app-api` — code written and tested via `wrangler dev
   --local`, never deployed. Bindings: `DB` (D1), `IMAGES` (R2),
   `APP_PASSCODE` (secret, local `.dev.vars` only — gitignored).
-- R2 bucket `cooking-app-images` — **not created.** The account returns
-  `[code: 10042] Please enable R2 through the Cloudflare Dashboard` — a
-  one-time manual enable only the account owner can click. Everything that
-  depends on R2 (the nightly backup, the restore proof) was built and
-  proven against Wrangler's **local** R2 emulation instead, which doesn't
-  require the real bucket to exist. Once R2 is enabled, next session should
-  run `wrangler r2 bucket create cooking-app-images` and re-run
-  `npm run backup:restore -- --remote` once there's real remote data worth
-  backing up.
+- R2 bucket `cooking-app-images` — created, after the user enabled R2 on
+  the account (a one-time manual dashboard step only the account owner
+  could do). Everything that depends on R2 (the nightly backup, the
+  restore proof) was built and proven against Wrangler's **local** R2
+  emulation first, before the real bucket existed — the bucket itself is
+  currently empty; nothing's been pushed to it remotely yet since this
+  session never deployed the Worker. Next session that touches remote
+  data should re-run `npm run backup:restore -- --remote` once there's
+  real remote D1 data worth backing up, to prove the same thing against
+  the real bucket, not just local emulation.
 
 **D1 schema** (`workers/api/migrations/0001_initial_schema.sql`) — all 15
 tables from PRD §5.2, including the four `recipe_steps` timeline fields
@@ -144,16 +147,6 @@ theoretical — it was actually broken on purpose and actually recovered.
   reconciliation, ingredient linking) — Phase 1 work, per explicit
   confirmation this session. The raw loader above is scaffolding for the
   restore proof only, not a shortcut version of this.
-
-### Blocked — needs the user
-
-1. **GitHub remote URL** — not yet provided. First commit is staged and
-   ready; nothing has been pushed anywhere.
-2. **R2 not enabled on the Cloudflare account** — needs a one-time manual
-   click in the dashboard (R2 → Enable R2). Once done: create the
-   `cooking-app-images` bucket, then this phase's exit criterion ("restore
-   proven") should be re-run once against the real remote bucket, not just
-   local emulation, before fully trusting it in production.
 
 ### What Phase 1 needs to know
 
