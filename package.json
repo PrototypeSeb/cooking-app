@@ -1,0 +1,41 @@
+{
+  "name": "cooking-app",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "lint": "oxlint",
+    "typecheck:scripts": "tsc --noEmit -p tsconfig.scripts.json",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "deploy": "vite build && wrangler pages deploy dist --project-name=cooking-app",
+    "db:migrate": "wrangler d1 migrations apply cooking-app-db --local --config workers/api/wrangler.jsonc",
+    "db:migrate:remote": "wrangler d1 migrations apply cooking-app-db --remote --config workers/api/wrangler.jsonc",
+    "db:seed": "node --env-file=.env scripts/seed-raw.ts",
+    "extract": "node --env-file=.env scripts/extract.ts",
+    "backup:restore": "node --env-file=.env scripts/restore.ts"
+  },
+  "dependencies": {
+    "react": "^19.2.8",
+    "react-dom": "^19.2.8"
+  },
+  "devDependencies": {
+    "@notionhq/client": "^5.24.0",
+    "@tailwindcss/vite": "^4.3.3",
+    "@testing-library/jest-dom": "^7.0.0",
+    "@testing-library/react": "^16.3.2",
+    "@types/node": "^24.13.3",
+    "@types/react": "^19.2.17",
+    "@types/react-dom": "^19.2.3",
+    "@vitejs/plugin-react": "^6.0.4",
+    "jsdom": "^30.0.1",
+    "oxlint": "^1.75.0",
+    "tailwindcss": "^4.3.3",
+    "typescript": "~6.0.2",
+    "vite": "^8.2.0",
+    "vitest": "^4.1.10",
+    "wrangler": "^4.119.0"
+  }
+}

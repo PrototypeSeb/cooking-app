@@ -1,0 +1,30 @@
+# Secrets — never commit
+.env
+.env.*
+!.env.example
+*.token
+.dev.vars
+.dev.vars.*
+
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+dist-ssr/
+.wrangler/
+*.local
+
+# Logs
+logs
+*.log
+
+# Extracted Notion data — large, regenerable, may contain private notes
+data/notion-export/
+data/images-raw/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

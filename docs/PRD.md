@@ -1,0 +1,816 @@
+# Cooking App — Product Requirements Document
+
+**Version:** 1.0
+**Date:** 2026-08-06
+**Owner:** Sebastian Moronta
+**Status:** Draft for build. Data audit verified against live Notion on 2026-08-06.
+**Build vehicle:** Claude Code
+
+---
+
+## 1. Summary
+
+Replace the Notion Cooking system with a standalone, mobile-first web app that Sebastian and Maizah use to plan meals, generate store-routed grocery lists, and cook. The app absorbs 193 meals, 39 batch-prep components, and 389 ingredients from Notion, then retires Notion for cooking entirely.
+
+The north star for visual design and interaction quality is **Cook Well** (cookwell.com). The north star for *scope* is deliberately narrower: this app does the five things the household actually does, extremely well, rather than everything a commercial recipe app does.
+
+### Why build instead of buy
+
+Cook Well costs ~$10/month and does most of this. The case for building is **not** the $120/year. It is that four of the six features that define this household's cooking — five-store grocery routing, batch-prep components as tracked pantry inventory, dietary hard-constraints, and a guided pick flow tuned to leftovers and effort level — do not exist in any commercial app and never will. Those are the reason to own the codebase.
+
+**The honest cost:** Sebastian becomes the on-call maintainer of the system his wife depends on for dinner. There is no support ticket when it breaks on a Saturday. This PRD therefore weights boring reliability above feature richness, and mandates a fallback period (§9.4) before Notion is retired.
+
+---
+
+## 2. Goals & non-goals
+
+### 2.1 Goals
+
+| # | Goal | Success looks like |
+|---|---|---|
+| G1 | Kill planning friction | Saturday planning ritual completes in under 15 minutes on a phone or iPad, start to finished grocery list |
+| G2 | Trustworthy grocery lists | The list is correct without a preceding manual pantry audit; Sebastian stops double-checking it |
+| G3 | Two-person access | Maizah uses the app unprompted, on her own phone, without asking how it works |
+| G4 | Escape Notion | Cooking-related Notion usage drops to zero within 30 days of launch |
+| G5 | Own the roadmap | Any new feature is a Claude Code session, not a feature request to a vendor |
+| G6 | Effectively free | ≤ $15/year all-in, indefinitely |
+
+### 2.2 Non-goals for v1
+
+Explicitly out of scope. Each may return later; none blocks launch.
+
+- **Nutrition and macro tracking.** Deferred repeatedly in Notion, still deferred.
+- **Cost tracking / price per meal.**
+- **Native App Store apps.** Installable PWA only (§8.3).
+- **Full bidirectional offline sync with conflict resolution.** Offline *shopping* is a P0 hard requirement (§8.4) — but two people editing the same list simultaneously while both offline is out of scope.
+- **Voice capture pipeline.** The Notion-era "speak → structured entry" ambition. Post-launch.
+- **Sharing, social, or publishing recipes.**
+- **Multi-household / accounts system.** Two hardcoded users.
+
+---
+
+## 3. Users & context
+
+**Sebastian** — owner-operator and sole developer. Intuitive, concept-driven cook who improvises and does not measure. Enjoys cooking; hates planning and list-building. Drives the Saturday ritual.
+
+**Maizah** — active participant in *deciding* what gets cooked, but found Notion unintuitive and never used it hands-on. **v1 success is materially defined by whether she uses this app herself.** Every screen must survive the test of someone who has not read a manual.
+
+**Household facts that constrain the product:**
+
+- 3–5 dinners cooked per week; lunches informal; occasional Sunday batch prep
+- Shopping spans **five stores with deliberate lanes**: Food Lion (catch-all/quality), GMart (Asian, ~40 min away), Aldi (cost), Compare Foods (Latin), Sam's Club (bulk)
+- A Blackstone flat-top is in active rotation and changes what's cookable on a given night
+- **Hard dietary rules:** no peanuts, ever. Pork only in solo lunch portions. Shrimp minimal.
+- Planning is desktop/iPad-anchored (sit-down Saturday session). Shopping and cooking are phone moments.
+
+---
+
+## 4. Migration reality — the audit that reframes this project
+
+Verified against live Notion, 2026-08-06. **These numbers, not the July 3 review, are the migration baseline.**
+
+| Database | July 3 | **Live today** |
+|---|---|---|
+| 🍱 Meals | 89 | **193** |
+| 🥩 Meal Components | 11 | **39** |
+| 🛒 Add to List (ingredients) | 260 | **389** |
+| 🕰️ Meal Plan | 1 row | 1 row, 7 meals, 0 components |
+
+### 4.1 Finding 1 — 140 of 193 "recipes" contain no recipe
+
+Only the **53 cookbook-sourced entries have written recipes** — ingredients with quantities, numbered directions, notes:
+
+| Origin | Count | Has body | Has source citation |
+|---|---|---|---|
+| The Wok | 33 | ✅ | 32 |
+| Dominican Kitchen | 11 | ✅ | 11 |
+| Nutri Ninja | 9 | ✅ | 9 |
+| **Original** | **89** | ❌ blank | 3 |
+| **Generated** | **51** | ❌ blank | 0 |
+
+The 140 blanks are a name, a meal type, a photo, and a list of ingredient *names*. Requirement "port over all the recipes" is, for 73% of the library, porting nothing.
+
+**Note:** `Recipe Link` is not a URL for cookbook entries — it holds page citations like `"The Dominican Kitchen, p. 118"`. The migration must treat it as a **citation field**, not a link.
+
+### 4.2 Finding 2 — there are no quantities anywhere
+
+The `Ingredients` relation links to "Chicken Thigh," never "2 lbs chicken thigh." Consequence: **the grocery list has never been able to say how much to buy.** This is the single largest data-model upgrade in the app and the primary justification for AI-generating the 140 missing recipes (§9.2) — quantities are the deliverable, instructions are the bonus.
+
+### 4.3 Finding 3 — the pantry state is stale, and predictably so
+
+| Metric | Value | Reading |
+|---|---|---|
+| Ingredients marked Out of Stock | **308 / 389 (79%)** | Audit not maintained |
+| Stale `On Hand` ticks | **58** | Transient at-store flags never cleared |
+| Components marked In Stock | **1 / 39** | Freezer snapshot reads empty |
+
+A 389-row manually-reconciled inventory is a chore no household sustains. The logic is being ported (Sebastian's call), but **maintenance is automated** so the state repairs itself as a side effect of shopping (§6.6).
+
+### 4.4 Finding 4 — images
+
+| | Count |
+|---|---|
+| Meals with a cover | **78 / 193** |
+| Meals with **no** image | **115** |
+| Components with a cover | 8 / 39 |
+
+All existing covers are AI-generated (filenames reference an image-gen prototype). They are stored as **expiring Notion S3 signed URLs** — the migration must *download* bytes, not store links, and must do so promptly (§9.1).
+
+### 4.5 Finding 5 — cook time is a bucket, not a number
+
+| Bucket | Count |
+|---|---|
+| Under 30 Min | 110 |
+| 30–60 Min | 69 |
+| 60–120 Min | 4 |
+| 120+ Min | 2 |
+| *(unset)* | 8 |
+
+Cannot answer "I have 25 minutes." Migrating to **integer minutes** unlocks real effort filtering, which the guided pick flow depends on.
+
+### 4.6 Taxonomy state
+
+- **Meal Type** — 10 options, all 10 in use. Clean. Port as-is. 1 meal unset.
+- **Cuisine** — 35 defined, **20 in use**. **15 dead options to drop.** Top: American 45, Mexican 22, Japanese 21, Italian 20, Chinese 19, Dominican 12, Korean 8. 3 meals unset.
+- **Tags** — 10 options, mixing attributes (Healthy, Fast, Gluten Free) with equipment (Blackstone) and lifecycle (Recently Added). **Split into three fields** in the app (§5.2).
+- **Ingredient Type** — 14 options; 6 ingredients unset.
+- **Grocery Location** — 11 aisle values, multi-select.
+- **Store** — 6 values across 389 ingredients; 1 unset.
+
+### 4.7 Store distribution
+
+| Store | Ingredients | Marked OOS | Stale `On Hand` |
+|---|---|---|---|
+| Food Lion | 213 | 180 | 29 |
+| GMart | 90 | 48 | 14 |
+| Aldi | 52 | 49 | 12 |
+| Compare Foods | 22 | 22 | 0 |
+| Sam's Club | 10 | 9 | 3 |
+| Online | 1 | 0 | 0 |
+| *(unset)* | 1 | — | — |
+
+### 4.8 Other linkage state
+
+- 192 / 193 meals have ingredients linked; **1 has none**
+- 39 meals link to a component; 34 have `Requires Component?` checked — **5-meal discrepancy to reconcile**
+- 29 / 39 components link back to the meals that use them; **10 orphaned**
+- 54 / 389 ingredients link to no meal (legitimate staples, mostly)
+
+---
+
+## 5. Data model
+
+### 5.1 Headline architectural decisions
+
+**D1 — Unify Meals and Meal Components into one `recipes` table.**
+They share nearly every property today, which doubles maintenance on every taxonomy change. A component *is* a recipe that happens to be stockable. One table, with `is_component` and stock fields. This also lets a component have real steps and photos, which directly serves the stated ambition to expand components into pickling, canning, and baking.
+
+**D2 — Quantities are first-class.** `recipe_ingredients` carries amount, unit, and prep note. Everything downstream depends on this.
+
+**D3 — Cook time in integer minutes.** Buckets are derived for display only.
+
+**D4 — Resolve the component chain in the app.** Notion could not traverse meal → component → ingredient in one hop, which forced the manual "add components to the plan yourself" workaround. **The app does this automatically.** Planning a meal that requires a component pulls that component's ingredients into the grocery list — unless the component is already in stock, in which case it doesn't. This is the single biggest capability win over Notion.
+
+**D5 — Pantry state maintained by shopping, not by discipline.** See §6.6.
+
+**D6 — Dietary rules are enforced constraints, not tags.** A meal containing peanuts can never be recommended. Pork meals are recommended only for solo-lunch slots.
+
+### 5.2 Schema
+
+```
+users                  id, name, avatar
+                       -- exactly two rows: Sebastian, Maizah
+
+recipes                id, slug, title
+                       meal_type            -- Breakfast|Sandwich/Wrap|Pasta/Noodle|Soup|
+                                            -- Salad|Bowl|Pizza|Main|Side|Dessert
+                       cuisine              -- 20 live values (15 dead options dropped)
+                       cook_time_minutes    -- INT (migrated from buckets, §9.3)
+                       prep_time_minutes    -- INT, nullable
+                       servings             -- INT, default 2
+                       attributes[]         -- Healthy|Treat|Protein|Fast|Heavy|
+                                            -- Weekend|Uses Leftovers|Gluten Free
+                       equipment[]          -- Blackstone|Oven|Slow Cooker|Wok|Air Fryer...
+                       origin               -- Original|Generated|The Wok|
+                                            -- Dominican Kitchen|Nutri Ninja|Web|Manual
+                       source_citation      -- "The Dominican Kitchen, p. 118"
+                       source_url           -- for web imports
+                       parent_recipe_id     -- set when cloned (§6.8)
+                       is_component         -- bool
+                       keeps_days           -- INT, components only
+                       yield_amount         -- NUMERIC, components only
+                       yield_unit           -- jars|cups|portions|loaves|lbs|quarts...
+                       yield_portions       -- INT — "makes 6 dinners' worth"
+                       recipe_verified      -- bool; false = AI draft, unconfirmed
+                       notes
+                       created_at, updated_at, last_planned_at, times_cooked
+
+recipe_ingredients     recipe_id, ingredient_id
+                       amount               -- NUMERIC, nullable
+                       unit                 -- normalized enum + freeform fallback
+                       prep_note            -- "finely diced", "divided"
+                       ingredient_group     -- "For the sauce" | null
+                       is_optional, display_order
+
+recipe_steps           recipe_id, step_number, text
+                       -- The four fields below exist for the Phase-7 timeline
+                       -- (§6.13). They MUST be populated during the §9.2
+                       -- generation pass or all 140 recipes get regenerated later.
+                       duration_minutes     -- INT, nullable
+                       is_passive           -- bool — simmering vs. chopping
+                       depends_on_steps[]   -- step numbers that must finish first
+                       station              -- stove|oven|prep|grill|blackstone
+                                            -- drives equipment-contention warnings
+
+recipe_components      recipe_id, component_recipe_id, is_required
+
+ingredients            id, name
+                       aliases[]            -- "scallion"→"Green Onion"; drives import matching
+                       ingredient_type      -- 14 values
+                       grocery_location[]   -- 11 aisle values
+                       default_store        -- 6 values
+                       is_specialty         -- derived: GMart | Compare Foods
+                       cooking_roles[]      -- 7 values (§6.11)
+                       usage_frequency      -- Daily|Weekly|Biweekly|Monthly|Rare
+                       sourcing_type        -- By Exception | Auto-Trigger (hidden default)
+                       default_unit
+                       contains_allergens[] -- drives D6 enforcement
+                       substitutes[]        -- ingredient_ids that can stand in
+                                            -- (Red Onion ⇄ White Onion ⇄ Shallot)
+                                            -- populated during §9.2 generation
+
+pantry_state           ingredient_id (1:1)
+                       status               -- in_stock|out_of_stock|low
+                       last_purchased_at, last_audited_at
+                       manual_override      -- force onto list regardless of state
+
+component_stock        recipe_id (1:1, components only)
+                       in_stock, made_at, expires_at  -- derived from keeps_days
+
+images                 id, recipe_id, r2_key, is_hero
+                       source               -- ai|stock|user_photo|cookbook|placeholder
+                       attribution, license_note
+                       captured_by, captured_at
+
+meal_plans             id, period_type (week|month), start_date
+
+meal_plan_entries      plan_id, recipe_id
+                       assigned_date        -- NULLABLE — a meal can float in the pool
+                       slot                 -- breakfast|lunch|dinner|batch_prep
+                       position             -- ordering within the pool
+                       status               -- planned|cooked|skipped
+                       auto_added           -- true when pulled in as a required component
+
+grocery_lists          id, plan_id, created_at, completed_at
+
+grocery_items          list_id, ingredient_id
+                       amount_total, unit   -- aggregated across meals (§6.5)
+                       source               -- from_meal|from_component|manual|staple
+                       store, aisle
+                       status               -- needed|bought|skipped  (§6.5.2)
+                       resolved_at, resolved_by
+                       skip_reason          -- have_it|substituting|not_needed
+
+grocery_item_sources   grocery_item_id, recipe_id
+                       -- one row per PLANNED recipe that put this item on the list.
+                       -- Deliberately NOT the full library relation — that is
+                       -- precisely the Notion failure being fixed (§6.5.1)
+                       amount, unit         -- this recipe's specific contribution
+                       assigned_date        -- the day chip, carried through
+
+household_rules        id, rule_type, ingredient_id, scope, note
+                       -- never_recommend: peanuts
+                       -- solo_lunch_only: pork
+                       -- minimize: shrimp
+```
+
+### 5.3 Unit normalization
+
+Aggregating "2 cloves garlic" from one meal and "3 cloves garlic" from another into "5 cloves" is the least glamorous and most failure-prone part of this app. Spec:
+
+- Canonical units: `g, kg, oz, lb, ml, l, tsp, tbsp, cup, fl_oz, clove, piece, bunch, can, pinch`
+- Aggregate **only within the same dimension** (mass, volume, count). Never convert mass↔volume.
+- Mismatched units on the same ingredient → display both lines rather than guessing: *"Garlic — 5 cloves + 1 tbsp minced"*
+- Unparseable amounts degrade gracefully to a name-only line. **A grocery item must never be dropped because its quantity couldn't be parsed.**
+
+---
+
+## 6. Features
+
+Priority: **P0** ships at launch · **P1** ships within 6 weeks · **P2** backlog.
+
+### 6.1 F1 — Home (P0)
+
+The single screen that answers "what's going on with food right now." Mobile-first.
+
+- **This Week's Meals** — a *list*, not a calendar. Every planned meal shows as a card with a **day chip** ("Tue") indicating its assigned day. The whole pool is visible at once so a meal can be cooked out of order without re-planning. Unassigned meals show a neutral chip. Grouped by slot — breakfasts, lunches, dinners, batch prep — with dinners expanded by default and the rest collapsible.
+- Tapping a card → recipe. Long-press → mark cooked / move day / remove.
+- **Tonight** callout — the meal assigned to today, if any.
+- **Grocery list** entry point with unchecked-item count.
+- **Freezer & fridge** strip — components currently in stock, so batch prep gets used.
+- Quick actions: add a meal, quick-add a grocery item, import a recipe.
+
+### 6.2 F2 — Recipe library & browse (P0)
+
+- Visual gallery, hero image forward, 2-up on phone
+- Filter: meal type, cuisine, cook time (**slider in minutes**), attributes, equipment, has-photo, verified
+- Sort: recently added, least recently cooked, most cooked, A–Z
+- Fast text search across title, ingredients, and cuisine
+- `recipe_verified = false` renders a subtle "AI draft" marker (§9.2)
+
+### 6.3 F3 — Recipe detail (P0)
+
+- Hero image; tap → gallery of all photos for that dish
+- **Add photo** from phone camera or roll; any photo can be promoted to hero (explicit requirement)
+- Ingredients with quantities, scalable by serving count
+- Steps, numbered; **Cook Mode** — screen stays awake, one step at a time, large type
+- Required components shown as linked cards with live stock state
+- Source citation or link; origin badge
+- Actions: add to plan · clone & vary · edit · mark cooked
+
+### 6.4 F4 — Guided pick (P0) — *the headline missing feature*
+
+The flow Notion structurally could not offer. A short wizard, then a shortlist.
+
+**Inputs (all skippable):**
+1. How many of each? **Dinners** (default 4) · **Lunches** (default 2) · **Batch prep** (default 1). Each meal type is picked against its own slot, so a breakfast never gets recommended for Thursday dinner.
+   **Breakfasts are not asked about** — they auto-fill from a standing rotation (§6.4.1).
+2. Cuisines you're in the mood for (multi-select, chips)
+3. Effort mix — how many low-effort vs. project meals
+4. Ingredients to use up (leftovers) — fast multi-select
+5. On special this week — fast multi-select
+6. Cooking on the Blackstone? / other equipment
+7. Anything to avoid this week
+
+**Output:** a shortlist of N candidate cards.
+- **Reroll** any single card without losing the others
+- **Lock** a card you're keeping
+- **Surprise me** — pure randomizer, no inputs
+- Ranking weights: match to selected cuisines/effort · overlap with use-up ingredients · **staleness** (`last_planned_at` — favors meals you haven't cooked lately) · component-in-stock bonus
+- **Hard rules always enforced:** never surface a peanut recipe; pork only into lunch slots; shrimp de-weighted
+
+Accept → meals land in the week's pool, unassigned. Day assignment happens in F6.
+
+#### 6.4.1 Breakfast: standing rotation, with one deliberate nudge
+
+Breakfast today runs on a standing rotation and does not need a weekly decision. The planner respects that: breakfasts **auto-fill from the rotation**, no questions asked, and the rotation is editable in settings rather than re-litigated every Saturday.
+
+**But the rotation is not left to calcify.** Sebastian's own read is that the rotation is narrow *because the household never stops to think about breakfast* — so a system that stops asking would lock in the exact problem it's meant to solve.
+
+The fix, at effectively zero friction: alongside the auto-filled rotation, the planner surfaces **one** suggested breakfast the household has never cooked, filtered to low-effort (`cook_time_minutes` ≤ 20 or tagged `Fast`). A single card. Accept it and it joins the week; dismiss it and it's gone until next Saturday.
+
+Design constraints, deliberately tight:
+
+- **One suggestion, never a list.** A list is a decision, and the entire premise is that breakfast shouldn't require one.
+- **Dismissing is one tap and carries no penalty.** Never nags, never re-surfaces the same option twice in a row.
+- **A suggestion accepted and cooked twice auto-joins the standing rotation.** The rotation grows by use, not by administration.
+- **Off switch in settings.** If it becomes noise, it dies.
+
+> **Unverified:** the library holds 25 breakfast recipes, but the low-effort share is unmeasured — the Notion query limit was reached before it could be broken down by cook time. **Check this before building:** if fewer than ~8 breakfasts qualify as low-effort and unused, the suggestion pool is too shallow to sustain a weekly cadence, and this feature should either drop to monthly or wait until the breakfast library is deliberately expanded (a good use of the web-import flow in §6.8).
+
+### 6.5 F5 — Grocery list (P0)
+
+Generated automatically from the plan. Rebuilds on any plan change.
+
+**Generation logic:**
+1. Union the ingredients of every planned meal
+2. **Plus** the ingredients of every *required component* that is **not** currently in stock — resolved automatically (D4)
+3. Minus items whose `pantry_state = in_stock`, unless `manual_override`
+4. Plus `Auto-Trigger` staples flagged low or out
+5. Plus anything manually added
+6. Aggregate quantities per §5.3
+7. Group by **store**, then by **aisle** within store
+
+**Interaction:**
+- **Shop mode** — pick which stores you're hitting today; list filters to those lanes only
+- Specialty stores (**GMart**, **Compare Foods**) carry a distinct badge so a 40-minute GMart run is obviously deliberate
+- **Complete trip** → the maintenance sweep in §6.6
+
+#### 6.5.1 Why this item is on the list — *why Notion couldn't do this*
+
+Tapping any grocery line opens a sheet showing **only the planned recipes that put it there** — with the day chip, and each recipe's specific contribution.
+
+> **Red Onion** — 1½ total
+> · Blackstone Steak Fajitas — ½ onion · *Tue*
+> · Roasted Sweet Potato & Black Bean Salad — 1 onion · *Thu*
+>
+> **Can substitute:** White Onion *(in stock)* · Shallot
+
+This is the exact fix for the stated problem. Notion's `Meal` relation on an ingredient shows **every meal in the 193-recipe library** that uses it, so a red onion looks equally necessary whether it's for one Tuesday dish or twenty hypothetical ones. `grocery_item_sources` is **scoped to the current plan only**, which makes the skip decision obvious at a glance.
+
+Substitutes come from the `ingredients.substitutes[]` field, and the sheet marks which ones are already in the pantry — so *"I have white onions, skip this"* is a one-tap judgment instead of a guess.
+
+#### 6.5.2 Bought vs. skipped — not the same thing
+
+Notion's single `On Hand` checkbox conflated two different acts. Split them:
+
+| Action | Meaning | Pantry effect |
+|---|---|---|
+| **Bought** | Put it in the cart | → `in_stock`, `last_purchased_at` = now |
+| **Skip — have it** | Already in the pantry, audit was wrong | → `in_stock`, silently corrects the stale audit |
+| **Skip — substituting** | Using something else; records which | → no change; logs the swap to strengthen `substitutes[]` over time |
+| **Skip — not needed** | Dropping the item | → no change |
+
+Both bought and skipped items collapse out of the list. Every skip is one-tap-undoable.
+
+### 6.6 F6 — Pantry that maintains itself (P0)
+
+Sebastian chose to port the full stock logic. It is ported — with the automation Notion could not do, so it stops going stale.
+
+| Event | Automatic effect |
+|---|---|
+| Item checked off in the aisle | → `in_stock`, `last_purchased_at` = now |
+| **Trip marked complete** | → **every `On Hand` flag clears.** The 58 stale ticks become structurally impossible |
+| Meal marked cooked | → its non-staple ingredients decrement toward `out_of_stock` |
+| Component made | → `in_stock`, `expires_at` = now + `keeps_days` |
+| Component expires | → auto `out_of_stock`, surfaced in the freezer strip |
+| Weekly staple not purchased in 3× its frequency window | → auto-flagged **"probably out"** |
+
+`sourcing_type` and `manual_override` become per-ingredient settings buried in an ingredient's detail view. **They are never visible during planning or shopping.** This directly answers the complaint that the plumbing shouldn't be on screen 24/7.
+
+Manual pantry audit still exists — as a one-tap, category-by-category sweep, not a 389-row table.
+
+> **Reversible decision.** If the automation misbehaves, it can be switched off and the model reverts to fully manual, matching Notion exactly.
+
+### 6.7 F7 — Meal planning (P0)
+
+- **Week view** — drag and drop recipes onto days. Assignment is a hint, not a commitment; the Home list stays a pool with day chips.
+- **Month view** — plan ahead, park ideas, see history of what was actually cooked
+- Slots: **breakfast · lunch · dinner · batch prep.** All four are planned and assigned, not just dinners. The Home list groups by slot within each day.
+- Slot eligibility is driven by `meal_type` — Breakfast-type recipes default to the breakfast slot — but any recipe can be dragged into any slot. Breakfast for dinner is a feature, not an error.
+- **The pork rule becomes enforceable here.** With a real lunch slot, "pork = solo lunch portions only" stops being something Sebastian holds in his head and becomes a constraint the planner applies: pork recipes surface for lunch, never for shared dinners.
+- Adding a meal that requires an out-of-stock component **prompts** to add the component to batch prep (does not silently add it)
+- Roll over unfinished meals to next week in one tap
+
+### 6.8 F8 — Recipe import & cloning (P0)
+
+**From the web:** paste a URL → a mature open-source scraper extracts schema.org/JSON-LD Recipe data → ingredients parsed into amount/unit/name → fuzzy-matched against the 389-row ingredient master using the `aliases` field → **a confirmation screen shows unmatched ingredients for a one-tap decision** (link to existing, or create new). Nothing is written until confirmed.
+
+**Fallbacks:** paste raw text; manual entry.
+
+**From cookbooks (P1):** photograph a page → OCR → same parse-and-confirm pipeline. Relevant given 53 recipes already come from physical books.
+
+**Clone & vary (P0):** duplicate any recipe, swap ingredients or components, save as new. `parent_recipe_id` preserves the lineage so variations are discoverable from the original.
+
+### 6.9 F9 — Quick ingredient lookup & add (P0)
+
+Explicit requirement. Persistent search affordance: type three characters → matching ingredients → tap → on this week's list, routed to the right store and aisle automatically. Must work in under three seconds from a cold app open. Unknown item → create inline with store and aisle.
+
+### 6.10 F10 — Components as a real pantry (P1)
+
+Elevating components from "mini-meals" to a stocked larder — Sebastian's stated intent.
+
+- New component categories: **pickled · canned · baked · sauce · marinade · stock · spice blend**
+- `keeps_days` drives expiry and the freezer strip
+- **Yields are tracked** (Sebastian's call): `yield_amount` + `yield_unit` + `yield_portions` — "Barbacoa — makes 4 quarts / 6 dinners' worth." Yields do real work rather than being decoration:
+  - **Scaling** — planning three meals off one component tells you whether one batch covers it or you need two
+  - **Depletion** — cooking a meal that uses a component decrements its remaining portions; hitting zero flips it out of stock automatically, without a manual audit
+  - **Grocery accuracy** — a half-used batch means the app doesn't re-buy that component's ingredients
+- "What can I make from what's in stock?" — reverse lookup from stocked components to available meals
+- Batch prep gets its own planning slot and a Sunday-oriented view
+
+> **Migration note:** yields do not exist in Notion for any of the 39 components. They must be entered by hand, or AI-estimated during §9.2 and confirmed at first use.
+
+### 6.11 F11 — Trip history & routing patterns (P2)
+
+Recording which of the five stores a trip actually visited, to learn routing patterns over time. **Explicitly deferred as a late-stage feature** — not required for core functionality. The data model supports it (`grocery_lists.completed_at` plus per-item store), so it can be added later without migration.
+
+### 6.11b F11b — Ingredient intelligence (P2)
+
+`cooking_roles` (Salt-Fat-Acid Essential, Dried Flavorings, Baking, Frying, Sauce Creation, Wet Flavoring, Meal Component) and `usage_frequency` carry over in the data model but drive **no v1 UI**. They exist to power later features — restock prediction, "you're out of an essential," pantry gap analysis. Migrated, not surfaced.
+
+### 6.12b F13 — Recipe timeline / "roadmap" (P2, late-stage)
+
+Reference: **[Forkestrate](https://www.forkestrate.com/)** — "Recipe Roadmaps," step-by-step visual guides described as *GPS for your kitchen*. Replaces a flat bulleted step list with an interactive timeline showing when to start each step and how long it runs.
+
+**Why it's worth building** — it targets the exact moment a bulleted list fails: knowing that you should start the rice *now*, while the chicken sears, instead of discovering at the end that you have twenty minutes of dead time. For a cook who improvises rather than following recipes line by line, a timeline is more useful than the recipe text itself.
+
+**Scope when built:**
+
+- Horizontal timeline of steps, width proportional to duration
+- **Passive steps rendered distinctly** — simmering and resting are visibly "free" time
+- Parallel tracks where steps are independent: *"while the rice cooks, make the sauce"*
+- **Station contention warnings** — two steps needing the Blackstone at once is surfaced, not discovered
+- Tap a step to enter Cook Mode at that point; timers start from the timeline
+- Total elapsed vs. the recipe's stated `cook_time_minutes`, so estimates self-correct over time
+
+#### ⚠️ This late-stage feature has an early-stage dependency
+
+A timeline cannot be derived from a bulleted list. It requires per-step **duration**, **active vs. passive**, **dependencies**, and **station** — none of which exist in Notion, and none of which a step list implies.
+
+**Those four fields must be generated during the §9.2 pass, not in Phase 7.** The generator is already reading and writing all 140 recipes with full context; adding four fields per step is nearly free at that moment. Retrofitting them later means regenerating the entire library a second time.
+
+**This is the single most expensive ordering mistake available in this project.** It's in the schema (§5.2) now for exactly that reason. The UI can wait; the data cannot.
+
+### 6.12 F12 — Cooking log (P1)
+
+Marking a meal cooked records date, who cooked, optional photo, optional note. Feeds `times_cooked` and `last_planned_at`, which the guided pick flow's staleness ranking depends on. This is the first real usage data the system has ever had — Notion's `Last Planned` was never populated.
+
+---
+
+## 7. Design & UX
+
+### 7.1 Principles
+
+1. **Maizah is the acceptance test.** Any screen she can't use unaided is a bug.
+2. **Thumb-first.** Primary actions in the bottom third. Nothing critical in a top corner.
+3. **Hide the machinery.** Sourcing types, override flags, and relation plumbing live in settings, never in the flow. This is the core complaint being fixed.
+4. **One screen, one job.** No Notion-style pages stacking five linked views.
+5. **Never a dead end.** Every empty state offers the action that fills it.
+6. **Images carry the browse.** Choosing dinner is a visual act.
+
+### 7.2 Navigation
+
+Bottom tab bar, five items:
+
+`Home` · `Recipes` · `Plan` · `Grocery` · `Pantry`
+
+Two taps maximum from any tab to any core action. This directly targets the "navigation requires tons of scrolling and links scattered everywhere" complaint.
+
+### 7.3 Responsive
+
+| Surface | Treatment |
+|---|---|
+| Phone (primary) | Single column, bottom tabs, large touch targets |
+| iPad | Two-pane — list left, detail right; drag-and-drop planning shines here |
+| Desktop | Two/three-pane; the Saturday ritual runs here |
+
+### 7.4 Visual direction
+
+Cook Well as reference: generous whitespace, photography-forward cards, restrained type scale, one accent color, no chrome. No ads, no feed, no gamification.
+
+---
+
+## 8. Technical architecture
+
+### 8.1 Stack
+
+| Layer | Choice | Rationale |
+|---|---|---|
+| Frontend | React + TypeScript, Vite, installable PWA | Claude Code is strongest here; PWA covers both phones and the iPad with one codebase |
+| Styling | Tailwind | Fast iteration, consistent scale |
+| Hosting | **Cloudflare Pages** | Free, generous, **does not sleep** |
+| Database | **Cloudflare D1** (SQLite) | Free tier; relational model fits; SQLite is trivially backed up |
+| Images | **Cloudflare R2** | Free egress; 10 GB free storage — far beyond ~250 images |
+| API | Cloudflare Workers | Same platform, free tier |
+| Auth | **One shared household passcode** | Sebastian's call. No accounts, no per-user login. Device stays signed in indefinitely; a "who's shopping?" tap on first use each session attributes check-offs without requiring a login |
+| Recipe import | Mature open-source scraper library | Do not hand-roll site scraping — it is a maintenance treadmill |
+
+**Why not Supabase:** its free tier **pauses a project after 7 days of inactivity**. For an app used hard on Saturday and lightly midweek, that is precisely the failure mode — you open it to plan and it's asleep. Cloudflare's free tier has no such pause.
+
+### 8.2 Cost
+
+| Item | Cost |
+|---|---|
+| Cloudflare Pages / Workers / D1 / R2 | $0 |
+| Domain (optional) | ~$12/yr |
+| **Total** | **$0–12/yr** |
+
+Meets G6. Headroom is enormous: 193 recipes and ~250 images are a rounding error against free-tier limits.
+
+### 8.3 Distribution
+
+Installable PWA — "Add to Home Screen" on iOS and Android gives a home-screen icon and full-screen chrome-free launch. No App Store account ($99/yr), no review process, no build pipeline. Updates ship instantly.
+
+**Known iOS PWA limits** (accepted): no push notifications in older iOS versions, no background sync, storage subject to eviction after long disuse. None affect the core loop.
+
+### 8.4 Offline — **P0 hard requirement**
+
+**The requirement:** the grocery list must work, fully, with no network — in a GMart aisle 40 minutes from home, on a dead-zone cell signal, days after the last sync. Reading the list, seeing why an item is on it, checking items off, and skipping items must all work offline. Nothing may be lost when signal returns.
+
+**Verified answer: yes — conditional on one thing.**
+
+Apple caps script-writable storage (service worker caches, IndexedDB) at **7 days of inactivity** for ordinary Safari websites. That cap would be fatal here: a Saturday-cadence app would find its cache wiped almost every week.
+
+**Home-screen-installed PWAs are exempt.** If the app is added to the home screen and its manifest declares `"display": "standalone"`, the 7-day timer does not apply. ([Apple developer forums](https://developer.apple.com/forums/thread/710157), [MagicBell iOS PWA guide](https://www.magicbell.com/blog/pwa-ios-limitations-safari-support-complete-guide))
+
+**Therefore installation is not optional — it is a functional requirement.** Both phones and the iPad must run the home-screen-installed app, not a Safari tab. First-run onboarding must walk through Add to Home Screen and refuse to be dismissed until done, and the app must detect it's running in a browser tab and warn.
+
+**What gets cached:**
+
+| Cached | Not cached |
+|---|---|
+| Current grocery list, in full | The full 193-recipe library |
+| `grocery_item_sources` — the "why is this here" data | Recipe search across everything |
+| This week's planned recipes, complete with steps | Recipe import (needs network by definition) |
+| **Thumbnail** hero images for planned recipes only | Full-resolution images |
+| Ingredient master (names, stores, aisles, substitutes) | Historical plans |
+| Pantry state for anything on the list | |
+
+**The 50 MB constraint.** Safari caps PWA cache storage at ~50 MB. Full-resolution hero images would blow through that. Offline caching therefore uses **thumbnails only** (target ≤40 KB each); full images load on demand when online. This is a hard budget the build must respect, not a nice-to-have.
+
+**Write handling:** every offline action (bought, skipped, quantity edit) is written to an **idempotent local queue** with a client-generated ID and a timestamp, then flushed on reconnect. Idempotency means a retried flush can't double-apply. The UI shows a quiet "3 changes pending" indicator, never a blocking spinner.
+
+**Conflict policy:** last-write-wins per *item*, not per list — if Sebastian checks off milk and Maizah checks off bread, both survive. Simultaneous edits to the *same* item resolve to the later timestamp. This is deliberately simple and correct for two people in one store; it is not general-purpose CRDT sync, and that remains a non-goal.
+
+**Known iOS caveats, accepted:** IndexedDB on iOS has a history of instability across OS updates. Mitigation — local storage is treated strictly as a **cache plus a write queue, never the source of truth**. If local data is lost, the app refetches; the only exposure is unflushed offline check-offs, which is a small and bounded loss.
+
+**Acceptance test, non-negotiable:** put both phones in airplane mode, complete a full mock shopping trip across two stores including skips and substitutions, restore signal, and confirm the server state matches exactly. This test blocks launch.
+
+### 8.5 Backup
+
+Nightly automated export of the full database to JSON, retained in R2. **A restore must be tested before Notion is retired.** This is the price of having no vendor to call.
+
+---
+
+## 9. Migration plan
+
+### 9.1 Stage 1 — Extract (do this first, and promptly)
+
+Notion file URLs are **signed and expire within roughly an hour.** Extraction must download image bytes in the same run that reads the metadata.
+
+1. Export all four databases with full property values
+2. Export the page bodies of the 53 cookbook recipes — these are the only real recipe text in the system
+3. **Download all 86 existing images** (78 meal covers + 8 component covers) to local disk immediately
+4. Snapshot to versioned JSON in the repo — this is the rollback point
+
+### 9.2 Stage 2 — Enrich the 140 blank recipes
+
+Sebastian's decision: **AI-generate, evaluate live at first cook.** He does not cook from written recipes — he improvises — so the generated body's primary job is **quantities for the grocery list**, and its secondary job is reference for unfamiliar dishes.
+
+- Generate for all 140, seeded from each meal's existing ingredient links, cuisine, meal type, and cook-time bucket
+- Every generated recipe carries `recipe_verified = false` and is visibly marked as an AI draft
+- Cooking a dish for the first time prompts: *"Did this match? Fix quantities."* → sets `recipe_verified = true`
+- **Hard rule:** generation must respect the dietary constraints. No peanuts may appear in any generated recipe.
+
+**Three other fields get seeded in the same pass**, since the generator already has full recipe context:
+
+| Field | Scope | Confirmation |
+|---|---|---|
+| `substitutes[]` on ingredients | All 389 | Powers §6.5.1's swap hints; strengthened over time by logged skips |
+| `yield_*` on components | All 39 | Confirm-at-first-use prompt |
+| `cook_time_minutes` refinement | All 193 | Replaces the bucket midpoint with a real estimate |
+
+### 9.3 Stage 3 — Transform
+
+| From | To | Method |
+|---|---|---|
+| Cook Time bucket | `cook_time_minutes` | Midpoint seed (Under 30→25, 30–60→45, 60–120→90, 120+→150), then AI refines per recipe; 8 unset get estimated |
+| Meals + Components | Unified `recipes` | Components get `is_component = true` |
+| Tags (10, mixed) | `attributes` + `equipment` + drop `Recently Added` | Blackstone → equipment; Recently Added → derived from `created_at` |
+| Cuisine (35 defined) | 20 live values | Drop 15 unused; 3 unset meals need assignment |
+| `Recipe Link` | `source_citation` **or** `source_url` | Branch on whether the value parses as a URL |
+| Ingredient relations | `recipe_ingredients` with amounts | Amounts from §9.2 generation and the 53 cookbook bodies |
+
+**Reconciliations required:**
+- 5-meal discrepancy between `Requires Component?` (34) and actual component links (39)
+- 10 components not linked back to any meal
+- 1 meal with zero ingredients
+- 1 meal with no Meal Type; 3 meals with no Cuisine; 8 meals with no Cook Time
+- 1 ingredient with no store; 1 with no Sourcing Type; 6 with no Ingredient Type
+
+### 9.4 Stage 4 — Parallel run, then retire
+
+**Notion is not deleted at launch.** It runs read-only alongside the app for **one full month** — roughly four complete Saturday rituals and four shopping trips. Retirement criteria:
+
+- [ ] Four consecutive weeks planned entirely in the app
+- [ ] Four grocery trips completed from the app's list with no Notion fallback
+- [ ] Maizah has used the app unassisted at least twice
+- [ ] A database restore from backup has been successfully tested
+- [ ] No P0 bug open for more than 48 hours
+
+Only then is the Notion Cooking hub archived.
+
+### 9.5 Images
+
+Sebastian's decision: **real photos only, eventually.** AI covers are a stopgap to be replaced.
+
+1. Source freely-licensed real photography (CC0 / permissive stock) per dish, storing `attribution` and `license_note`
+2. **Quality gate:** use a stock image only if it is genuinely *that dish*. A generic bowl of pasta standing in for Cacio e Pepe is worse than an honest placeholder — it makes the browse gallery lie.
+3. Anything unmatched gets a clean typographic placeholder card
+4. The 78 existing AI covers are **retained but marked `source = ai`**, queued for replacement rather than deleted on day one
+5. Photos taken in-app always outrank stock and AI; any gallery photo can be promoted to hero
+
+> **Realistic expectation:** free stock libraries will cover common dishes well and specific ones poorly. Expect a meaningful share of the 193 to sit on placeholders until photographed. That is the honest cost of the "real photos only" decision, and it is the right call — it makes the library self-improving.
+
+---
+
+## 10. Roadmap
+
+| Phase | Contents | Exit criteria |
+|---|---|---|
+| **0 — Foundation** | Repo, Cloudflare stack, schema, auth, extraction script, backup + tested restore | Data extracted and versioned; restore proven |
+| **1 — Read-only library** | Recipe library, browse, detail, images | Both phones can browse all 193 recipes |
+| **2 — Plan & shop** | Meal planning across all four slots, drag-drop days, grocery generation, store routing, shop mode, item attribution + substitutions, quick add, **offline caching and write queue** | One full Saturday ritual runs end-to-end, **and the airplane-mode shopping test passes** |
+| **3 — Pick & pantry** | Guided pick flow, randomizer, pantry automation, component stock | Sebastian stops opening Notion to choose meals |
+| **4 — Create** | Web import, clone & vary, manual entry, cook mode, photo capture | A recipe can be added from a URL in under a minute |
+| **5 — Harden** | Empty states, error handling, performance, install onboarding, thumbnail pipeline | Passes the Maizah test unaided |
+| **6 — Parallel run** | One month alongside Notion (§9.4) | Retirement criteria met; Notion archived |
+| **7 — Late-stage** | Recipe timeline / roadmap (F13, §6.12b), trip-history routing patterns (F11) | Timeline renders from data already captured in §9.2 |
+| **Post-launch** | Components-as-larder (F10), cookbook OCR, cooking log analytics, voice capture, nutrition | — |
+
+---
+
+## 11. Risks
+
+| # | Risk | Severity | Mitigation |
+|---|---|---|---|
+| R1 | AI-generated quantities are wrong, and wrong quantities produce wrong grocery lists | **High** | `recipe_verified` flag visible in UI; confirm-at-first-cook loop; never silently trust a draft |
+| R2 | Free stock photography can't match specific dishes; library looks half-finished | Medium | Quality gate over coverage; honest placeholders; in-app camera is the real fix |
+| R3 | Unit aggregation produces nonsense ("3.5 cups garlic") | Medium | Never convert across dimensions; show both lines on mismatch; never drop an item |
+| R4 | Web scraping breaks as sites change | Medium | Use a maintained library, not custom parsers; always fall back to paste-text |
+| R5 | Pantry automation drifts and quietly corrupts the grocery list | Medium | Every automatic change is logged and reversible; kill switch to fully manual |
+| R6 | Sole maintainer — it breaks on a Saturday with no support | **High** | Tested restore before retirement; month-long Notion parallel run; boring, stable stack |
+| R7 | Scope creep turns a household tool into an indefinite project | **High** | Non-goals in §2.2 are binding; the launch bar is "replaces Notion," not "beats Cook Well" |
+| R8 | Notion image URLs expire before extraction completes | Low | Download bytes in the same run as metadata (§9.1) |
+| R9 | Project displaces the career pipeline that is the stated #1 priority | **High** | Time-box each phase; see §12 |
+| R10 | App used in a Safari tab instead of installed → iOS wipes the offline cache after 7 days → list is empty at the store | **High** | Install is a functional requirement; onboarding enforces it; app detects browser-tab mode and warns persistently |
+| R11 | Cached images exceed Safari's ~50 MB cap and eviction begins | Medium | Thumbnails only for offline (≤40 KB); full images on demand; monitor cache size at runtime |
+| R12 | Substitution data is thin at launch, so the "can substitute" hint is usually empty | Low | Seed during §9.2 generation; every logged skip-as-substitution strengthens it over time |
+| R13 | Component yields are guessed rather than measured, so auto-depletion drifts | Medium | Confirm-at-first-use prompt, same pattern as `recipe_verified` |
+
+---
+
+## 12. The risk that isn't technical
+
+Career Engine has been the stated #1 priority since 2026-07-20. This app is a multi-week full-stack build. Both things can be true: it is a legitimately useful tool *and* a very comfortable place to hide from harder work.
+
+Three ways to keep it honest:
+
+1. **Time-box.** Each phase in §10 gets a fixed budget. Blowing a budget triggers a scope cut, not an extension.
+2. **Make it count twice.** A shipped, working full-stack app with a real user who isn't you is a portfolio artifact. Build it so it can be shown — clean repo, README, a short case study on the data migration. That converts the time from a detour into an asset.
+3. **Launch bar is "replaces Notion."** Not "beats Cook Well." The moment Notion is retired, the project moves to maintenance and the calendar goes back to the pipeline.
+
+---
+
+## 13. Decisions log
+
+| # | Decision | Made by | Note |
+|---|---|---|---|
+| D-1 | AI-generate the 140 missing recipes; evaluate live at first cook | Sebastian | Quantities are the deliverable |
+| D-2 | Carry over: 5-store routing, components-as-pantry, dietary hard rules, provenance + equipment tags | Sebastian | All four confirmed |
+| D-3 | Port the full pantry logic — Stock Status, Sourcing Type, On Hand, Manual Override | Sebastian | Ported **with automation** (§6.6); reversible |
+| D-4 | Cloudflare free tier | Sebastian | Explicitly to avoid Supabase's 7-day pause |
+| D-5 | Day assignment + pool view with day chips | Sebastian | Synthesis of both models; the pool stays visible |
+| D-6 | Real photos only; free stock where genuinely matching; placeholders otherwise; phone camera can set hero | Sebastian | AI covers retained but queued for replacement |
+| D-7 | Green-field build, borrowing a proven scraper library | Claude, unopposed | Own the model, rent the treadmill |
+| D-8 | Unify Meals and Components into one `recipes` table | Claude | Kills duplicate-taxonomy maintenance |
+| D-9 | Cook time as integer minutes | Claude | Unlocks real effort filtering |
+| D-10 | App resolves meal → component → ingredient automatically | Claude | The capability Notion structurally lacked |
+| D-11 | One-month parallel run before retiring Notion | Claude | No vendor to call if it breaks |
+
+| D-12 | Grocery lines attribute to **planned recipes only**, with substitution hints | Sebastian | The core Notion failure being fixed (§6.5.1) |
+| D-13 | Bought and skipped are distinct actions with distinct pantry effects | Claude | Notion's single `On Hand` box conflated them |
+| D-14 | Offline shopping is a **P0 hard requirement**; home-screen install is mandatory | Sebastian | Verified against Apple's 7-day storage cap (§8.4) |
+| D-15 | Components carry yields (`amount`, `unit`, `portions`) | Sebastian | Drives scaling, auto-depletion, grocery accuracy |
+| D-16 | Breakfasts and lunches are planned and assigned alongside dinners | Sebastian | Four slots; makes the pork rule enforceable |
+| D-17 | One shared household passcode, no per-user accounts | Sebastian | Lightweight attribution via a "who's shopping?" tap |
+| D-18 | Store-visit / routing-pattern tracking deferred to P2 | Sebastian | Late-stage, not core |
+
+| D-19 | Breakfasts auto-fill from a standing rotation — **not** asked about weekly — plus one low-effort "never cooked this" suggestion per week | Sebastian + Claude | Sebastian confirmed the rotation; the nudge is Claude's addition to stop it calcifying (§6.4.1) |
+| D-20 | Interactive recipe timeline (Forkestrate-style "roadmap") added as a late-stage P2 feature | Sebastian | UI is late; **its data is captured in §9.2 up front** (§6.12b) |
+| D-21 | Step-level `duration_minutes`, `is_passive`, `depends_on_steps[]`, `station` are generated in the §9.2 pass | Claude | Prevents regenerating all 140 recipes when the timeline is built |
+
+**Still open:**
+
+- Default servings is 2 for meals. Do breakfasts and lunches need a different default, given lunches are often solo?
+- How many of the 25 breakfast recipes are actually low-effort? Unmeasured — gates whether the §6.4.1 nudge runs weekly or monthly.
+
+---
+
+## 14. Appendix — source references
+
+**Notion databases (migration sources)**
+
+| Database | Database ID | Data source |
+|---|---|---|
+| 🍱 Meals | `d048522f-bc25-43a6-b316-7bb757d9d924` | `collection://a857e5aa-bff7-4007-be3e-91f7ae5eb85f` |
+| 🥩 Meal Components | `4e776d53-4265-82b1-96a4-0120f0e13060` | `collection://8fb76d53-4265-83fb-b884-070dc7a90732` |
+| 🛒 Add to List | `3f2f52be-ecb3-4678-a95b-d355b2243609` | `collection://d7423ed0-c052-412c-9643-ecbb6f994d5e` |
+| 🕰️ Meal Plan | `7eb4d481-ee06-4d5f-981a-37c7bf12c14a` | `collection://378416b4-d3c3-4e07-852f-70d618ae27ee` |
+
+- 🍴 Cooking hub page: `5ef6daa6-0f77-492e-b1c2-07ddeb9e0a93`
+- 📄 Meal Planning ritual surface: `36b76d53-4265-80f6-ba53-f07238113f20`
+
+**Prior documents**
+
+- `Cooking/Cooking-Context-DRAFT.md` — system review, 2026-07-03
+- `Cooking/Phase4-Cooking-Finish-Proposal.md` — taxonomy split, executed 2026-07-06
+- `Cooking/Cooking-Expansion-Phase2-3-Review.md` — 51 meals + 20 components + 38 ingredients, executed 2026-07-17
+- `Cooking/Cooking-Taste-Profile-and-Completeness-Audit.md`
+- `System Reviews/Notion-Top-Down-Optimization-Blueprint.md`
+
+**Reference products**
+
+- [Cook Well](https://www.cookwell.com/download) — visual and interaction north star (~$10/mo)
+- [Forkestrate](https://www.forkestrate.com/) — "Recipe Roadmaps" reference for the F13 timeline (§6.12b). Free tier caps at 5 recipes; Plus is $4/mo
+- [Mealie / Tandoor / KitchenOwl comparison](https://cooklang.org/blog/42-tandoor-vs-mealie-vs-kitchenowl/) — evaluated open-source alternatives
+- [Schema.org Recipe](https://schema.org/Recipe) — the structured-data standard web import targets
+- [Supabase free-tier pause behavior](https://www.jetadmin.io/blog/supabase-pricing-2026-guide-to-plans-limits-and-real-world-costs/) — the reason for D-4
+- [Cloudflare free-tier limits](https://www.buildmvpfast.com/blog/cloudflare-workers-hono-d1-r2-free-fullstack-2026) — R2 10 GB storage + free egress; D1 5 GB, 5M row-reads/day; Workers 100K req/day. Verified 2026-08-06.
+
+---
+
+## 15. Verification note
+
+Every count in §4 was queried directly against the live Notion data sources on 2026-08-06 and cross-checked for internal consistency (Meal Type buckets sum to 193; Origin buckets sum to 193; Cuisine buckets sum to 190 non-null + 3 null = 193; Store buckets sum to 389).
+
+**Unverified / estimated, flagged deliberately:**
+
+- Component `keeps_days` and `yield_*` values do not exist in Notion — AI-seeded in §9.2, confirmed at first use
+- `substitutes[]` does not exist in Notion — AI-seeded, then learned from logged skips
+- `prep_time_minutes` and `servings` do not exist in Notion; servings defaults to 2 pending review
+- Apple's home-screen-PWA exemption from the 7-day storage cap is documented behavior, not a contractual guarantee. **The airplane-mode acceptance test in §8.4 is what actually proves it** — run it on the real devices before trusting it
+- **Breakfast low-effort count is unmeasured.** 25 breakfast recipes exist, but the Notion query limit was reached before they could be broken down by cook time. Gates the §6.4.1 suggestion cadence — re-run this query before building that feature
+- Cook Well pricing (~$10/mo) is from third-party reporting, not a checkout page
+- Formula values (`Needed This Week`, `Planned This Week`, `Comp. Ingredients`) return as opaque references through the API and were inferred from their inputs, not read directly. Their exact logic should be re-read in the Notion UI before the grocery generator in §6.5 is implemented.

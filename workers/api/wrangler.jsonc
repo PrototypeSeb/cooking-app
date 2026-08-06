@@ -1,0 +1,30 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // Explicit names everywhere — this account also hosts an unrelated D&D
+  // project (naveer / naveer-dm). Never accept a Cloudflare default name.
+  "name": "cooking-app-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-08-06",
+  "compatibility_flags": ["nodejs_compat"],
+
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "cooking-app-db",
+      "database_id": "a7597644-bb1a-4dc5-a9ef-d6ae43dbe039"
+    }
+  ],
+
+  "r2_buckets": [
+    {
+      "binding": "IMAGES",
+      "bucket_name": "cooking-app-images"
+    }
+  ],
+
+  // Nightly backup (§8.5): export D1 to JSON, write to R2. 08:00 UTC ≈
+  // 3–4am Eastern, off-hours for a household that shops on Saturdays.
+  "triggers": {
+    "crons": ["0 8 * * *"]
+  }
+}
