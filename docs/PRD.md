@@ -761,10 +761,17 @@ Three ways to keep it honest:
 | D-20 | Interactive recipe timeline (Forkestrate-style "roadmap") added as a late-stage P2 feature | Sebastian | UI is late; **its data is captured in §9.2 up front** (§6.12b) |
 | D-21 | Step-level `duration_minutes`, `is_passive`, `depends_on_steps[]`, `station` are generated in the §9.2 pass | Claude | Prevents regenerating all 140 recipes when the timeline is built |
 
+| D-22 | One Worker serves the built SPA (via an `ASSETS` binding) *and* the API from a single origin, not §8.1's literal separate Pages project | Claude, confirmed by Sebastian | Same-origin is what lets the passcode be a first-party cookie and `<img>` carry auth; Phase 0's Pages project is left in place, unused |
+| D-23 | Session auth is an HMAC-over-a-fixed-claim cookie keyed by `APP_PASSCODE`, no session table | Claude | Rotating the passcode invalidates every existing session for free |
+| D-24 | §9.2 AI enrichment deferred past Phase 1; the read-only library ships against the §9.3 transform alone, with an honest "no recipe written yet" state for the ~173 still-blank recipes | Sebastian, after Claude flagged the tradeoff | An empty state is a permanent UI requirement either way (§7.1 principle 5); generating 140 recipes' worth of content would have consumed the whole phase for nothing browsable |
+| D-25 | Visual direction: Restrained/Operate, brief-pinned to Cook Well (§7.4) rather than run through a full concept exploration — deep sage accent, system font stack, light mode only | Sebastian | Confirmed in one round since the brief already named a reference; see `DESIGN.md` |
+
 **Still open:**
 
 - Default servings is 2 for meals. Do breakfasts and lunches need a different default, given lunches are often solo?
 - How many of the 25 breakfast recipes are actually low-effort? Unmeasured — gates whether the §6.4.1 nudge runs weekly or monthly.
+- **No ingredient named after peanuts exists anywhere in the 389-row ingredients master** (found during Phase 1's transform). D6's "no peanuts, ever" rule has nothing to structurally attach to yet — needs a real ingredient added in Notion, then a `household_rules` row, before Phase 3's guided-pick recommender can enforce it.
+- `contains_allergens[]` vs `household_rules` — still unresolved from Phase 0 (§6.6's schema note); not blocking, since neither is enforced yet.
 
 ---
 

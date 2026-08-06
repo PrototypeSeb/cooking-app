@@ -12,11 +12,25 @@ import type { Env } from './types'
 
 const EXCLUDED_TABLES = new Set(['d1_migrations', '_cf_METADATA', 'sqlite_sequence'])
 
+/**
+ * Real remote D1 also has internal Cloudflare-managed tables that Phase 0's
+ * local-only testing never saw (local Miniflare emulation doesn't have
+ * them) — `_cf_KV` is one, confirmed by hitting it against the real
+ * database: `SELECT * FROM _cf_KV` errors "access to _cf_KV.key is
+ * prohibited: SQLITE_AUTH". Rather than chase each one by name as
+ * Cloudflare adds more, exclude the whole `_cf_*` namespace — this is
+ * exactly the kind of drift a "prove it against the real thing" backup
+ * script exists to catch before Notion gets retired.
+ */
+export function isExcludedTable(name: string): boolean {
+  return EXCLUDED_TABLES.has(name) || name.startsWith('_cf_')
+}
+
 async function listTables(db: D1Database): Promise<string[]> {
   const { results } = await db
     .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
     .all<{ name: string }>()
-  return results.map((r) => r.name).filter((name) => !EXCLUDED_TABLES.has(name))
+  return results.map((r) => r.name).filter((name) => !isExcludedTable(name))
 }
 
 export interface BackupResult {

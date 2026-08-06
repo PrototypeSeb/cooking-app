@@ -164,3 +164,194 @@ theoretical — it was actually broken on purpose and actually recovered.
   ingredients, 2 users) from the minimal loader — Phase 1's real transform
   should probably wipe and reload from a fresh `npm run extract` snapshot
   rather than building on top of the raw-loaded rows.
+
+## Phase 1 — Read-only recipe library (2026-08-06)
+
+**Exit criterion met:** both phones can browse all 193 recipes — the app is
+live at `https://cooking-app-api.smorontablanco.workers.dev`, passcode-gated,
+verified end-to-end against real remote data (not just local).
+
+### Shipped
+
+**Migration 0002** (`workers/api/migrations/0002_transform_support.sql`) —
+`recipe_ingredients.ingredient_id` made nullable + `display_text` added
+(cookbook ingredient lines that don't match the 389-row master, e.g.
+"dashi", now get a real row instead of being dropped or fabricated into the
+master); `notion_page_id` added to `recipes`/`ingredients` for future
+upsert-based reruns. Hit and fixed a real SQLite quirk before trusting it:
+`DROP TABLE recipes` fails ("no such table: main.recipes") while *any*
+trigger elsewhere in the schema references `recipes` in its body, even one
+that never fires during the migration — reproduced against a scratch DB
+first, fixed by dropping and recreating the three affected triggers around
+the rebuild.
+
+**The real §9.3 transform** (`npm run db:load`, `scripts/transform.ts` +
+`scripts/transform/*`) replaces Phase 0's raw loader. Verified against the
+§4 audit exactly: 232 recipes, 389 ingredients, 45 `recipe_components`
+links, 1994 relation-sourced `recipe_ingredients` rows. Real reconciliation,
+not guessed:
+- The 5-meal `Requires Component?` discrepancy: the relation link is
+  authoritative, the checkbox becomes `is_required`. All 45 links load.
+- The "10 orphaned components" aren't drift — verified Notion's meal↔component
+  relation is fully symmetric (45 pairs both directions); they're simply
+  components no meal currently uses. Loaded as standalone recipes.
+- Two enum mismatches between the schema (§5.2) and live data would have
+  failed every affected row's constraint: `"Sams Club"` vs `"Sam's Club"`,
+  `"Couple times a year"` vs `"Rare"`. Mapped in `taxonomy.ts`.
+- §9.3's "drop `Recently Added` from Tags" was stale — it's a separate
+  checkbox property in live data, never a Tag value. Nothing to drop.
+- Parses the 59 recipes with real authored content (52 cookbook meals + 7
+  cookbook components — not 53; one component body ("Shredded Chicken
+  Filling") is a placeholder, "Not captured — page 46 wasn't photographed",
+  detected and excluded rather than turned into a fake one-item recipe) into
+  real `recipe_ingredients` amounts/units/groups and `recipe_steps`, scoped
+  per-recipe to keep ingredient-line matching precise (~10-15 candidates,
+  not all 389).
+- **Found and fixed a real safety issue while validating the parser against
+  actual data, not anticipated up front:** cookbook text contains "peanut,
+  rice bran, or other neutral oil" (25×, generic frying-oil guidance) and
+  two explicit `~~struck-through~~ (omitted — peanut allergy)` lines. A
+  naive parser would have produced a literal "peanut" ingredient entry on
+  a real recipe — directly contradicting CLAUDE.md's "no peanuts, ever."
+  Fixed in `cookbook-parser.ts`; verified zero "peanut" mentions survive
+  anywhere across all 654 parsed ingredient lines.
+- **Separately found: no ingredient named after peanuts exists anywhere in
+  the 389-row master.** The D6 hard rule has nothing to structurally attach
+  to yet. The transform does **not** insert a null-`ingredient_id`
+  `household_rules` placeholder (that would look like enforcement exists
+  when it doesn't) — it warns loudly instead. **Needs a real ingredient
+  added in Notion before Phase 3's recommender can enforce this.**
+  `household_rules` did seed 6 pork rows (`solo_lunch_only`) and 1 shrimp
+  row (`minimize`) against a hand-verified ingredient list, not a name
+  regex — an earlier regex pass matched "Graham Crackers" as pork.
+- 1 recipe still has a blank Notion title (`Untitled (...)`) — flagged for
+  manual Notion cleanup, not silently patched.
+- `scripts/seed-raw.ts` deleted; `npm run db:seed` → `npm run db:load`.
+
+**Image pipeline** (`npm run images:build` / `images:upload`,
+`scripts/images.ts`) — 86 source covers (1024×1024 PNG, 121 MB total) →
+258 webp variants (thumb 320w / card 640w / full 1280w), thumb capped at
+40 KB (§8.4/R11) via stepped-down quality, actual max landed at 32.2 KB.
+R2 layout `recipes/<notion-page-id>/{variant}.webp`; `images.r2_key` stores
+just the prefix so the Worker resolves the variant — no schema change
+needed to add a variant later. Local upload runs sequentially (concurrency
+crashed the local `workerd` binary — a real, reproducible native crash,
+"std::terminate", when several `wrangler r2 object put --local` processes
+open Miniflare's WAL-mode sqlite state concurrently); remote runs at
+concurrency 8 against the real API, which is fine and fast.
+
+**Worker API** (`workers/api/src/`) — one Worker now serves the built SPA
+(`ASSETS` binding) *and* the API from a single origin, replacing Phase 0's
+separate never-deployed Pages project (still exists, unused — same-origin
+is what lets the passcode be a first-party cookie and `<img>` tags carry
+auth for free). `auth.ts`: HMAC-over-a-fixed-claim session cookie keyed by
+`APP_PASSCODE` — no session table, and rotating the passcode invalidates
+every existing cookie for free. `routes/recipes.ts` + `routes/images.ts`:
+list/detail/image-serving, all gated. Verified live against `wrangler dev`
+before deploying: full auth flow (401/200 paths), tampered-cookie rejection
+(confirmed via curl, not just `document.cookie` — HttpOnly correctly blocks
+JS from touching it at all), real recipe content end-to-end.
+
+**Frontend** (`src/`) — hand-rolled router (no dependency), passcode gate,
+photo-forward 2-up library grid with filter sheet (meal type, cuisine,
+cook-time slider with an explicit "unknown time" toggle for the 11 unset
+recipes, attribute/equipment facets, has-photo/verified/show-components),
+client-side search, and a recipe detail view (hero, grouped ingredients
+with a serving-count scaler, numbered steps, source citation, required-
+component links, an honest "No recipe written yet" state that still shows
+known ingredients and any required component). Desktop/tablet gets a
+master-detail split per §7.3; phone gets one screen at a time. No bottom
+tab bar this phase — deliberate: 4 of 5 destinations don't exist yet, and a
+dead-end nav tab is worse than no nav. Components hidden from browsing by
+default (toggle to reveal) — they're real recipes now but shouldn't leak
+into casual browsing.
+
+Design process: read `docs/PRD.md` §7 first, wrote `PRODUCT.md` from it
+directly rather than re-running a fresh interview (the PRD already answers
+what init.md asks), confirmed the two genuinely-open choices (accent color:
+deep sage; typeface: system stack) with the user in one round rather than
+running the full concept-tournament — the brief already pinned Cook Well as
+reference, and a pinned brief is exempt from the roll. `DESIGN.md` records
+the built system. **Disclosed limitation:** this session's Browser pane
+never composited frames (screenshot/click tooling errored consistently), so
+the formal pixel-level finish review couldn't run. Verified instead via the
+mechanical detector (clean, zero findings), full DOM/content inspection
+against real data, and real interaction via dispatched DOM events. A
+genuine visual pass — does the accent read right at a glance, is spacing
+rhythm consistent — hasn't happened and is worth a short follow-up.
+
+**Remote deploy — done, not simulated.** Both blockers Phase 0 flagged are
+now actually exercised:
+- `wrangler d1 migrations apply --remote` **fails** on migrations containing
+  multi-statement `CREATE TRIGGER ... BEGIN...END;` blocks — a
+  request to D1's remote HTTP API errors `incomplete input: SQLITE_ERROR`
+  on the very first statement. `wrangler d1 execute --remote --file` (the
+  same mechanism `transform.ts`/`restore.ts` already use) handles the same
+  file correctly. Worked around by applying both migrations via
+  `execute --file` and manually inserting the corresponding
+  `d1_migrations` bookkeeping rows so future `migrations apply` runs see
+  them as already applied. **If a future migration needs `--remote` and
+  contains triggers/multi-statement blocks, use `execute --file`, not
+  `migrations apply`, and record it in `d1_migrations` by hand.**
+- **Found a second real bug only remote could reveal:** `backup.ts`'s
+  table-export loop hit `D1_ERROR: access to _cf_KV.key is prohibited` —
+  real D1 has a Cloudflare-internal `_cf_KV` system table that local
+  Miniflare emulation doesn't have, so Phase 0's local-only backup/restore
+  proof never caught it. Fixed by excluding the whole `_cf_*` namespace
+  (not just naming `_cf_KV` specifically — future Cloudflare-internal
+  tables should self-exclude). Backup and restore then re-proven against
+  the real bucket: triggered a real backup (15 tables, 3709 rows), wiped
+  via `backup:restore --remote`, all 15 tables matched exactly.
+- `APP_PASSCODE` secret set (value chosen by Sebastian, never written to
+  any file — piped directly into `wrangler secret put` via stdin). Flagged
+  once that it's a short 4-digit code and there's no rate limiting on
+  `/api/session` yet; Sebastian's call to make for a household-only gate.
+- Cron trigger (`0 8 * * *`) deployed and confirmed present in the deploy
+  output; not fired live this session (next real firing is the actual
+  nightly schedule).
+- Transient `error code: 1101` / stale `404`s immediately after each deploy
+  turned out to be ordinary Cloudflare edge-propagation lag (~60-90s),
+  confirmed by cache-busted requests returning correctly immediately and
+  everything stabilizing on retry — not a real defect, noted so a future
+  session doesn't chase it as one.
+
+### Explicitly deferred (flagged, not forgotten)
+
+- **§9.2 AI enrichment** — quantities/steps for the ~173 still-blank
+  recipes, `substitutes[]`, refined `cook_time_minutes`, component
+  `yield_*`. Deliberately out of scope: a read-only browse phase doesn't
+  need it, and the honest "No recipe written yet" state is a permanent UI
+  requirement either way, not a placeholder for this pass alone.
+- **§9.5 real photo sourcing** — 146/232 recipes render a typographic
+  placeholder card. Curation work, not code.
+- **The D6 peanut rule has no ingredient to attach to** (see above) — needs
+  a real "Peanuts" or similar ingredient added in Notion, then a
+  `household_rules` row, before Phase 3's recommender can enforce it.
+- **`contains_allergens[]` vs `household_rules`** — still unresolved from
+  Phase 0, still not blocking (no enforcement exists yet either way).
+- **The `GET /api/recipes` all-232-in-one-payload design** is a scale
+  assumption (~40 KB gzipped today), not a permanent architecture — revisit
+  if the library grows past roughly 1000 recipes.
+- **No dark mode.** Not in the PRD; not invented. Light mode only.
+- **No formal pixel-level visual QA this session** (Browser pane
+  limitation, see above) — worth a short follow-up pass.
+
+### What Phase 2 needs to know
+
+- **Recipe ids are not stable across `db:load` reruns** — the transform
+  always wipes and reassigns ids. `images.ts` re-resolves recipe ids by
+  `notion_page_id` on every upload for exactly this reason; anything Phase
+  2 builds that stores a raw `recipe_id` needs the same care, or needs to
+  resolve through `notion_page_id` instead.
+- **Rerun `images:upload` after every `db:load`** — `db:load` wipes the
+  `images` table too (ids would otherwise dangle).
+- The single-Worker-serves-everything decision (wrangler.jsonc's `assets`
+  binding) means Phase 2's Plan/Grocery/Pantry routes are more `/api/*`
+  additions to the same `index.ts`, not a new deploy target.
+- Bottom tab bar (§7.2) should land in Phase 2 once Plan/Grocery exist —
+  it was deliberately withheld this phase rather than shipped half-dead.
+- `PRODUCT.md` and `DESIGN.md` (repo root) now exist — read `DESIGN.md`
+  before touching visual work again rather than re-deriving the system.
+- The `d1 migrations apply --remote` + trigger-block bug above will bite
+  again the moment a Phase 2 migration adds another trigger and needs a
+  remote apply — use `execute --file` and hand-record `d1_migrations`.

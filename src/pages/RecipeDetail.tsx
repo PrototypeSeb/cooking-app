@@ -1,0 +1,235 @@
+import { useEffect, useState } from 'react'
+import { fetchRecipeDetail, imageUrl, UnauthorizedError, type RecipeDetail as RecipeDetailType, type RecipeIngredientView } from '../lib/api'
+import { formatAmount, scaleAmount } from '../lib/format'
+import { Link } from '../router'
+import { RecipePlaceholderArt } from '../components/RecipePlaceholderArt'
+
+function groupIngredients(ingredients: RecipeIngredientView[]): Array<[string | null, RecipeIngredientView[]]> {
+  const groups = new Map<string | null, RecipeIngredientView[]>()
+  for (const ing of ingredients) {
+    const key = ing.group
+    if (!groups.has(key)) groups.set(key, [])
+    groups.get(key)!.push(ing)
+  }
+  // Ungrouped ("For the sauce" == null) ingredients lead, named groups follow
+  // in first-seen order — matches how the cookbook body itself lists them.
+  return [...groups.entries()].sort(([a], [b]) => (a === null ? -1 : b === null ? 1 : 0))
+}
+
+function IngredientLine({
+  ingredient,
+  recipeServings,
+  targetServings,
+}: {
+  ingredient: RecipeIngredientView
+  recipeServings: number
+  targetServings: number
+}) {
+  const amount = ingredient.amount !== null ? scaleAmount(ingredient.amount, recipeServings, targetServings) : null
+  return (
+    <li className="flex gap-2 py-1.5 text-sm text-neutral-700">
+      <span className="min-w-14 shrink-0 text-neutral-500 tabular-nums">
+        {amount !== null ? `${formatAmount(amount)}${ingredient.unit ? ` ${ingredient.unit}` : ''}` : ''}
+      </span>
+      <span>
+        {ingredient.name}
+        {ingredient.prepNote && <span className="text-neutral-500">, {ingredient.prepNote}</span>}
+        {ingredient.isOptional && <span className="text-neutral-400 italic"> (optional)</span>}
+      </span>
+    </li>
+  )
+}
+
+function NoRecipeYet({ ingredients }: { ingredients: RecipeIngredientView[] }) {
+  return (
+    <div className="rounded-xl border border-dashed border-neutral-300 bg-neutral-50 p-5">
+      <p className="text-sm font-medium text-neutral-600">No recipe written yet</p>
+      <p className="mt-1 text-sm text-neutral-500">
+        This dish is on the list, but the steps and amounts haven't been written down. Here's what goes in it:
+      </p>
+      {ingredients.length > 0 && (
+        <ul className="mt-3 flex flex-wrap gap-x-2 gap-y-1 text-sm text-neutral-600">
+          {ingredients.map((ing, i) => (
+            <span key={i}>
+              {ing.name}
+              {i < ingredients.length - 1 && <span className="text-neutral-300">,</span>}
+            </span>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnauthorized: () => void }) {
+  const [recipe, setRecipe] = useState<RecipeDetailType | null | undefined>(undefined)
+  const [error, setError] = useState(false)
+  const [targetServings, setTargetServings] = useState<number | null>(null)
+
+  useEffect(() => {
+    setRecipe(undefined)
+    setError(false)
+    fetchRecipeDetail(slug)
+      .then((r) => {
+        setRecipe(r)
+        setTargetServings(r?.servings ?? null)
+      })
+      .catch((err) => {
+        if (err instanceof UnauthorizedError) onUnauthorized()
+        else setError(true)
+      })
+  }, [slug, onUnauthorized])
+
+  if (error) {
+    return <p className="p-6 text-center text-sm text-neutral-500">Couldn't load this recipe. Check your connection and reload.</p>
+  }
+  if (recipe === undefined) {
+    return <p className="p-6 text-center text-sm text-neutral-400">Loading…</p>
+  }
+  if (recipe === null) {
+    return (
+      <div className="p-6 text-center">
+        <p className="text-sm text-neutral-500">Recipe not found.</p>
+        <Link to="/recipes" className="mt-2 inline-block text-sm text-accent-600">
+          Back to recipes
+        </Link>
+      </div>
+    )
+  }
+
+  const servings = targetServings ?? recipe.servings
+  const groups = groupIngredients(recipe.ingredients)
+
+  return (
+    <article className="mx-auto w-full max-w-2xl pb-24">
+      <div className="aspect-4/3 w-full overflow-hidden bg-neutral-100 sm:rounded-b-2xl">
+        {recipe.heroImageKey ? (
+          <img
+            src={imageUrl(recipe.heroImageKey, 'full')}
+            alt=""
+            className="h-full w-full object-cover"
+          />
+        ) : (
+          <RecipePlaceholderArt title={recipe.title} cuisine={recipe.cuisine} />
+        )}
+      </div>
+
+      <div className="flex flex-col gap-6 px-4 pt-5 sm:px-6">
+        <header className="flex flex-col gap-2">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-neutral-500">
+            {recipe.origin && (
+              <span className="rounded-full bg-neutral-100 px-2 py-0.5 font-medium text-neutral-600">{recipe.origin}</span>
+            )}
+            {recipe.cuisine && <span>{recipe.cuisine}</span>}
+            {recipe.cookTimeMinutes !== null && (
+              <>
+                <span aria-hidden>·</span>
+                <span>{recipe.cookTimeMinutes} min</span>
+              </>
+            )}
+          </div>
+          <h1 className="text-2xl font-medium text-neutral-800">{recipe.title}</h1>
+          {(recipe.sourceCitation || recipe.sourceUrl) && (
+            <p className="text-sm text-neutral-500">
+              Source:{' '}
+              {recipe.sourceUrl ? (
+                <a href={recipe.sourceUrl} target="_blank" rel="noreferrer" className="text-accent-600 hover:underline">
+                  {recipe.sourceUrl}
+                </a>
+              ) : (
+                recipe.sourceCitation
+              )}
+            </p>
+          )}
+        </header>
+
+        {recipe.components.length > 0 && (
+          <section className="flex flex-col gap-2">
+            <h2 className="text-sm font-medium text-neutral-700">Requires</h2>
+            <div className="flex flex-col gap-2">
+              {recipe.components.map((c) => (
+                <Link
+                  key={c.slug}
+                  to={`/recipes/${c.slug}`}
+                  className="flex items-center gap-3 rounded-lg border border-neutral-200 p-2.5 hover:border-neutral-300"
+                >
+                  <div className="h-10 w-10 shrink-0 overflow-hidden rounded-md bg-neutral-100">
+                    {c.heroImageKey && <img src={imageUrl(c.heroImageKey, 'thumb')} alt="" className="h-full w-full object-cover" />}
+                  </div>
+                  <span className="text-sm text-neutral-700">{c.title}</span>
+                  {!c.isRequired && <span className="ml-auto text-xs text-neutral-400">optional</span>}
+                </Link>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {!recipe.hasRecipe ? (
+          <NoRecipeYet ingredients={recipe.ingredients} />
+        ) : (
+          <>
+            <section className="flex flex-col gap-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-medium text-neutral-700">Ingredients</h2>
+                <div className="flex items-center gap-2 text-sm text-neutral-600">
+                  <button
+                    type="button"
+                    aria-label="Fewer servings"
+                    onClick={() => setTargetServings(Math.max(1, servings - 1))}
+                    className="flex h-7 w-7 items-center justify-center rounded-full border border-neutral-300 text-neutral-600 hover:border-neutral-400"
+                  >
+                    −
+                  </button>
+                  <span className="tabular-nums">Serves {servings}</span>
+                  <button
+                    type="button"
+                    aria-label="More servings"
+                    onClick={() => setTargetServings(servings + 1)}
+                    className="flex h-7 w-7 items-center justify-center rounded-full border border-neutral-300 text-neutral-600 hover:border-neutral-400"
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+              <div className="divide-y divide-neutral-100">
+                {groups.map(([group, items]) => (
+                  <div key={group ?? '__ungrouped'} className="py-2 first:pt-0">
+                    {group && <p className="pb-1 text-xs font-medium tracking-wide text-neutral-500 uppercase">{group}</p>}
+                    <ul>
+                      {items.map((ing, i) => (
+                        <IngredientLine key={i} ingredient={ing} recipeServings={recipe.servings} targetServings={servings} />
+                      ))}
+                    </ul>
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            {recipe.steps.length > 0 && (
+              <section className="flex flex-col gap-3">
+                <h2 className="text-sm font-medium text-neutral-700">Steps</h2>
+                <ol className="flex flex-col gap-3">
+                  {recipe.steps.map((step) => (
+                    <li key={step.stepNumber} className="flex gap-3 text-sm text-neutral-700">
+                      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-accent-100 text-xs font-medium text-accent-700">
+                        {step.stepNumber}
+                      </span>
+                      <span className="pt-0.5">{step.text}</span>
+                    </li>
+                  ))}
+                </ol>
+              </section>
+            )}
+
+            {recipe.notes && (
+              <section className="flex flex-col gap-2">
+                <h2 className="text-sm font-medium text-neutral-700">Notes</h2>
+                <p className="text-sm whitespace-pre-line text-neutral-600">{recipe.notes}</p>
+              </section>
+            )}
+          </>
+        )}
+      </div>
+    </article>
+  )
+}

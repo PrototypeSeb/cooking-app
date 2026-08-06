@@ -1,0 +1,139 @@
+import { useEffect, useMemo, useState } from 'react'
+import { fetchRecipes, UnauthorizedError, type RecipeSummary } from '../lib/api'
+import {
+  DEFAULT_FILTERS,
+  distinctAttributes,
+  distinctCuisines,
+  distinctEquipment,
+  distinctMealTypes,
+  filterAndSort,
+  type RecipeFilters,
+  type SortOption,
+} from '../lib/recipe-filters'
+import { RecipeCard } from '../components/RecipeCard'
+import { FilterSheet } from '../components/FilterSheet'
+
+const SORT_LABELS: Record<SortOption, string> = {
+  recent: 'Recently added',
+  leastCooked: 'Least recently cooked',
+  mostCooked: 'Most cooked',
+  az: 'A–Z',
+}
+
+function countActiveFilters(f: RecipeFilters): number {
+  let n = 0
+  if (f.mealType) n++
+  if (f.cuisine) n++
+  if (f.maxCookTime !== null) n++
+  if (f.attributes.length > 0) n++
+  if (f.equipment.length > 0) n++
+  if (f.hasPhotoOnly) n++
+  if (f.verifiedOnly) n++
+  if (f.showComponents) n++
+  return n
+}
+
+export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }) {
+  const [recipes, setRecipes] = useState<RecipeSummary[] | null>(null)
+  const [error, setError] = useState(false)
+  const [filters, setFilters] = useState<RecipeFilters>(DEFAULT_FILTERS)
+  const [sortBy, setSortBy] = useState<SortOption>('recent')
+  const [sheetOpen, setSheetOpen] = useState(false)
+
+  useEffect(() => {
+    fetchRecipes()
+      .then(setRecipes)
+      .catch((err) => {
+        if (err instanceof UnauthorizedError) onUnauthorized()
+        else setError(true)
+      })
+  }, [onUnauthorized])
+
+  const filterOptions = useMemo(
+    () =>
+      recipes
+        ? {
+            mealTypes: distinctMealTypes(recipes),
+            cuisines: distinctCuisines(recipes),
+            attributes: distinctAttributes(recipes),
+            equipment: distinctEquipment(recipes),
+          }
+        : { mealTypes: [], cuisines: [], attributes: [], equipment: [] },
+    [recipes],
+  )
+
+  const results = useMemo(() => (recipes ? filterAndSort(recipes, filters, sortBy) : []), [recipes, filters, sortBy])
+
+  return (
+    <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-4 pt-4 pb-24 sm:px-6">
+      <div className="sticky top-0 z-10 -mx-4 flex flex-col gap-3 bg-neutral-50/95 px-4 pt-2 pb-3 backdrop-blur-sm sm:-mx-6 sm:px-6">
+        <h1 className="text-xl font-medium text-neutral-800">Recipes</h1>
+        <div className="flex gap-2">
+          <input
+            type="search"
+            placeholder="Search recipes, ingredients, cuisine…"
+            value={filters.query}
+            onChange={(e) => setFilters({ ...filters, query: e.target.value })}
+            className="min-w-0 flex-1 rounded-lg border border-neutral-300 bg-neutral-0 px-3 py-2 text-sm text-neutral-800 outline-none focus:border-accent-500 focus:ring-2 focus:ring-accent-200"
+          />
+          <button
+            type="button"
+            onClick={() => setSheetOpen(true)}
+            className="relative shrink-0 rounded-lg border border-neutral-300 bg-neutral-0 px-3 py-2 text-sm font-medium text-neutral-700 hover:border-neutral-400"
+          >
+            Filters
+            {countActiveFilters(filters) > 0 && (
+              <span className="absolute -top-1.5 -right-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-accent-600 text-[10px] text-white">
+                {countActiveFilters(filters)}
+              </span>
+            )}
+          </button>
+          <select
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as SortOption)}
+            aria-label="Sort recipes"
+            className="shrink-0 rounded-lg border border-neutral-300 bg-neutral-0 px-2 py-2 text-sm text-neutral-700"
+          >
+            {(Object.keys(SORT_LABELS) as SortOption[]).map((opt) => (
+              <option key={opt} value={opt}>
+                {SORT_LABELS[opt]}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      {error && (
+        <p className="py-12 text-center text-sm text-neutral-500">
+          Couldn't load recipes. Check your connection and reload.
+        </p>
+      )}
+
+      {!error && recipes === null && (
+        <p className="py-12 text-center text-sm text-neutral-400">Loading recipes…</p>
+      )}
+
+      {!error && recipes !== null && results.length === 0 && (
+        <p className="py-12 text-center text-sm text-neutral-500">No recipes match these filters.</p>
+      )}
+
+      {results.length > 0 && (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+          {results.map((recipe) => (
+            <RecipeCard key={recipe.id} recipe={recipe} />
+          ))}
+        </div>
+      )}
+
+      <FilterSheet
+        open={sheetOpen}
+        onClose={() => setSheetOpen(false)}
+        filters={filters}
+        onChange={setFilters}
+        onReset={() => setFilters(DEFAULT_FILTERS)}
+        resultCount={results.length}
+        {...filterOptions}
+      />
+    </div>
+  )
+}

@@ -22,6 +22,7 @@ logs
 # Extracted Notion data — large, regenerable, may contain private notes
 data/notion-export/
 data/images-raw/
+data/images-processed/
 
 # OS / editor
 .DS_Store

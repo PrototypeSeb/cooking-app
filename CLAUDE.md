@@ -6,21 +6,32 @@ building a feature. Do not re-derive decisions already logged there (§13).
 
 ## Current state (2026-08-06)
 
-Greenfield. **No data has been extracted from Notion yet** and no images have
-been downloaded — the PRD's audit numbers came from live API queries, not an
-export. Phase 0 produces `data/notion-export/` and `data/images-raw/`.
-Do not assume either exists.
+Phase 1 shipped and is **live**: https://cooking-app-api.smorontablanco.workers.dev
+(passcode-gated, verified on both phones). The real §9.3 transform is loaded
+(232 recipes, 389 ingredients), 86 images have thumb/card/full webp variants
+in R2, and the Worker serves both the API and the built SPA. Read
+docs/PROGRESS.md for what Phase 1 actually shipped/stubbed before starting
+Phase 2 — don't re-derive it from the code.
 
 ## Stack
 - React + TypeScript + Vite, installable PWA
 - Tailwind
-- Cloudflare: Pages (host) · Workers (API) · D1 (SQLite) · R2 (images)
-- One shared household passcode. No per-user accounts.
+- Cloudflare Workers: one Worker serves the built SPA (via the `ASSETS`
+  binding) *and* the API from a single origin — not a separate Pages
+  project (Phase 0's Pages project exists but is unused; see
+  workers/api/wrangler.jsonc's comment for why same-origin was chosen).
+  D1 (SQLite) · R2 (images).
+- One shared household passcode, session via an HMAC cookie
+  (workers/api/src/auth.ts) — no per-user accounts.
 
 ## Commands
 - `npm run dev` · `npm run build` · `npm run test`
-- `npm run deploy` — Cloudflare Pages
-- `npm run db:migrate` · `npm run db:seed`
+- `npm run deploy` — builds the SPA and deploys the single Worker (`wrangler
+  deploy`), which serves both the app and the API
+- `npm run db:migrate` · `npm run db:load` — the real §9.3 transform (not a seed);
+  always wipes and reloads recipes/ingredients/images from the latest
+  `npm run extract` snapshot — re-run `images:upload` after every `db:load`
+- `npm run images:build` · `npm run images:upload` — thumbnail pipeline + R2 upload
 - `npm run extract` — one-shot Notion extraction (needs `NOTION_TOKEN` in `.env`)
 
 ## Non-negotiables

@@ -6,7 +6,12 @@
     "types": ["node"],
     "strict": true,
     "skipLibCheck": true,
-    "noEmit": true
+    "noEmit": true,
+    // Scripts run directly via `node` (no build step), and Node's ESM
+    // resolver requires explicit extensions on relative imports —
+    // confirmed by hitting ERR_MODULE_NOT_FOUND without them. This lets
+    // tsc accept the same `.ts`-suffixed imports Node actually needs.
+    "allowImportingTsExtensions": true
   },
   "include": ["scripts"]
 }

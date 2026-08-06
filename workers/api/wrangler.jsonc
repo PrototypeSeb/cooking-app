@@ -22,6 +22,20 @@
     }
   ],
 
+  // Phase 1: one Worker serves the built SPA (dist/) *and* the API from a
+  // single origin, rather than Phase 0's separate (never-deployed) Pages
+  // project. Same-origin is what lets the passcode be a first-party
+  // cookie and images.r2_key resolve via a plain <img> tag — neither
+  // works cleanly cross-origin (a pages.dev → workers.dev cookie is
+  // third-party and Safari ITP blocks it; <img> can't carry an
+  // Authorization header at all). The Pages project is left in place,
+  // just unused, per this phase's explicit deploy decision.
+  "assets": {
+    "directory": "../../dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application"
+  },
+
   // Nightly backup (§8.5): export D1 to JSON, write to R2. 08:00 UTC ≈
   // 3–4am Eastern, off-hours for a household that shops on Saturdays.
   "triggers": {

@@ -1,1 +1,58 @@
 @import "tailwindcss";
+
+/*
+  Direction contract — Phase 1 recipe library (PRD §6.2, §6.3, §7).
+
+  THESIS: browses like a shelf of the household's own well-used cookbooks,
+  not a scrolling feed — photography leads, text stays quiet, and the app
+  is never coy about what's a real recipe versus a name with no content yet.
+  OWN-WORLD: near-white warm-neutral ground, one deep sage accent used
+  sparingly (active state, verified mark, links), soft warm-gray borders,
+  system sans throughout, restrained 2-up photography-forward grid on
+  phone widening to a master/detail split at tablet+.
+  STORY: Sebastian/Maizah open the app to their own real 232 dishes,
+  filter and search fluidly, and land on a clean recipe page that's either
+  the real thing or an honest "nothing written yet" state — never a lie.
+  FIRST VIEWPORT: full-screen single-field passcode gate, thumb-reachable,
+  then a photo-forward library grid with a pinned search/filter bar.
+  FORM: Restrained/Operate direction, brief-pinned to Cook Well (PRD
+  §7.4) and confirmed with the user this session (accent color, type
+  stack) rather than rolled — a pinned brief is exempt from the concept
+  tournament. Light mode only this phase: PRD specifies no dark-mode
+  requirement, and the real use scene (kitchen counter, grocery aisle) is
+  ordinarily well-lit; not invented.
+  FINISH: unreviewed and undocumented is unfinished; this build ends with
+  the finish review, the verdict, and DESIGN.md.
+*/
+
+@theme {
+  --font-sans:
+    -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+
+  /* Warm neutral ground — not cream/parchment (the reflexive "warm family
+     subject" rendition this direction deliberately avoids), a quiet
+     low-saturation warm gray instead. */
+  --color-neutral-0: #fffefc;
+  --color-neutral-50: #faf9f6;
+  --color-neutral-100: #f3f1ec;
+  --color-neutral-200: #e7e3da;
+  --color-neutral-300: #d3cdc0;
+  --color-neutral-400: #aca397;
+  --color-neutral-500: #8c8276;
+  --color-neutral-600: #6c6459;
+  --color-neutral-700: #524b42;
+  --color-neutral-800: #38332c;
+  --color-neutral-900: #26221d;
+
+  /* The one accent — deep sage/herb green. */
+  --color-accent-50: #f2f5ef;
+  --color-accent-100: #e1e9da;
+  --color-accent-200: #c3d3b5;
+  --color-accent-300: #a0b98c;
+  --color-accent-400: #7fa066;
+  --color-accent-500: #5f8149;
+  --color-accent-600: #4a6939;
+  --color-accent-700: #3c5530;
+  --color-accent-800: #314529;
+  --color-accent-900: #293a23;
+}
