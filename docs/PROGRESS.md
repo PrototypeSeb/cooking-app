@@ -1515,5 +1515,39 @@ from any input.
   preserved but an explicit null **cannot currently clear** a field (e.g.
   emptying `notes`). Flagged rather than fixed — no edit UI exists yet to
   say which behaviour is wanted.
-- Nothing here is deployed and migration 0007 is **local only**. Remote needs
-  `migrations apply` before the Worker that reads `cook_time_source` ships.
+#### Deployed
+
+Version `83643f19-67fa-47db-8a6f-67761be9ce44`, commit `b37d18e`. Migration
+0007 applied to remote **before** the code reading `cook_time_source`
+shipped, per Phase 3's ordering. No triggers in it, so plain
+`migrations apply --remote` worked — the `execute --file` workaround remains
+specific to multi-statement `CREATE TRIGGER` blocks.
+
+Remote backfill matches local exactly (129×25, 74×45, 10×90, 8×150, 11 NULL)
+and remote data is intact: 232 recipes, 389 ingredients, 9 plan entries, 577
+grocery items, 72 ops. That item count is itself worth noting — it was 344
+while the rebuild was broken, so **list 3 converged to a full list**,
+independently confirming Workstream 0's fix on real data.
+
+Post-deploy smoke: `/health` and `/` 200, `/api/import/preview` and
+`/api/import/paste` correctly 401 without a session (registered and gated,
+not 404), `/sw.js` still serving real workbox content.
+
+#### The one thing the live test did NOT prove
+
+**Every scrape so far went out from this machine's IP, not from Cloudflare's
+edge.** `wrangler dev` runs the Worker locally, so its outbound `fetch` comes
+from a residential address; a deployed Worker's comes from Cloudflare. Recipe
+sites commonly run bot protection that treats datacenter traffic differently,
+so a URL that imports cleanly in local verification can return 403 in
+production. This is the same class of gap as Phase 2B's "connection refused
+is not airplane mode" and Workstream 0's "local D1 is not remote D1" — the
+third time this project has been bitten by a local stand-in behaving
+unlike the real thing.
+
+Nothing here is a reason to change the code yet. It IS a reason to treat the
+first real import from a phone as a genuine test rather than a formality,
+and to read a 403 as "this site blocks Cloudflare" rather than "the scraper
+is broken." §6.8's paste-text fallback (`/api/import/paste`, already built
+and running the identical pipeline from matching onward) is the designed
+answer if a favourite site turns out to block.
