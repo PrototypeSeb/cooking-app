@@ -71,7 +71,14 @@ export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-4 pt-4 pb-24 sm:px-6">
-      <div className="sticky top-0 z-10 -mx-4 flex flex-col gap-3 bg-neutral-50/95 px-4 pt-2 pb-3 backdrop-blur-sm sm:-mx-6 sm:px-6">
+      {/* `top-0` alone is a real-device bug, not just a style choice: `body`'s
+          safe-area padding (index.css) only fixes this header's UNSTUCK
+          position — `position: sticky` re-anchors to the raw viewport edge
+          the moment it actually sticks, ignoring any ancestor's padding. On
+          notched iPhones that meant the header slid back under the status
+          bar on scroll even after the initial-load fix. `top-[env(...)]`
+          sticks at the safe-area boundary instead, consistently. */}
+      <div className="sticky top-[env(safe-area-inset-top)] z-10 -mx-4 flex flex-col gap-3 bg-neutral-50/95 px-4 pt-2 pb-3 backdrop-blur-sm sm:-mx-6 sm:px-6">
         {/* §6.8's entry point. Deliberately NOT a sixth tab: five is already
             the limit §7.2 set, and adding a recipe is an errand, not a place
             you live in. */}
@@ -105,11 +112,19 @@ export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }
               </span>
             )}
           </button>
+          {/* Real bug: a bare `shrink-0` <select> never yields width to its
+              flex siblings — native selects size to their content's
+              intrinsic width by default, and the longest option here
+              ("Least recently cooked") is wide enough that it squeezed the
+              search input down to a single visible character. A capped
+              width lets the closed control truncate (the open dropdown
+              still shows every option in full) while actually participating
+              in the flex layout instead of opting out of it. */}
           <select
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value as SortOption)}
             aria-label="Sort recipes"
-            className="shrink-0 rounded-lg border border-neutral-300 bg-neutral-0 px-2 py-2 text-sm text-neutral-700"
+            className="w-28 shrink-0 truncate rounded-lg border border-neutral-300 bg-neutral-0 px-2 py-2 text-sm text-neutral-700 sm:w-40"
           >
             {(Object.keys(SORT_LABELS) as SortOption[]).map((opt) => (
               <option key={opt} value={opt}>

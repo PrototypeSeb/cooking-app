@@ -25,6 +25,34 @@
   the finish review, the verdict, and DESIGN.md.
 */
 
+/*
+  Real-device finding, iPhone 15 Pro / Pro Max: page titles and header
+  actions ("Pantry", "Grocery … Rebuild from plan", "Recipes") rendered
+  under the status bar / Dynamic Island once installed to the home screen.
+
+  Root cause: `index.html`'s `apple-mobile-web-app-status-bar-style` is
+  `black-translucent`, which is what makes the installed app draw full-
+  height and full-bleed behind the status bar in the first place (the
+  alternative, `default`, pushes content down but paints an opaque bar —
+  wrong for a light-themed app). Full-bleed means the SAFE AREA is this
+  app's job, not the OS's, and nothing was reserving it. `viewport-fit=cover`
+  (also in index.html) is what makes the `env(safe-area-inset-*)` values
+  below non-zero in the first place — Safari reports them as 0 without it.
+
+  Applied to `body` rather than a React wrapper so it holds for every auth
+  state (the passcode gate and the "checking" splash render before any
+  app-level wrapper exists) and needs no per-page edits — ordinary
+  document-flow content (every page header except RecipeLibrary's, which
+  is `position: sticky` and handled separately in RecipeLibrary.tsx) is
+  simply pushed down by it. `position: fixed` elements (TabBar,
+  PendingChangesIndicator) are NOT affected by body padding — those carry
+  their own explicit inset.
+*/
+body {
+  padding-top: env(safe-area-inset-top);
+  background: var(--color-neutral-50);
+}
+
 @theme {
   --font-sans:
     -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;

@@ -41,6 +41,13 @@ const UNIT_SYNONYMS: Record<string, string> = {
   bunch: 'bunch', bunches: 'bunch',
   can: 'can', cans: 'can',
   pinch: 'pinch', pinches: 'pinch',
+  // "2 c. tomato puree" — abbreviation observed directly in a real import
+  // (a real recipe's "c." never resolved to a unit at all before this,
+  // landing whole in the descriptor as "c. tomato puree"). Single-letter
+  // synonyms are otherwise avoided (too easy to false-positive), but this
+  // one is safe: it can only ever appear immediately after the parsed
+  // amount, never as the start of an ingredient name.
+  c: 'cup',
   // freeform pass-through — not in §5.3's canonical list, kept as-is
   quart: 'quart', quarts: 'quart',
   package: 'package', packages: 'package',
@@ -113,9 +120,21 @@ export function parseIngredientLine(rawLine: string): ParsedIngredientLine {
   let rest = text.slice(length).trim()
 
   let unit: string | null = null
-  const unitMatch = rest.match(/^([a-zA-Z.]+)\b/)
+  // Real bug, found live on a real import: "2 tsp. ground coriander" and
+  // "2 lb. skinless, boneless chicken breasts" both produced a stray
+  // leading "." on the descriptor (". ground coriander", ". skinless" —
+  // the latter then split on its own comma into a garbage one-word
+  // "ingredient"). Root cause was here: `[a-zA-Z.]+\b` greedily includes
+  // the trailing period in the match attempt, but a period followed by a
+  // space is NOT a `\b` boundary (both sides are non-word characters), so
+  // the regex backtracks to match the letters only — "tsp", not "tsp." —
+  // leaving the period as an orphaned first character of whatever's left.
+  // Matching the period explicitly and OUTSIDE the boundary-sensitive
+  // group, rather than leaning on `\b` to consume it, fixes this for every
+  // abbreviated unit ("tbsp.", "oz.", "c.", …), not just the two observed.
+  const unitMatch = rest.match(/^([a-zA-Z]+)\.?/)
   if (unitMatch) {
-    const word = unitMatch[1].toLowerCase().replace(/\.$/, '')
+    const word = unitMatch[1].toLowerCase()
     const canonical = UNIT_SYNONYMS[word]
     if (canonical) {
       const afterUnit = rest.slice(unitMatch[0].length).trim()

@@ -29,6 +29,12 @@ export function TabBar({ current }: { current: Route['name'] }) {
   return (
     <nav
       className="fixed inset-x-0 bottom-0 z-20 border-t border-neutral-200 bg-neutral-0/95 backdrop-blur-sm lg:hidden"
+      // `position: fixed` is measured from the raw viewport, so body's
+      // safe-area padding (index.css) never reaches this — it needs its own,
+      // for the home-indicator strip every Face ID iPhone reserves along
+      // the bottom edge. `pb-2.5` below is the existing pre-notch padding;
+      // this is added on top of it, not a replacement.
+      style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
       aria-label="Primary"
     >
       <div className="mx-auto flex max-w-6xl">

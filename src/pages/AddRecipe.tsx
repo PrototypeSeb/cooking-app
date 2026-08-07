@@ -95,8 +95,20 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   )
 }
 
+// Real bug, found live: the Minutes field ran off the right edge of the
+// screen. Root cause was two compounding gaps, neither hypothetical —
+//   1. No `w-full`. A bare <input> has no intrinsic width tied to its
+//      container; it renders at the browser's default (~20 characters).
+//      Two such inputs side by side in a `flex gap-3` row (Serves +
+//      Minutes) both wanting ~180px on a ~370px-wide phone overflow the
+//      row outright, and the second one is what visibly runs off-screen.
+//   2. `text-sm` is 14px. iOS Safari auto-zooms the viewport on focusing
+//      any input under 16px, which — on top of #1 — is what made the
+//      layout look actively broken rather than merely cramped once tapped.
+// `w-full` (below) plus `min-w-0` on each flex-1 wrapper (see the Serves/
+// Minutes row) fixes #1; `text-base` fixes #2.
 const inputClass =
-  'rounded-lg border border-neutral-300 px-3 py-2 text-sm text-neutral-800 placeholder:text-neutral-400 focus:border-accent-500 focus:outline-none'
+  'w-full rounded-lg border border-neutral-300 px-3 py-2 text-base text-neutral-800 placeholder:text-neutral-400 focus:border-accent-500 focus:outline-none'
 
 export function AddRecipe({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [stage, setStage] = useState<Stage>('start')
@@ -378,12 +390,12 @@ function ConfirmStep({
       </Field>
 
       <div className="flex gap-3">
-        <div className="flex-1">
+        <div className="min-w-0 flex-1">
           <Field label="Serves">
             <input value={servings} onChange={(e) => setServings(e.target.value)} inputMode="numeric" className={inputClass} />
           </Field>
         </div>
-        <div className="flex-1">
+        <div className="min-w-0 flex-1">
           <Field label="Minutes">
             <input value={cookTime} onChange={(e) => setCookTime(e.target.value)} inputMode="numeric" className={inputClass} />
           </Field>

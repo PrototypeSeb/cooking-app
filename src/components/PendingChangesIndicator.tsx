@@ -68,7 +68,10 @@ export function PendingChangesIndicator() {
   const hasFailures = status.failed.length > 0
 
   return (
-    <div className="fixed top-3 right-3 z-30">
+    // `fixed`, so — same as TabBar — body's safe-area padding never reaches
+    // it; this pill sits at the same top-right corner as the Dynamic Island
+    // on the exact phones this was found on, so it gets the same treatment.
+    <div className="fixed right-3 z-30" style={{ top: 'calc(env(safe-area-inset-top) + 0.75rem)' }}>
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}

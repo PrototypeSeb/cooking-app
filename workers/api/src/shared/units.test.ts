@@ -96,6 +96,53 @@ describe('parseIngredientLine', () => {
       prepNote: 'chopped',
     })
   })
+
+  /**
+   * Real bug, found live on a real import (docs/PROGRESS.md). A period
+   * directly after an abbreviated unit ("tsp.", "lb.") was left as an
+   * orphaned leading character on the descriptor — ". ground coriander" —
+   * and when the abbreviation preceded a prep-note comma, the stray period
+   * became its own one-word "ingredient": "2 lb. skinless, boneless
+   * chicken breasts" produced descriptor ". skinless" with "boneless
+   * chicken breasts" demoted to a prep note. Root cause: `\b` never
+   * matches between a period and a following space, so the old regex
+   * silently failed to consume the period at all.
+   */
+  it('consumes the trailing period on an abbreviated unit, not leaving it on the descriptor', () => {
+    expect(parseIngredientLine('2 tsp. ground coriander')).toEqual({
+      amount: 2,
+      unit: 'tsp',
+      descriptor: 'ground coriander',
+      prepNote: null,
+    })
+  })
+
+  it('does not misparse a prep note into a garbage descriptor when the unit is abbreviated', () => {
+    expect(parseIngredientLine('2 lb. skinless, boneless chicken breasts')).toEqual({
+      amount: 2,
+      unit: 'lb',
+      descriptor: 'skinless',
+      prepNote: 'boneless chicken breasts',
+    })
+  })
+
+  it('recognizes "c." as cup — also observed directly in a real import', () => {
+    expect(parseIngredientLine('2½ c. tomato puree')).toEqual({
+      amount: 2.5,
+      unit: 'cup',
+      descriptor: 'tomato puree',
+      prepNote: null,
+    })
+  })
+
+  it('still handles an unabbreviated unit with no trailing period, unchanged', () => {
+    expect(parseIngredientLine('2 tsp ground coriander')).toEqual({
+      amount: 2,
+      unit: 'tsp',
+      descriptor: 'ground coriander',
+      prepNote: null,
+    })
+  })
 })
 
 describe('matchDescriptorToIngredient', () => {

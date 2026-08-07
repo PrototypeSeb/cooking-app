@@ -10,7 +10,7 @@ import {
   type IngredientSearchResult,
 } from '../lib/api'
 import { formatAmount } from '../lib/format'
-import { groupByStoreAndAisle, STORE_ORDER } from '../lib/grocery-groups'
+import { clusterByName, groupByStoreAndAisle, STORE_ORDER } from '../lib/grocery-groups'
 import { getCachedGroceryList, subscribeCacheChanged } from '../lib/offline/cache'
 import { WhySheet } from '../components/WhySheet'
 import { QuickAdd } from '../components/QuickAdd'
@@ -81,11 +81,20 @@ function ItemRow({
   shopperId,
   onChanged,
   onWhy,
+  hideName,
 }: {
   item: GroceryItem
   shopperId: number | null
   onChanged: () => void
   onWhy: () => void
+  /**
+   * True inside a same-name cluster (see `clusterByName` / the aisle render
+   * loop below) — the name is already shown once as the cluster's shared
+   * heading, so repeating it on every variant row is exactly what made
+   * "Ginger" / "Ginger" / "Ginger" read as three duplicate items rather
+   * than one ingredient with three quantity lines.
+   */
+  hideName?: boolean
 }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [substituteFor, setSubstituteFor] = useState(false)
@@ -100,17 +109,35 @@ function ItemRow({
   }
 
   const resolved = item.status !== 'needed'
+  const qty = item.amountTotal !== null ? `${formatAmount(item.amountTotal)}${item.unit ? ` ${item.unit}` : ''}` : null
+  const note = [
+    item.skipReason === 'have_it' && 'already had it',
+    item.skipReason === 'substituting' && item.substitutedIngredientName && `using ${item.substitutedIngredientName} instead`,
+    item.skipReason === 'not_needed' && 'not needed',
+  ]
+    .filter((s): s is string => Boolean(s))
+    .join(' · ')
 
   return (
     <li className={`flex items-center gap-2 py-2 ${busy ? 'opacity-60' : ''}`}>
       <button type="button" onClick={onWhy} className="flex min-w-0 flex-1 flex-col items-start text-left">
-        <span className={`text-sm ${resolved ? 'text-neutral-400 line-through' : 'text-neutral-800'}`}>{item.name}</span>
-        <span className="text-xs text-neutral-500">
-          {item.amountTotal !== null ? `${formatAmount(item.amountTotal)}${item.unit ? ` ${item.unit}` : ''}` : ''}
-          {item.skipReason === 'have_it' && ' · already had it'}
-          {item.skipReason === 'substituting' && item.substitutedIngredientName && ` · using ${item.substitutedIngredientName} instead`}
-          {item.skipReason === 'not_needed' && ' · not needed'}
-        </span>
+        {hideName ? (
+          // No amount AND no unit is the genuinely-unparsed bucket (§5.3:
+          // never dropped, never guessed at) — said honestly rather than
+          // rendering a blank line with nothing to tap.
+          <span className={`text-sm ${resolved ? 'text-neutral-400 line-through' : 'text-neutral-700'}`}>
+            {qty ?? 'amount not specified'}
+            {note && <span className="text-neutral-500"> · {note}</span>}
+          </span>
+        ) : (
+          <>
+            <span className={`text-sm ${resolved ? 'text-neutral-400 line-through' : 'text-neutral-800'}`}>{item.name}</span>
+            <span className="text-xs text-neutral-500">
+              {qty}
+              {note && ` · ${note}`}
+            </span>
+          </>
+        )}
       </button>
 
       {resolved ? (
@@ -368,9 +395,31 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
             <div key={aisleGroup.aisle}>
               <p className="pb-1 text-xs font-medium tracking-wide text-neutral-400 uppercase">{aisleGroup.aisle}</p>
               <ul className="divide-y divide-neutral-100">
-                {aisleGroup.items.map((item) => (
-                  <ItemRow key={item.id} item={item} shopperId={shopperId} onChanged={load} onWhy={() => setWhyItem(item)} />
-                ))}
+                {clusterByName(aisleGroup.items).map((cluster) =>
+                  cluster.items.length === 1 ? (
+                    <ItemRow
+                      key={cluster.items[0].id}
+                      item={cluster.items[0]}
+                      shopperId={shopperId}
+                      onChanged={load}
+                      onWhy={() => setWhyItem(cluster.items[0])}
+                    />
+                  ) : (
+                    // Same ingredient, multiple lines that §5.3 forbids
+                    // merging (different units, or one couldn't be parsed
+                    // at all) — grouped under one heading so it reads as
+                    // "Ginger: three amounts" instead of three unrelated
+                    // rows that happen to share a name.
+                    <li key={`${cluster.name}-${cluster.items[0].id}`} className="py-1.5">
+                      <p className="pt-0.5 pb-1 text-sm font-medium text-neutral-800">{cluster.name}</p>
+                      <ul className="flex flex-col divide-y divide-neutral-100 border-l-2 border-neutral-100 pl-3">
+                        {cluster.items.map((item) => (
+                          <ItemRow key={item.id} item={item} shopperId={shopperId} onChanged={load} onWhy={() => setWhyItem(item)} hideName />
+                        ))}
+                      </ul>
+                    </li>
+                  ),
+                )}
               </ul>
             </div>
           ))}

@@ -16,6 +16,42 @@ function rank(order: string[], value: string | null): number {
   return i === -1 ? order.length : i
 }
 
+/**
+ * Real-device finding: "Ginger" appeared as three separate rows on one
+ * real shopping list (1 tsp, a bare "1", and one with no amount at all),
+ * and "Lemon" as two — read as duplicates, though each is a genuinely
+ * distinct line by design. §5.3/CLAUDE.md forbid merging them for real:
+ * "never convert mass↔volume when aggregating quantities... show both
+ * lines" — the underlying grocery/generate.ts identity rules (unparsed vs.
+ * bare-number vs. a real unit are different *kinds* of line, not the same
+ * line disagreeing with itself) are correct and Phase 2A/3 fixed real
+ * cross-recipe bugs by keeping them separate. Weakening that here to make
+ * the list *look* shorter would resurrect exactly the bug those phases
+ * fixed.
+ *
+ * So this doesn't touch the math — it only changes what's ON SCREEN.
+ * Lines already land adjacent in `items` (aggregation naturally groups a
+ * shared ingredient's contributions together), so grouping is a plain
+ * consecutive-run scan, not a re-sort: each run sharing the same `name`
+ * renders as one heading with its variant amounts as sub-lines, instead of
+ * repeating the full ingredient name — and repeating it is what actually
+ * read as "duplicates," not the existence of more than one line.
+ */
+export interface NamedCluster<T> {
+  name: string
+  items: T[]
+}
+
+export function clusterByName<T extends { name: string }>(items: T[]): Array<NamedCluster<T>> {
+  const clusters: Array<NamedCluster<T>> = []
+  for (const item of items) {
+    const last = clusters[clusters.length - 1]
+    if (last && last.name === item.name) last.items.push(item)
+    else clusters.push({ name: item.name, items: [item] })
+  }
+  return clusters
+}
+
 export interface AisleGroup<T> {
   aisle: string
   items: T[]

@@ -1753,3 +1753,95 @@ Two things worth a real-device check beyond that, neither provable here:
 photo capture actually opening the camera (`capture="environment"` is a
 hint browsers may ignore, and desktop can only ever show a file picker),
 and the wake lock genuinely holding the screen awake through a cook.
+
+## Real-device bug fixes — first phone testing pass (2026-08-07)
+
+Sebastian tested the deployed app on a real iPhone 15 Pro and reported six
+issues with screenshots. All six diagnosed against real evidence (screenshots,
+remote D1 semantics, or a reproduced regex trace) before touching code —
+none guessed.
+
+**Notch/Dynamic Island collision, every page.** `index.html`'s
+`apple-mobile-web-app-status-bar-style: black-translucent` + `viewport-fit=
+cover` makes the installed app draw full-bleed behind the status bar — which
+means the safe area is the app's job, and nothing was reserving it. Fixed at
+`body` (`index.css`), which covers every ordinary-flow page header
+(Home/Pantry/Grocery/Plan/Settings/AddRecipe) in one place with no per-page
+edits. Two things body padding does NOT reach, fixed separately: RecipeLibrary's
+header is `position: sticky`, which re-anchors to the raw viewport edge the
+instant it actually sticks during scroll — verified live that `top-0` snaps
+back under the notch on scroll even with body padding in place, so it needed
+its own `top-[env(safe-area-inset-top)]`. `TabBar` and `PendingChangesIndicator`
+are `position: fixed`, categorically unreached by body padding, and got their
+own explicit insets (bottom and top respectively).
+
+**Recipe search bar compressed to one visible character.** The sort
+`<select>` carried `shrink-0` with no width cap — native selects size to
+their content's intrinsic width, and "Least recently cooked" was wide enough
+to squeeze search down to nothing on a real phone. Capped at `w-28`
+(`sm:w-40`); the closed control now truncates long labels while the open
+dropdown still shows them in full.
+
+**AddRecipe's Minutes field ran off the right edge.** Two compounding gaps,
+both real: the shared `inputClass` had no `w-full` (a bare `<input>` renders
+at the browser's ~20-character default, not its container's width — two such
+inputs side by side overflow a phone-width row outright), and the Serves/
+Minutes flex-1 wrappers had no `min-w-0`. Separately, `inputClass` was
+`text-sm` (14px), under iOS Safari's 16px auto-zoom threshold — compounding
+the overflow into what looked like the whole layout breaking on tap, not just
+looking cramped. Fixed both; bumped to `text-base`.
+
+**`". ground coriander"` and `"skinless"` split off as its own ingredient.**
+Root-caused to one regex in `shared/units.ts`: `/^([a-zA-Z.]+)\b/` greedily
+tries to include a trailing period in the unit match, but `\b` never holds
+between a period and a following space (both non-word characters), so the
+match silently backtracks to letters-only — leaving the period as an orphaned
+first character of whatever's left. For `"2 tsp. ground coriander"` that's
+`". ground coriander"`; for `"2 lb. skinless, boneless chicken breasts"` the
+orphaned period lands right before the comma-split, producing a garbage
+one-word descriptor `". skinless"` with the real ingredient name demoted to
+a prep note. Rewritten to consume the period explicitly rather than lean on
+`\b` to do it. Since `shared/units.ts` is the ONE parser both the original
+cookbook transform and Phase 4's importer use, this fixes it for both, past
+and future. Also added `"c"` → `cup` to the synonym table — directly
+observed in the same import ("2½ c. tomato puree" wasn't recognizing a unit
+at all before this).
+
+**Home's quick-action buttons needed a scroll to reach.** Moved "Add a meal"
+/ "Quick-add item" from below "Pick this week's meals" to directly under the
+Grocery list summary, per direct feedback that these are used far more
+casually and often than the weekly pick ritual.
+
+**Grocery list "duplicates."** Diagnosed against remote/local D1 directly
+rather than assumed: the reported "Ginger" (×3) and "Lemon" (×2) were NOT
+from Phase 4's importer at all — they're from the pre-existing 232-recipe
+library's real `recipe_ingredients` data, correctly split by
+`grocery/generate.ts`'s identity rules (a bare-number line, an unparsed line,
+and a real-unit line are different *kinds*, per Phase 2A/3's own hard-won
+"never merge different kinds" fix — see this file's Phase 2A section). §5.3/
+CLAUDE.md's "never convert mass↔volume, show both lines" makes weakening
+that math the wrong fix; it would resurrect exactly the bug those phases
+fixed. The actual problem was presentational: the full ingredient name
+repeating on every line is what read as duplicates. `grocery-groups.ts`
+gained `clusterByName` — a plain consecutive-run scan (items already land
+adjacent; this is not a re-sort) that groups a shared name into one heading
+with its distinct quantity lines nested under it, each still independently
+tappable (Bought/Skip per line, unchanged). Verified live against the real
+local grocery list: "Red Onion" and "Eggs" (both genuinely split by the
+existing rules) now render as one heading with two sub-lines each, instead
+of two full-weight rows that looked unrelated.
+
+### Verification
+
+9 new regression tests (4 in `units.test.ts` reproducing the exact reported
+strings, 5 in `grocery-groups.test.ts`), 645 total passing. Live-verified in
+the Browser pane: confirmed the sticky-header fix actually holds at a
+simulated inset through a 2000px scroll (before this fix it would read 0,
+snapped to the raw viewport edge); measured the search bar at 150px wide on
+a 375px viewport with the select capped at exactly 112px (previously
+reported as compressed to one letter); confirmed clustering renders
+correctly against the real local grocery list with zero console errors.
+Desktop Chrome cannot report a real device's safe-area-inset values (always
+0, no notch) — the notch fix itself is therefore unverifiable end-to-end
+from this environment and needs confirmation on the real iPhone 15 Pro/Pro
+Max that found it.

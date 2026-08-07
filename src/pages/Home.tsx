@@ -108,6 +108,28 @@ export function Home({ onUnauthorized }: { onUnauthorized: () => void }) {
         </span>
       </Link>
 
+      {/* Moved up from below "Pick this week's meals" per direct feedback:
+          these two are used far more casually/often than the weekly pick
+          ritual, and sat low enough on the page to need a scroll on a
+          real phone. Right under the grocery summary is the first thing
+          seen on open. */}
+      <section className="flex gap-2">
+        <button
+          type="button"
+          onClick={() => navigate('/recipes')}
+          className="flex-1 rounded-lg border border-neutral-300 bg-neutral-0 px-3 py-2.5 text-sm font-medium text-neutral-700 hover:border-neutral-400"
+        >
+          Add a meal
+        </button>
+        <button
+          type="button"
+          onClick={() => setQuickAddOpen(true)}
+          className="flex-1 rounded-lg border border-neutral-300 bg-neutral-0 px-3 py-2.5 text-sm font-medium text-neutral-700 hover:border-neutral-400"
+        >
+          Quick-add item
+        </button>
+      </section>
+
       <section className="flex flex-col gap-2">
         <h2 className="text-sm font-medium text-neutral-700">Freezer &amp; fridge</h2>
         <FreezerStrip items={plan.freezer} />
@@ -162,23 +184,6 @@ export function Home({ onUnauthorized }: { onUnauthorized: () => void }) {
       >
         Pick this week's meals
       </button>
-
-      <section className="flex gap-2">
-        <button
-          type="button"
-          onClick={() => navigate('/recipes')}
-          className="flex-1 rounded-lg border border-neutral-300 bg-neutral-0 px-3 py-2.5 text-sm font-medium text-neutral-700 hover:border-neutral-400"
-        >
-          Add a meal
-        </button>
-        <button
-          type="button"
-          onClick={() => setQuickAddOpen(true)}
-          className="flex-1 rounded-lg border border-neutral-300 bg-neutral-0 px-3 py-2.5 text-sm font-medium text-neutral-700 hover:border-neutral-400"
-        >
-          Quick-add item
-        </button>
-      </section>
 
       {quickAddOpen && (
         <QuickAdd
