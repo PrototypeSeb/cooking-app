@@ -145,6 +145,97 @@ describe('parseIngredientLine', () => {
   })
 })
 
+/**
+ * Vocabulary expanded in response to a real complaint: "Ginger"/"Lemon"
+ * rendering as several near-identical grocery rows was traced to real
+ * recipe lines having no recognized unit at all (e.g. "1 knob ginger"),
+ * landing in the same bucket as a genuinely unparseable line. More
+ * recognized count-nouns means fewer lines land there in the first place.
+ */
+describe('parseIngredientLine — expanded count-noun vocabulary', () => {
+  it.each([
+    ['1 knob ginger, peeled', 'knob', 'ginger'],
+    ['2 heads garlic', 'head', 'garlic'],
+    ['3 stalks celery, chopped', 'stalk', 'celery'],
+    ['2 ribs celery', 'rib', 'celery'],
+    ['2 ears corn, husked', 'ear', 'corn'],
+    ['4 slices bacon', 'slice', 'bacon'],
+    ['2 sheets nori', 'sheet', 'nori'],
+    ['1 envelope active dry yeast', 'envelope', 'active dry yeast'],
+    ['1 packet taco seasoning', 'packet', 'taco seasoning'],
+    ['1 jar salsa', 'jar', 'salsa'],
+    ['1 bottle beer', 'bottle', 'beer'],
+    ['1 bag frozen peas', 'bag', 'frozen peas'],
+    ['1 box pasta', 'box', 'pasta'],
+    ['2 strips bacon', 'strip', 'bacon'],
+    ['2 salmon fillets', null, 'salmon fillets'], // "salmon" leads, not "fillets" — unaffected, see below
+    ['2 fillets salmon', 'fillet', 'salmon'],
+    ['4 links sausage', 'link', 'sausage'],
+    ['2 wedges lime', 'wedge', 'lime'],
+  ])('parses %s', (line, expectedUnit, expectedDescriptor) => {
+    const result = parseIngredientLine(line)
+    expect(result.unit).toBe(expectedUnit)
+    expect(result.descriptor).toBe(expectedDescriptor)
+  })
+
+  // "of" is common with these count-nouns specifically ("2 ears OF corn")
+  // in a way it rarely was with tsp/cup/lb — left unstripped it sticks to
+  // the front of the descriptor exactly like the orphaned "." bug above.
+  it.each([
+    ['2 ears of corn', 'ear', 'corn'],
+    ['3 sprigs of thyme', 'sprig', 'thyme'],
+    ['4 slices of bacon', 'slice', 'bacon'],
+    ['2 cups of sugar', 'cup', 'sugar'],
+  ])('strips a leading "of" after the unit: %s', (line, expectedUnit, expectedDescriptor) => {
+    const result = parseIngredientLine(line)
+    expect(result.unit).toBe(expectedUnit)
+    expect(result.descriptor).toBe(expectedDescriptor)
+  })
+
+  /**
+   * Found while adding "rib"/"ribs" and checked against every unit, not
+   * just the new ones: a comma directly after the unit-word means the
+   * "unit" was actually the whole ingredient and what follows is a prep
+   * note, not more of the name. Without this guard, "2 ribs, cut into
+   * pieces" parsed to unit="rib", descriptor="" (the ingredient itself
+   * silently disappearing) — caught before it ever shipped.
+   */
+  it('does not consume a unit word when a comma immediately follows it, which would empty the descriptor', () => {
+    expect(parseIngredientLine('2 ribs, cut into individual pieces')).toEqual({
+      amount: 2,
+      unit: null,
+      descriptor: 'ribs',
+      prepNote: 'cut into individual pieces',
+    })
+  })
+
+  it('the same comma guard protects a pre-existing unit too', () => {
+    expect(parseIngredientLine('2 cups, packed')).toEqual({
+      amount: 2,
+      unit: null,
+      descriptor: 'cups',
+      prepNote: 'packed',
+    })
+  })
+
+  /**
+   * Deliberately NOT added — checked against the real master first
+   * (docs/PROGRESS.md): "Stick Butter" and "Block Cream Cheese" are real
+   * ingredient names with the unit-word baked directly in. Recognizing
+   * "stick"/"block" as units would break their currently-perfect exact
+   * match by stripping the very word the match depends on. Pinned here so
+   * a future edit doesn't reintroduce them without re-deriving this.
+   */
+  it.each([
+    ['1 stick butter', null, 'stick butter'],
+    ['1 block cream cheese, softened', null, 'block cream cheese'],
+  ])('leaves %s alone — "stick"/"block" are deliberately not units', (line, expectedUnit, expectedDescriptor) => {
+    const result = parseIngredientLine(line)
+    expect(result.unit).toBe(expectedUnit)
+    expect(result.descriptor).toBe(expectedDescriptor)
+  })
+})
+
 describe('matchDescriptorToIngredient', () => {
   const candidates = [
     { id: 1, name: 'Onion' },

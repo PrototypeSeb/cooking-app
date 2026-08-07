@@ -53,6 +53,46 @@ const UNIT_SYNONYMS: Record<string, string> = {
   package: 'package', packages: 'package',
   sprig: 'sprig', sprigs: 'sprig',
   dash: 'dash', splash: 'splash',
+
+  // Expanded following a real grocery-list complaint: "Ginger"/"Lemon"
+  // rendering as 2-3 near-identical rows was traced (docs/PROGRESS.md) to
+  // some recipe lines genuinely having no recognized unit at all — "1 knob
+  // ginger" parsed to amount=1, unit=null, same bucket as a truly
+  // unparseable line. More recognized count-nouns means fewer ingredients
+  // land in that bucket in the first place, attacking the display problem
+  // at its root rather than only at render time (grocery-groups.ts's
+  // clusterByName, which stays regardless — some lines will always be
+  // genuinely unparseable, and that fix's job is presenting THOSE well).
+  knob: 'knob', knobs: 'knob',
+  head: 'head', heads: 'head',
+  stalk: 'stalk', stalks: 'stalk',
+  rib: 'rib', ribs: 'rib',
+  ear: 'ear', ears: 'ear',
+  slice: 'slice', slices: 'slice',
+  sheet: 'sheet', sheets: 'sheet',
+  envelope: 'envelope', envelopes: 'envelope',
+  packet: 'packet', packets: 'packet',
+  jar: 'jar', jars: 'jar',
+  bottle: 'bottle', bottles: 'bottle',
+  bag: 'bag', bags: 'bag',
+  box: 'box', boxes: 'box',
+  strip: 'strip', strips: 'strip',
+  fillet: 'fillet', fillets: 'fillet',
+  link: 'link', links: 'link',
+  wedge: 'wedge', wedges: 'wedge',
+
+  // Deliberately NOT added, checked against the real 389-row master before
+  // deciding (docs/PROGRESS.md) rather than assumed safe: "stick" and
+  // "block" are both real synonym candidates ("1 stick butter", "1 block
+  // tofu") but the household's own master has "Stick Butter" and "Block
+  // Cream Cheese" as ingredient NAMES with the unit-word baked directly
+  // into them. Recognizing "stick"/"block" as units would strip that word
+  // off before matching, turning a line that currently matches perfectly
+  // ("1 stick butter" → exact match on "Stick Butter") into one that
+  // can't match at all ("1 stick butter" → unit=stick, descriptor="butter"
+  // alone, which is shorter than the candidate name and can't contain it).
+  // A convenience gain for one phrasing at the cost of breaking a real,
+  // already-working ingredient link is the wrong trade.
 }
 
 // "Pinch of kosher salt" — unlike every other unit in this file, a pinch
@@ -137,11 +177,32 @@ export function parseIngredientLine(rawLine: string): ParsedIngredientLine {
     const word = unitMatch[1].toLowerCase()
     const canonical = UNIT_SYNONYMS[word]
     if (canonical) {
-      const afterUnit = rest.slice(unitMatch[0].length).trim()
-      // Guard: if consuming this word leaves nothing behind, it probably
+      // "2 ears of corn", "3 sprigs of thyme", "4 slices of bacon" — real
+      // phrasing that the newly-expanded count-noun units above make far
+      // more common than it was when the vocabulary was just tsp/cup/lb.
+      // Left unstripped, "of" becomes stuck to the front of the descriptor
+      // ("of corn") — the exact same shape of bug as the "." that used to
+      // survive an abbreviated unit (see the comment on the regex above),
+      // just from a different leftover word instead of a leftover
+      // character. Applied to every unit, not just the new ones — nothing
+      // depended on "of" surviving, so there's no compatibility cost.
+      const afterUnit = rest.slice(unitMatch[0].length).trim().replace(/^of\s+/i, '')
+      // Guard 1: if consuming this word leaves nothing behind, it probably
       // *was* the descriptor (a bare "2 Cups" with no ingredient name),
       // not a unit modifying one — leave it alone.
-      if (afterUnit.length > 0) {
+      //
+      // Guard 2, found while adding "rib"/"ribs" above and checked against
+      // every other unit too: if what's left starts with a comma, the
+      // "unit" word was actually the ONLY descriptor content and what
+      // follows is a prep note, not more of the ingredient name — e.g.
+      // "2 ribs, cut into individual pieces" (the ribs ARE the ingredient;
+      // there's no separate descriptor after them). Without this check
+      // that line parses to unit="rib", descriptor="" (empty), prepNote=
+      // "cut into individual pieces" — the ingredient itself silently
+      // vanishes. Pre-existing units had the identical risk on sufficiently
+      // unusual input; this closes it for all of them, not just the ones
+      // added here.
+      if (afterUnit.length > 0 && !afterUnit.startsWith(',')) {
         unit = canonical
         rest = afterUnit
       }

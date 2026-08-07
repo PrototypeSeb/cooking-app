@@ -1845,3 +1845,40 @@ Desktop Chrome cannot report a real device's safe-area-inset values (always
 0, no notch) — the notch fix itself is therefore unverifiable end-to-end
 from this environment and needs confirmation on the real iPhone 15 Pro/Pro
 Max that found it.
+
+## Grocery clustering, round 2 — expanded unit vocabulary
+
+Follow-up to the clustering fix above, per direct feedback that clustering
+alone wasn't hygienic enough — attacking the root cause (why lines land in
+the unparsed/bare-count buckets at all) rather than only presenting the
+result better.
+
+**Checked against the real 389-row master before adding anything**, same
+discipline as the earlier "garlic"/"butter" findings: `knob`, `head`,
+`stalk`, `rib`, `ear`, `slice`, `sheet`, `envelope`, `packet`, `jar`,
+`bottle`, `bag`, `box`, `strip`, `fillet`, `link`, `wedge` added to
+`UNIT_SYNONYMS`. **`stick` and `block` deliberately excluded** — the
+household's own master has ingredients literally named "Stick Butter" and
+"Block Cream Cheese", with the unit-word baked into the name itself.
+Recognizing either as a unit would strip that word before matching, turning
+a currently-perfect exact match into one that can't match at all (the
+resulting descriptor becomes shorter than the candidate name it needs to
+contain). Pinned with two tests so a future edit doesn't reintroduce them
+without re-deriving this.
+
+Two defensive fixes found while adding the vocabulary, both applied
+universally (not just to the new words):
+- **"of"-stripping.** Several new words are naturally phrased with "of"
+  ("2 ears of corn", "4 slices of bacon") in a way tsp/cup/lb rarely were.
+  Left unstripped, "of" sticks to the front of the descriptor — the same
+  shape of bug as the orphaned "." from the previous fix, just a different
+  leftover token.
+- **A comma-immediately-after-unit guard.** Traced through "2 ribs, cut
+  into individual pieces" by hand before shipping "rib": the ribs ARE the
+  whole ingredient here, but the parser would have consumed "ribs" as a
+  unit and left an EMPTY descriptor, with the real ingredient name silently
+  gone and only the prep note surviving. This risk existed for every
+  pre-existing unit on sufficiently unusual input, not just the new ones —
+  closed generally.
+
+26 new tests (46 total in units.test.ts), 671 passing overall.
