@@ -803,6 +803,52 @@ step 1, since step 2 (one online launch, to register and precache the
 service worker for the first time under this deploy) hasn't happened on
 either real phone yet.
 
+**Addendum 2 (2026-08-07, same day):** second real-device attempt, past the
+deploy fix above — Home worked fine offline, but tapping over to the
+Recipes tab (pure client-side routing, no network involved in the tab
+switch itself) left the screen stuck on a barely-visible "Loading
+recipes…" indefinitely, which read as "all tabs blank, can't move on."
+**This is a real bug**, unlike Addendum 1. Two compounding problems, both
+fixed:
+1. **`fetchRecipes()` had no fast-fail.** §8.4 deliberately never caches
+   the full library, so offline is an *expected* dead end there — but the
+   only signal it had was waiting for `fetch()` to actually reject, and
+   real airplane-mode network-stack behavior can take far longer to reject
+   than the "connection refused" this session's local verification used as
+   its offline stand-in (stopping a local dev server fails near-instantly;
+   real airplane mode does not, apparently). **Fix:** `apiFetch`
+   (`src/lib/api.ts`) now checks `navigator.onLine` first and throws a new
+   `OfflineError` immediately, before attempting the network at all, plus
+   wraps any attempt that does go out in an 8s `AbortController` timeout so
+   a merely-slow connection can't hang a screen either. This benefits every
+   caller, not just `fetchRecipes` — the cache-fallback paths
+   (`fetchPlan`/`fetchGroceryList`/`fetchIngredientMaster`/
+   `fetchRecipeDetail`) now fail into their cache faster too.
+   `RecipeLibrary.tsx`/`RecipeDetail.tsx` catch `OfflineError` specifically
+   for an honest message ("Recipe browsing needs a connection…") instead of
+   the generic "check your connection," since this is a known, by-design
+   limitation, not a failure.
+2. **No error boundary existed anywhere in the app.** This is why one
+   screen's problem read as "every tab is blank" — with nothing to catch a
+   render-time throw, React would have unmounted the *entire* tree, and
+   nothing would ever re-render again without a hard reload. (The actual
+   trigger this time turned out to be a hang, not a throw, but the
+   underlying fragility was real regardless.) **Fix:** `ErrorBoundary.tsx`,
+   wrapping `AppRoutes` in `App.tsx`, keyed by route so switching screens
+   always mounts a fresh boundary — a crash on one screen can no longer
+   take down the shell (InstallBanner/indicator/TabBar) or any other
+   screen.
+
+Verified live (Browser pane, forcing `navigator.onLine = false` directly —
+devtools throttling still isn't exposed here, and simply stopping the local
+server doesn't change `navigator.onLine`, so it couldn't have caught this
+specific bug either): tapping into Recipes now shows the clear message
+instantly, and confirmed via network-request inspection that zero requests
+to `/api/recipes` are even attempted while offline. Deployed
+(`npm run deploy`) and pushed. **Checklist still needs a full restart from
+step 1** on the real phones — this was caught on attempt 2, not proven
+fixed on real hardware yet.
+
 1. **Install first, on both phones.** Add to Home Screen (Safari share
    sheet on iOS; the in-app "Install" button, or the Chrome menu, on
    Android). Confirm both launch chrome-free from the home screen icon, not

@@ -13,6 +13,7 @@
 import { getCachedGroceryList, getCachedIngredientMaster, getCachedPlan, getCachedRecipe, hasCachedSessionData, pruneRecipeCache, setCachedGroceryList, setCachedIngredientMaster, setCachedPlan, setCachedRecipe } from './offline/cache'
 import { pruneThumbCache, warmThumbCache } from './offline/images'
 import { enqueueOp, setReconciler } from './offline/queue'
+import { isOnline } from './offline/network-status'
 
 export interface RecipeSummary {
   id: number
@@ -76,10 +77,45 @@ export class UnauthorizedError extends Error {
   }
 }
 
+/**
+ * Real-device finding (see docs/PROGRESS.md's Phase 2B addendum): tapping
+ * into the Recipes tab in real airplane mode left it stuck on a barely-
+ * visible "Loading recipes…" for a long time — read as "blank" — because
+ * `fetch()`'s actual rejection latency under real airplane-mode network-
+ * stack conditions is nothing like the near-instant "connection refused"
+ * this project's local verification used as its offline stand-in.
+ * `fetchRecipes` has no offline fallback at all, by design (§8.4: "not
+ * cached: the full 193-recipe library") — but it still needs to fail
+ * *fast* and *clearly* rather than hang indefinitely. Every call through
+ * `apiFetch` now does the same: check `navigator.onLine` first (reliable
+ * for literal airplane mode, which is the scenario that actually broke)
+ * and bail immediately without attempting the network at all, and bound
+ * any attempt that does go out to 8s so a merely-slow connection can't
+ * hang a screen forever either. Callers with a cache fallback
+ * (fetchPlan/fetchGroceryList/fetchIngredientMaster/fetchRecipeDetail)
+ * benefit the same way — they now fail into their cache fallback faster,
+ * not just ones (like fetchRecipes) that have none.
+ */
+export class OfflineError extends Error {
+  constructor() {
+    super('Offline')
+    this.name = 'OfflineError'
+  }
+}
+
+const FETCH_TIMEOUT_MS = 8000
+
 async function apiFetch(input: string, init?: RequestInit): Promise<Response> {
-  const res = await fetch(input, init)
-  if (res.status === 401) throw new UnauthorizedError()
-  return res
+  if (!isOnline()) throw new OfflineError()
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS)
+  try {
+    const res = await fetch(input, { ...init, signal: controller.signal })
+    if (res.status === 401) throw new UnauthorizedError()
+    return res
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 /**
@@ -93,6 +129,7 @@ async function apiFetch(input: string, init?: RequestInit): Promise<Response> {
  * server isn't reachable to verify anyway.
  */
 export async function checkSession(): Promise<boolean> {
+  if (!isOnline()) return hasCachedSessionData()
   try {
     const res = await fetch('/api/session')
     if (!res.ok) return false

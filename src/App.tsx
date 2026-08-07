@@ -4,6 +4,7 @@ import { PasscodeGate } from './components/PasscodeGate'
 import { TabBar } from './components/TabBar'
 import { InstallBanner } from './components/InstallBanner'
 import { PendingChangesIndicator } from './components/PendingChangesIndicator'
+import { ErrorBoundary } from './components/ErrorBoundary'
 import { RecipeLibrary } from './pages/RecipeLibrary'
 import { RecipeDetail } from './pages/RecipeDetail'
 import { Home } from './pages/Home'
@@ -47,10 +48,17 @@ function AppRoutes({ onUnauthorized }: { onUnauthorized: () => void }) {
 
 function AppShell({ onUnauthorized }: { onUnauthorized: () => void }) {
   const route = useRoute()
+  // Keyed so switching screens always mounts a fresh boundary — a crash on
+  // one screen shouldn't follow you to the next, and shouldn't take the
+  // chrome (InstallBanner/indicator/TabBar) down with it either, which is
+  // exactly what happened with no boundary at all (see ErrorBoundary.tsx).
+  const routeKey = route.name === 'detail' ? `detail:${route.slug}` : route.name
   return (
     <>
       <InstallBanner />
-      <AppRoutes onUnauthorized={onUnauthorized} />
+      <ErrorBoundary key={routeKey}>
+        <AppRoutes onUnauthorized={onUnauthorized} />
+      </ErrorBoundary>
       <PendingChangesIndicator />
       <TabBar current={route.name} />
     </>

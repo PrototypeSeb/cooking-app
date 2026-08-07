@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { fetchRecipeDetail, imageUrl, UnauthorizedError, type RecipeDetail as RecipeDetailType, type RecipeIngredientView } from '../lib/api'
+import { fetchRecipeDetail, imageUrl, OfflineError, UnauthorizedError, type RecipeDetail as RecipeDetailType, type RecipeIngredientView } from '../lib/api'
 import { formatAmount, scaleAmount } from '../lib/format'
 import { Link } from '../router'
 import { RecipePlaceholderArt } from '../components/RecipePlaceholderArt'
@@ -64,7 +64,7 @@ function NoRecipeYet({ ingredients }: { ingredients: RecipeIngredientView[] }) {
 
 export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnauthorized: () => void }) {
   const [recipe, setRecipe] = useState<RecipeDetailType | null | undefined>(undefined)
-  const [error, setError] = useState(false)
+  const [error, setError] = useState<'offline' | 'other' | false>(false)
   const [targetServings, setTargetServings] = useState<number | null>(null)
   const [addToPlanOpen, setAddToPlanOpen] = useState(false)
   const [addedConfirmation, setAddedConfirmation] = useState(false)
@@ -79,11 +79,22 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
       })
       .catch((err) => {
         if (err instanceof UnauthorizedError) onUnauthorized()
-        else setError(true)
+        // fetchRecipeDetail already tried the offline cache (populated for
+        // this week's planned recipes only, §8.4) before rejecting — this
+        // means genuinely nothing cached for this one, not a real failure.
+        else if (err instanceof OfflineError) setError('offline')
+        else setError('other')
       })
   }, [slug, onUnauthorized])
 
-  if (error) {
+  if (error === 'offline') {
+    return (
+      <p className="p-6 text-center text-sm text-neutral-500">
+        This recipe isn't available offline — only this week's planned recipes are cached for the store.
+      </p>
+    )
+  }
+  if (error === 'other') {
     return <p className="p-6 text-center text-sm text-neutral-500">Couldn't load this recipe. Check your connection and reload.</p>
   }
   if (recipe === undefined) {

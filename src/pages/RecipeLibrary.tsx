@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { fetchRecipes, UnauthorizedError, type RecipeSummary } from '../lib/api'
+import { fetchRecipes, OfflineError, UnauthorizedError, type RecipeSummary } from '../lib/api'
 import {
   DEFAULT_FILTERS,
   distinctAttributes,
@@ -35,7 +35,7 @@ function countActiveFilters(f: RecipeFilters): number {
 
 export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [recipes, setRecipes] = useState<RecipeSummary[] | null>(null)
-  const [error, setError] = useState(false)
+  const [error, setError] = useState<'offline' | 'other' | false>(false)
   const [filters, setFilters] = useState<RecipeFilters>(DEFAULT_FILTERS)
   const [sortBy, setSortBy] = useState<SortOption>('recent')
   const [sheetOpen, setSheetOpen] = useState(false)
@@ -45,7 +45,11 @@ export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }
       .then(setRecipes)
       .catch((err) => {
         if (err instanceof UnauthorizedError) onUnauthorized()
-        else setError(true)
+        // §8.4 deliberately doesn't cache the full library — offline here
+        // is expected, not a failure, so it gets an honest message instead
+        // of "check your connection" implying something's broken.
+        else if (err instanceof OfflineError) setError('offline')
+        else setError('other')
       })
   }, [onUnauthorized])
 
@@ -103,7 +107,13 @@ export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }
         </div>
       </div>
 
-      {error && (
+      {error === 'offline' && (
+        <p className="py-12 text-center text-sm text-neutral-500">
+          Recipe browsing needs a connection — this week's planned recipes still work offline from Home.
+        </p>
+      )}
+
+      {error === 'other' && (
         <p className="py-12 text-center text-sm text-neutral-500">
           Couldn't load recipes. Check your connection and reload.
         </p>
