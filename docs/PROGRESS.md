@@ -931,68 +931,69 @@ formality.
    against what actually landed — this is the test's real point. A
    dropped write is a failure even if everything else above passed.
 
-## Phase 3 â€” Pick & pantry (2026-08-07)
 
-Guided pick (Â§6.4), the breakfast rotation + nudge (Â§6.4.1), and the
-remaining pantry automation (Â§6.6). Plan agreed with Sebastian before any
+## Phase 3 — Pick & pantry (2026-08-07)
+
+Guided pick (§6.4), the breakfast rotation + nudge (§6.4.1), and the
+remaining pantry automation (§6.6). Plan agreed with Sebastian before any
 code; three decisions were resolved there and are recorded below rather
 than re-litigated.
 
-### Four measurements taken before writing code â€” read these first
+### Four measurements taken before writing code — read these first
 
 Each one changed the phase's shape. None is derivable from the code.
 
 1. **`cook_time_minutes` is a bucket midpoint, not a measured number.** All
-   232 recipes carry exactly one of `{25, 45, 90, 150, null}` â€” Â§9.3 mapped
-   Notion's four cook-time buckets to midpoints, and Â§9.2 (which would
-   produce real minutes) is deferred by D-24. Consequences: Â§6.4.1's literal
+   232 recipes carry exactly one of `{25, 45, 90, 150, null}` — §9.3 mapped
+   Notion's four cook-time buckets to midpoints, and §9.2 (which would
+   produce real minutes) is deferred by D-24. Consequences: §6.4.1's literal
    `cook_time_minutes <= 20` filter matches **zero recipes in the library**,
-   and Â§6.4's effort mix can distinguish three tiers, not a continuum.
-   **D3's stated payoff â€” "unlocks real effort filtering, which the guided
-   pick flow depends on" â€” is still owed by Â§9.2.** Decision (Sebastian):
-   accept three tiers, flag Â§9.2 as the specific blocker. Implemented in
-   `pick/types.ts`'s `effortTier`: `Fast` or â‰¤25 â†’ low, 45 â†’ medium, 90+ â†’
-   project, **null â†’ medium, never low** (an unmeasured recipe is not
+   and §6.4's effort mix can distinguish three tiers, not a continuum.
+   **D3's stated payoff — "unlocks real effort filtering, which the guided
+   pick flow depends on" — is still owed by §9.2.** Decision (Sebastian):
+   accept three tiers, flag §9.2 as the specific blocker. Implemented in
+   `pick/types.ts`'s `effortTier`: `Fast` or ≤25 → low, 45 → medium, 90+ →
+   project, **null → medium, never low** (an unmeasured recipe is not
    evidence of a quick one). Live counts: 110 low / 77 medium / **6
-   project** â€” the project tier is shallow enough that the wizard warns when
+   project** — the project tier is shallow enough that the wizard warns when
    more are requested than exist.
 
-2. **The Â§6.4.1 breakfast nudge failed its own pre-declared gate.** Â§6.4.1
-   says to measure before building; measured: 25 breakfasts, **0** at â‰¤20
-   min, **5** tagged `Fast` â€” a pool of 5 against the PRD's own ~8 go/no-go
+2. **The §6.4.1 breakfast nudge failed its own pre-declared gate.** §6.4.1
+   says to measure before building; measured: 25 breakfasts, **0** at ≤20
+   min, **5** tagged `Fast` — a pool of 5 against the PRD's own ~8 go/no-go
    threshold. Decision (Sebastian): build it, run it **monthly**, which is
    the PRD's stated fallback for exactly this result. One constant,
-   `NUDGE_INTERVAL_DAYS` in `pick/breakfast.ts` â€” flip it to 7 once the
-   breakfast library is deliberately expanded (Â§6.8's web import is the
+   `NUDGE_INTERVAL_DAYS` in `pick/breakfast.ts` — flip it to 7 once the
+   breakfast library is deliberately expanded (§6.8's web import is the
    PRD's own suggested route). Nothing else changes.
 
 3. **Staleness had no signal at all.** `last_planned_at` was NULL and
-   `times_cooked` was 0 for all 232 recipes â€” Phase 2A never wrote either.
-   Â§6.4's staleness weight is the main anti-repetition force, so every
+   `times_cooked` was 0 for all 232 recipes — Phase 2A never wrote either.
+   §6.4's staleness weight is the main anti-repetition force, so every
    candidate tied and a plain sort would return the same cards forever.
    Both are now wired (see below), but for the first few weeks the term
    still contributes nothing, which is why `score.ts`'s seeded `jitter`
-   tiebreak exists â€” it is load-bearing, not cosmetic. Verified live: 60
-   seeds Ã— 6 dinners surfaced **110 distinct recipes**, not the same six.
+   tiebreak exists — it is load-bearing, not cosmetic. Verified live: 60
+   seeds × 6 dinners surfaced **110 distinct recipes**, not the same six.
 
 4. **D6's peanut rule was enforced by nothing.** `contains_allergens[]` is
    `[]` for all 389 ingredients and no `never_recommend` row existed, so the
-   library was peanut-free *by accident*, not by construction â€” in the very
+   library was peanut-free *by accident*, not by construction — in the very
    phase that ships a recommender. Migration 0004 seeds a scope-matched
    `never_recommend`/`peanuts` rule. It needs no "Peanuts" ingredient to
    exist first (that is exactly what Phase 2A's `grocery/rules.ts`
-   allergen-scope matching bought), so it will fire the moment Â§9.2 or Phase
-   4's importer introduces one. **This closes the Â§13 open question that has
+   allergen-scope matching bought), so it will fire the moment §9.2 or Phase
+   4's importer introduces one. **This closes the §13 open question that has
    been carried since Phase 0.**
 
-Also measured, and the reason two Â§6.6 rows behave the way they do:
+Also measured, and the reason two §6.6 rows behave the way they do:
 `usage_frequency` is NULL for 219/389 ingredients and `last_purchased_at`
-is set on only **7** â€” so the staple-overdue rule is near-silent by
+is set on only **7** — so the staple-overdue rule is near-silent by
 construction for now (see `pantry/staples.ts`'s header).
 
 ### Shipped
 
-**Migration 0004** (`0004_pick_and_pantry.sql`) â€” `pantry_state.updated_at`;
+**Migration 0004** (`0004_pick_and_pantry.sql`) — `pantry_state.updated_at`;
 `breakfast_rotation`; `breakfast_suggestions`; `app_settings` (k/v, two
 keys); the D6 peanut rule seed. No triggers, applies via plain
 `migrations apply`.
@@ -1000,65 +1001,83 @@ keys); the D6 peanut rule seed. No triggers, applies via plain
 `pantry_state.updated_at` survives on a **different argument than the one
 in the plan**. The plan justified it via the cooked-meal decrement, which
 Sebastian then cut. Re-checking turned up a standing reason instead:
-`grocery.set_status` â†’ bought / skip-have-it already writes `pantry_state`
+`grocery.set_status` → bought / skip-have-it already writes `pantry_state`
 as a side effect (`routes/ops.ts`) with **no LWW guard**, and it is an
-offline-queued op â€” so two phones shopping offline could already land
+offline-queued op — so two phones shopping offline could already land
 pantry writes in arrival order, older one winning. The column is what lets
 that write carry the same `WHERE updated_at <= ?clientTs` as every other
 write. Verified live: a replayed 2020-dated pantry op reports
 `applied: true` and changes nothing.
 
-**Migration 0005** (`0005_pork_rule_coverage.sql`) â€” found during live
-verification. The `solo_lunch_only` pork rule covered 6 ingredients;
-auditing the full master turned up six more genuinely-pork ones with no
-rule attached: **Spam, Pepperoni, Salami, Dominican Salami, Mexican Chorizo
-(Ground), Spanish Chorizo (Cured)**. Invisible until Phase 3, because until
-Phase 3 nothing enforced the rule. Deliberately *not* added, checked and
-rejected by name: Beef Sausage, Turkey Bacon, Turkey Sausage, and Graham
-Crackers (Phase 1's original regex false positive). **Sebastian should skim
-that list** â€” it is one `DELETE` to reverse, and the recipes remain manually
-plannable into any slot either way (Â§6.7).
+**Migrations 0005 + 0006 — the pork rule, widened then corrected.** Read as
+one story; 0005 on its own is misleading.
+
+0005 (`0005_pork_rule_coverage.sql`) was written during live verification:
+the `solo_lunch_only` rule covered 6 ingredients, and auditing the full
+master turned up six more pork-containing ones with no rule attached — Spam,
+Pepperoni, Salami, Dominican Salami, Mexican Chorizo (Ground), Spanish
+Chorizo (Cured). Invisible until Phase 3, because until Phase 3 nothing
+enforced the rule at all. Deliberately *not* added, checked and rejected by
+name: Beef Sausage, Turkey Bacon, Turkey Sausage, and Graham Crackers
+(Phase 1's original regex false positive).
+
+0006 (`0006_pork_rule_correction.sql`) removes four of those six, per
+Sebastian's review: **only the chorizos actually need excluding from shared
+dinners.** The audit was right about the ingredients and wrong about the
+household's rule — a distinction the data could not have settled either way.
+**The live rule set is 8 ingredients**: Phase 1's original six plus the two
+chorizos.
+
+Released back to dinner recommendation by 0006: Italian Sandwich, Kimchi and
+Spam Fried Rice, Mangú con los Tres Golpes, Pizza. Still lunch-only: BLT
+Salad, Chicken Club, Chofán, Chorizo Taco Dip, Criossandwich, Kimchi Fried
+Rice, Sausegganchee, Western Omelet.
+
+The generalizable lesson, worth carrying into Phase 4's importer: a dietary
+rule's *membership* is a household question, not an ingredient-classification
+question. Flag candidates for review rather than inferring them, however
+unambiguous the ingredient looks.
 
 **The recommender** (`workers/api/src/pick/`, pure + colocated tests):
-- `constraints.ts` â€” hard rules as a **filter that runs to completion
+- `constraints.ts` — hard rules as a **filter that runs to completion
   before any scoring**. This is the whole design: a ban expressed as a large
   negative weight can be outvoted by a strong enough candidate, so it is not
   implemented as one. Reuses `grocery/rules.ts`'s `matchesRule` unchanged.
-  Slot eligibility is deliberately **stricter than Â§6.7's manual rules** â€”
-  Â§6.7 governs what a human may choose ("breakfast for dinner is a
-  feature"), Â§6.4 governs what the machine may propose ("a breakfast never
+  Slot eligibility is deliberately **stricter than §6.7's manual rules** —
+  §6.7 governs what a human may choose ("breakfast for dinner is a
+  feature"), §6.4 governs what the machine may propose ("a breakfast never
   gets recommended for Thursday dinner"). Sides and Desserts are
   recommendable for no slot.
-- `score.ts` â€” Â§6.4's weights in one `WEIGHTS` block, plus `jitter` (see
+- `score.ts` — §6.4's weights in one `WEIGHTS` block, plus `jitter` (see
   measurement 3).
-- `shortlist.ts` â€” pure function of its request, so reroll is "same
+- `shortlist.ts` — pure function of its request, so reroll is "same
   endpoint, new seed, rejected card in `exclude`, everything else in
   `locked`". No server-side wizard state, no abandoned-pick cleanup. Effort
   mix applies to **dinners only** (the input is one pair of counts against
   three slot counts; any other reading contradicts itself). A thin tier
   backfills from the general pool rather than returning fewer cards.
-- `breakfast.ts` â€” rotation auto-fill, the monthly nudge, the
+- `breakfast.ts` — rotation auto-fill, the monthly nudge, the
   accepted-and-cooked-twice promotion.
 
-**Pantry** (`workers/api/src/pantry/`): `expiry.ts` â€” Â§6.6's "component
-expires â†’ out of stock", **derived at read time, not stored**, which makes
+**Pantry** (`workers/api/src/pantry/`): `expiry.ts` — §6.6's "component
+expires → out of stock", **derived at read time, not stored**, which makes
 it reversible and explainable by construction (R5) with no event log. Phase
 2A wrote `expires_at` and nothing ever read it, so an expired component
-stayed listed as stocked forever â€” and, worse, D4 kept its ingredients off
-the grocery list indefinitely. `staples.ts` â€” Â§6.6's "not purchased in 3Ã— its
+stayed listed as stocked forever — and, worse, D4 kept its ingredients off
+the grocery list indefinitely. `staples.ts` — §6.6's "not purchased in 3× its
 frequency window", which correctly says nothing about an ingredient with no
 purchase history (382 of 389 today; flagging them would be a wall of noise).
 
-**API**: `POST /api/pick` (a read â€” writes nothing), `GET /api/pick/options`
-(live taxonomy, so a hardcoded chip list can't reintroduce Â§4.6's 15 dead
+**API**: `POST /api/pick` (a read — writes nothing), `GET /api/pick/options`
+(live taxonomy, so a hardcoded chip list can't reintroduce §4.6's 15 dead
 cuisines), `GET /api/pantry`, `GET /api/settings`. **Accept emits existing
-`plan.add_entry` ops â€” guided pick introduces no new write path.**
+`plan.add_entry` ops — guided pick introduces no new write path.**
 
 **Automation wired into `ops.ts`**: `last_planned_at` on add (guarded so a
-replayed op can't move it backwards); `times_cooked` on cooked; the Â§6.4.1
-promotion; expiry swept nightly from the existing cron (bookkeeping only â€”
+replayed op can't move it backwards); `times_cooked` on cooked; the §6.4.1
+promotion; expiry swept nightly from the existing cron (bookkeeping only —
 correctness never depends on it having run). New ops:
-`pantry.bulk_set_status` (the Â§6.6 category sweep is **one** op with one
+`pantry.bulk_set_status` (the §6.6 category sweep is **one** op with one
 `op_id`, not N writes that can partially land), `breakfast.resolve_suggestion`,
 `rotation.add`/`remove`/`reorder`, `settings.set` (allow-listed keys).
 
@@ -1066,16 +1085,16 @@ correctness never depends on it having run). New ops:
 because `pantry_state` had no `updated_at`; 0004 removes the reason rather
 than working around it.
 
-**Frontend**: `Pick.tsx` (one scrolling sheet â€” Â§6.4's seven inputs as seven
+**Frontend**: `Pick.tsx` (one scrolling sheet — §6.4's seven inputs as seven
 modal steps would mean seven taps before the app says anything, which fails
 the Maizah test harder than the Notion flow it replaces), `Pantry.tsx` +
 the fifth tab (withheld since Phase 1 exactly until it had a screen),
 `Settings.tsx`, `IngredientMultiSelect.tsx`. Home gets "Pick this week's
 meals" as its primary action. Pick/Pantry/Settings are **online-only** and
-say so honestly via the existing `OfflineError` path â€” the recommender needs
-the whole library, which Â§8.4 excludes from the cache.
+say so honestly via the existing `OfflineError` path — the recommender needs
+the whole library, which §8.4 excludes from the cache.
 
-### The real bug â€” found live, and it was a hard failure
+### The real bug — found live, and it was a hard failure
 
 Same pattern as 2A and 2B: caught by using the app, not by reading it.
 
@@ -1087,24 +1106,24 @@ required component once *per requesting meal*, producing two `Contribution`s
 carrying the same `recipeId` (attribution is to the component itself), which
 landed in one aggregated line, which emitted two source rows for one recipe,
 which rejected the batch. Barbacoa Nachos + Birria Tacos both require
-Barbacoa â€” completely ordinary â€” so this was reachable from day one; it just
+Barbacoa — completely ordinary — so this was reachable from day one; it just
 needed a plan holding the pair. The symptom is nasty: the list silently
 **stops updating at all**, which is precisely the "list you stop trusting"
 failure G2 exists to prevent.
 
 Nearly missed it. The first two experiments both returned "no change," and
-both times that answer was *correct for the wrong reason* â€” the components
+both times that answer was *correct for the wrong reason* — the components
 under test (Barbacoa's Beef Chuck and White Onion) were already direct
 ingredients of their own parent meals, so expiry genuinely added no lines.
-Only instrumenting the live Worker and reading `preview_logs` â€” 2A's own
-technique â€” showed the component path emitting contributions correctly while
+Only instrumenting the live Worker and reading `preview_logs` — 2A's own
+technique — showed the component path emitting contributions correctly while
 the write downstream threw.
 
 **Fix, in two layers.** Upstream: each out-of-stock component resolves
 **once per rebuild**, carrying the earliest requesting meal's day chip
-(Â§6.5.1). That is also the semantically correct quantity today â€”
+(§6.5.1). That is also the semantically correct quantity today —
 `component_stock.in_stock` is a boolean, not a count, so the whole app
-already assumes one batch; Â§6.10 (P1) is where yields make "one batch or
+already assumes one batch; §6.10 (P1) is where yields make "one batch or
 two?" answerable. Downstream: `toSources` merges contributions sharing a
 `recipeId`, because the blast radius of getting this wrong again (no list at
 all) far exceeds the cost of being defensive. Six regression tests in
@@ -1116,23 +1135,23 @@ an expired component correctly attributed to it, zero duplicate
 
 - **D6, end to end against the real stack, not just unit tests:** temporarily
   tagged White Onion (52 recipes) `contains_allergens: ["peanuts"]`, then
-  swept 60 seeds Ã— all slots Ã— **both ranked and surprise-me** â€” 1920 cards,
-  **zero** violations; distinct recipes dropped 133 â†’ 110 exactly as
+  swept 60 seeds × all slots × **both ranked and surprise-me** — 1920 cards,
+  **zero** violations; distinct recipes dropped 133 → 110 exactly as
   expected. Tag reverted; 0 ingredients carry an allergen now.
 - **Pork rule:** 800 dinner cards across ranked + surprise, zero violations;
   the same recipes still surface for lunch.
 - Reroll: exactly one card changed, six preserved. Lock: carried through,
   never re-picked elsewhere. Already-planned exclusion: 420 cards, zero
   repeats.
-- Accept â†’ 7 entries landed unassigned; `last_planned_at` written for exactly
+- Accept → 7 entries landed unassigned; `last_planned_at` written for exactly
   those 7.
 - Category sweep: 5 rows updated under **one** `pantry.bulk_set_status` op.
 - Stale pantry op: `applied: true`, changed nothing.
 - Component expiry: dropped from the freezer strip, `expired: true` in the
-  pantry, ingredients returned to the grocery list â€” with `in_stock` still 1,
+  pantry, ingredients returned to the grocery list — with `in_stock` still 1,
   proving the derivation is independent of the sweep.
-- Â§6.4.1 promotion: cook #1 â†’ `times_cooked=1`, not in rotation; cook #2 â†’
-  in rotation with `auto_joined=1`, and Settings renders it as "Â·auto".
+- §6.4.1 promotion: cook #1 → `times_cooked=1`, not in rotation; cook #2 →
+  in rotation with `auto_joined=1`, and Settings renders it as "·auto".
 - Nudge off switch silences it; unknown settings key rejected with a clear
   error. 331 tests pass.
 
@@ -1143,58 +1162,72 @@ action and was left in place, local only.
 
 ### Explicitly deferred / cut from scope (flagged, not forgotten)
 
-- **Â§6.6's "meal marked cooked â†’ non-staple ingredients decrement toward
-  out_of_stock" stays unwired â€” Sebastian's explicit call this phase**, after
-  being offered a status-ladder model (`in_stock â†’ low â†’ out_of_stock`,
+- **§6.6's "meal marked cooked → non-staple ingredients decrement toward
+  out_of_stock" stays unwired — Sebastian's explicit call this phase**, after
+  being offered a status-ladder model (`in_stock → low → out_of_stock`,
   no new schema) and a real quantity model. The pantry still self-repairs
-  from shopping (Â§6.5.2), which is where the household has ground truth.
+  from shopping (§6.5.2), which is where the household has ground truth.
   Consequences: `pantry_events` and the broad pantry-automation kill switch
   D-3/R5 called for were **dropped from the migration**, since with the
-  decrement gone the only remaining automatic mutation is component expiry â€”
+  decrement gone the only remaining automatic mutation is component expiry —
   and that is derived, not stored, so it is inherently reversible. Only the
   staple-overdue hint kept a toggle, being the one thing left that can
   generate unprompted noise.
-- **A pork breakfast can never be recommended at all** â€” Western Omelet,
-  MangÃº con los Tres Golpes, Sausegganchee. Falls out of Â§5.1's "pork only in
-  lunch slots" applied to a breakfast slot. Faithful to the rule and
-  conservative in the safe direction; they remain manually plannable. Worth a
-  word with Sebastian if it grates.
-- **`rotation.reorder` has an op and no UI** â€” the Settings rotation editor
+- **A pork breakfast can never be recommended at all** — after 0006, that is
+  Western Omelet (bacon) and Sausegganchee (pork sausage). Falls out of
+  §5.1's "pork only in lunch slots" applied to a breakfast slot, so neither
+  the rotation nor the §6.4.1 nudge will ever surface them. Faithful to the
+  rule and conservative in the safe direction; both remain manually
+  plannable. Worth a word with Sebastian if it grates. (Mangú con los Tres
+  Golpes was in this list under 0005 and is no longer — it was caught by
+  Dominican Salami, which 0006 removed.)
+- **`rotation.reorder` has an op and no UI** — the Settings rotation editor
   adds and removes but doesn't drag to reorder. Same pattern as 2A's
   `grocery.set_amount`.
-- **Equipment has exactly one live value** (`Blackstone`), so Â§6.4's input 6
+- **Equipment has exactly one live value** (`Blackstone`), so §6.4's input 6
   is effectively a single toggle. Matches the PRD's own phrasing; not a bug.
-- **Guided pick has no offline story at all, deliberately.** Â§8.4 excludes
+- **Guided pick has no offline story at all, deliberately.** §8.4 excludes
   the library from the cache, so the screen fails fast with an honest message
   rather than pretending.
 - **No visual/design pass on the three new screens.** They follow
   `DESIGN.md`'s existing system, but the pixel-level review Phase 1 flagged as
   outstanding is still outstanding, now across five more surfaces.
-- **Not deployed.** Everything above is local. `npm run deploy` plus a remote
-  `migrations apply` for 0004 and 0005 is the next action, on Sebastian's
-  say-so.
+- **Deployed** — version `a1a6b901-61c2-42ad-8f35-3abfcee28219`, commit
+  `26beec8`. Migrations 0004/0005 applied to remote D1 *before* the code that
+  reads their tables, then 0006 after Sebastian's pork-rule review (data
+  only, so no redeploy — the Worker reads `household_rules` per request).
+  Remote data verified intact across all three: 232 recipes, 3 plan entries,
+  282 grocery items, 21 ops. Post-deploy smoke: `/health` and `/` 200, all
+  five new `/api/*` routes correctly 401 without a session, `/sw.js` serving
+  real workbox content rather than the SPA fallback (Phase 2B Addendum 1's
+  check). **Guided pick has still never run against remote D1 or on a
+  phone** — every functional verification above was local.
+- **The live plan was never hit by the rebuild 500.** Checked rather than
+  assumed: the three planned dinners (Cajun Chicken Pasta, Greek Pizza Night,
+  Pollo Guisado) share no required out-of-stock component, and remote has
+  zero duplicate `(grocery_item_id, recipe_id)` pairs. The bug was latent in
+  production, not active.
 
 ### What Phase 4 needs to know
 
-- **The exit criterion is behavioral** â€” "Sebastian stops opening Notion to
+- **The exit criterion is behavioral** — "Sebastian stops opening Notion to
   choose meals." It can only be judged by using it for a real Saturday. The
   machinery is verified; the habit is not.
-- **Â§9.2 is now the named blocker for real effort filtering** (measurement 1).
+- **§9.2 is now the named blocker for real effort filtering** (measurement 1).
   Phase 4's importer will produce recipes with *real* cook times, which means
   the library will hold a mix of measured minutes and bucket midpoints with
   nothing distinguishing them. Worth deciding how to mark that before it
   becomes 232 rows of ambiguity.
 - **Phase 4's web import is the first path that can introduce a peanut
   ingredient.** The rule is seeded and tested (`constraints.test.ts`), but it
-  only fires if the importer actually populates `contains_allergens[]` â€” that
+  only fires if the importer actually populates `contains_allergens[]` — that
   mapping is Phase 4's responsibility, and it is the difference between D6
   being structural and being decorative.
 - The recommender is a pure function over `Candidate[]`; anything new that
   should affect ranking belongs in `score.ts`'s `WEIGHTS`, and anything that
-  must never be recommended belongs in `constraints.ts` â€” never as a weight.
+  must never be recommended belongs in `constraints.ts` — never as a weight.
 - The grocery bug above is worth a skim before touching `generate.ts` or
   `aggregate.ts`. Combined with 2A's own note, the lesson has now bitten
   twice: **a grocery line's identity and its attribution are both easy to
   get subtly wrong, and both failures are near-invisible until real plan data
   hits them.**
-
