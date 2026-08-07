@@ -3,7 +3,8 @@
  * Phase 1 planning; revisited for Phase 2 and still not worth the
  * dependency for five routes plus a redirect). Phase 2A adds Home/Plan/
  * Grocery alongside the existing library/detail routes and the bottom
- * tab bar (§7.2) that navigates between them.
+ * tab bar (§7.2) that navigates between them. Phase 3 adds Pick (§6.4),
+ * Pantry (§6.6) and Settings (§6.4.1's off switch + the rotation editor).
  */
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 
@@ -13,6 +14,9 @@ export type Route =
   | { name: 'detail'; slug: string }
   | { name: 'plan' }
   | { name: 'grocery' }
+  | { name: 'pick' }
+  | { name: 'pantry' }
+  | { name: 'settings' }
 
 export function parsePath(pathname: string): Route {
   const detailMatch = pathname.match(/^\/recipes\/([^/]+)\/?$/)
@@ -20,6 +24,9 @@ export function parsePath(pathname: string): Route {
   if (pathname.startsWith('/recipes')) return { name: 'library' }
   if (pathname.startsWith('/plan')) return { name: 'plan' }
   if (pathname.startsWith('/grocery')) return { name: 'grocery' }
+  if (pathname.startsWith('/pick')) return { name: 'pick' }
+  if (pathname.startsWith('/pantry')) return { name: 'pantry' }
+  if (pathname.startsWith('/settings')) return { name: 'settings' }
   return { name: 'home' }
 }
 

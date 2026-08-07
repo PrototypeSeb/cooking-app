@@ -18,7 +18,10 @@ import { getImage } from './routes/images'
 import { getRecipeDetail, listRecipes } from './routes/recipes'
 import { getAllIngredients, getPlan, searchIngredients } from './routes/plans'
 import { getGroceryList, rebuildGroceryList } from './routes/grocery'
+import { getPickOptions, postPick } from './routes/pick'
+import { getPantry, getSettings } from './routes/pantry'
 import { applyOps, type OpRequest } from './routes/ops'
+import { sweepExpiredComponents } from './pantry/expiry'
 import type { Env } from './types'
 
 export type { Env }
@@ -107,6 +110,26 @@ export default {
         return rebuildGroceryList(env.DB)
       }
 
+      // Phase 3 (§6.4/§6.4.1/§6.6): guided pick and the pantry surface.
+      // `/api/pick` is a POST because its inputs are a structured body, not
+      // because it writes — it writes nothing at all (see routes/pick.ts).
+      if (pathname === '/api/pick/options' && request.method === 'GET') {
+        return getPickOptions(env.DB)
+      }
+
+      if (pathname === '/api/pick' && request.method === 'POST') {
+        const body = await request.json<Record<string, unknown>>().catch((): Record<string, unknown> => ({}))
+        return postPick(env.DB, body)
+      }
+
+      if (pathname === '/api/pantry' && request.method === 'GET') {
+        return getPantry(env.DB)
+      }
+
+      if (pathname === '/api/settings' && request.method === 'GET') {
+        return getSettings(env.DB)
+      }
+
       if (pathname === '/api/ops' && request.method === 'POST') {
         const body = await request.json<{ ops?: OpRequest[] }>().catch((): { ops?: OpRequest[] } => ({}))
         if (!Array.isArray(body.ops)) return new Response('Bad request: expected { ops: [...] }', { status: 400 })
@@ -128,6 +151,11 @@ export default {
   },
 
   async scheduled(_event: ScheduledEvent, env: Env): Promise<void> {
+    // §6.6's "component expires → auto out_of_stock". Bookkeeping only —
+    // every read path derives expiry from `expires_at` via
+    // pantry/expiry.ts, so correctness never depends on this having run.
+    // Ordered before the backup so the snapshot records the swept state.
+    await sweepExpiredComponents(env.DB, new Date())
     await runNightlyBackup(env)
   },
 }

@@ -120,8 +120,17 @@ function resolveStoreAisle(ingredientId: number | null, ingredientMeta: Map<numb
 }
 
 /** Steps 1–3, 6, 7 — the meal- and component-driven lines. */
+/** Nulls sort last — an unassigned meal never wins the day chip over a dated one. */
+function isEarlierDate(candidate: string | null, current: string | null): boolean {
+  if (candidate === null) return false
+  if (current === null) return true
+  return candidate < current
+}
+
 export function buildMealDrivenLines(input: GenerateInput): GeneratedLine[] {
   const contributions: Contribution[] = []
+  /** componentRecipeId → earliest assigned_date among the meals requiring it. */
+  const neededComponents = new Map<number, string | null>()
 
   for (const entry of input.entries) {
     // Step 1: this meal's own ingredients.
@@ -136,11 +145,45 @@ export function buildMealDrivenLines(input: GenerateInput): GeneratedLine[] {
     const requiredLinks = input.requiredComponentLinks.filter((link) => link.recipeId === entry.recipeId)
     for (const link of requiredLinks) {
       if (input.componentInStock.has(link.componentRecipeId)) continue
-      const componentRows = input.recipeIngredientsByRecipe.get(link.componentRecipeId) ?? []
-      contributions.push(
-        ...ingredientRowsToContributions(componentRows, 'from_component', entry.assignedDate, input.pantry),
-      )
+      // Each out-of-stock component is resolved ONCE per rebuild, even when
+      // several planned meals require it — see `neededComponents` below.
+      const existing = neededComponents.get(link.componentRecipeId)
+      if (existing === undefined || isEarlierDate(entry.assignedDate, existing)) {
+        neededComponents.set(link.componentRecipeId, entry.assignedDate)
+      }
     }
+  }
+
+  /**
+   * Resolve each required, out-of-stock component exactly once.
+   *
+   * Found live during Phase 3's verification, and it was a hard failure,
+   * not a rounding issue: contributing a component's ingredients once per
+   * requesting meal produced two `Contribution`s carrying the SAME
+   * `recipeId` (the component's own — attribution is to the component, see
+   * below). Those land in one aggregated line, `toSources` emitted two
+   * source rows for the same recipe, and `grocery_item_sources`'
+   * UNIQUE (grocery_item_id, recipe_id) rejected the batch — 500ing the
+   * whole rebuild, so the grocery list silently stopped updating entirely.
+   * Two planned meals sharing one required component is completely ordinary
+   * (Barbacoa Nachos + Birria Tacos both need Barbacoa), so this was
+   * reachable from day one of Phase 2A; it just needed a plan that
+   * contained the pair.
+   *
+   * Resolving once is also the semantically correct quantity under today's
+   * model: `component_stock.in_stock` is a boolean, not a count, so the
+   * whole app already assumes one batch is made. §6.10 (F10, P1) is where
+   * yields arrive and "three meals off one component tells you whether one
+   * batch covers it or you need two" becomes answerable — until then,
+   * double-counting would be a guess dressed up as arithmetic.
+   *
+   * The day chip carried through is the EARLIEST requesting meal's (§6.5.1
+   * — "the day chip, carried through"): the component has to exist by the
+   * first meal that needs it.
+   */
+  for (const [componentRecipeId, assignedDate] of neededComponents) {
+    const componentRows = input.recipeIngredientsByRecipe.get(componentRecipeId) ?? []
+    contributions.push(...ingredientRowsToContributions(componentRows, 'from_component', assignedDate, input.pantry))
   }
 
   // Step 6: aggregate.

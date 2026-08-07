@@ -1,0 +1,114 @@
+/**
+ * §6.4's "hard rules always enforced" — the D6 constraints (§5.1), applied
+ * as a FILTER that runs to completion before any candidate is scored.
+ *
+ * That ordering is the whole design. If a hard rule were expressed as a
+ * large negative weight, a sufficiently attractive recipe could out-score
+ * it — a peanut recipe with three use-up matches and perfect staleness
+ * could surface. CLAUDE.md's "dietary rules are enforced constraints, not
+ * tags. No peanuts, ever" is not a ranking preference, so it is not
+ * implemented as one. `eligibleCandidates` returns a set; everything
+ * downstream can only ever reorder that set, never add to it. "Surprise
+ * me" (§6.4's pure randomizer) draws from this same filtered set — §6.4
+ * grants the randomizer no exemption, and an unfiltered randomizer would
+ * be the single most likely way this rule ever gets violated in practice.
+ *
+ * Rule matching itself is NOT reimplemented here — it reuses
+ * `grocery/rules.ts`'s `matchesRule`, which resolved the long-standing
+ * two-mechanism ambiguity (`household_rules.ingredient_id` vs
+ * `ingredients.contains_allergens[]`) back in Phase 2A. A rule fires on
+ * either axis. That is what lets migration 0004's scope-matched `peanuts`
+ * rule protect the library before any peanut ingredient exists in it.
+ */
+import { matchesRule, type DietaryRule } from '../grocery/rules'
+import type { Candidate, Slot } from './types'
+
+/**
+ * Which `meal_type` values the recommender will propose for each slot.
+ *
+ * Stricter than §6.7's manual planning rules on purpose. §6.7 says any
+ * recipe can be dragged into any slot ("breakfast for dinner is a feature,
+ * not an error") — that is about what a human may deliberately choose.
+ * §6.4 says the opposite about what the machine may propose: "each meal
+ * type is picked against its own slot, so a breakfast never gets
+ * recommended for Thursday dinner." Both are honored; they govern
+ * different actors.
+ *
+ * Side and Dessert are recommendable for no slot: they are accompaniments,
+ * not meals, and "your four dinners this week: Garlic Bread" is a bug. They
+ * remain manually addable from the library like anything else.
+ */
+const SLOT_MEAL_TYPES: Record<Exclude<Slot, 'batch_prep'>, readonly string[]> = {
+  breakfast: ['Breakfast'],
+  lunch: ['Sandwich/Wrap', 'Pasta/Noodle', 'Soup', 'Salad', 'Bowl', 'Pizza', 'Main'],
+  dinner: ['Sandwich/Wrap', 'Pasta/Noodle', 'Soup', 'Salad', 'Bowl', 'Pizza', 'Main'],
+}
+
+export function isSlotEligible(candidate: Candidate, slot: Slot): boolean {
+  // batch_prep is the components slot (§6.7's four slots; D1's "a component
+  // *is* a recipe that happens to be stockable"). Components are eligible
+  // there and nowhere else — a component is an input to a meal, not a meal.
+  if (slot === 'batch_prep') return candidate.isComponent
+  if (candidate.isComponent) return false
+
+  // One recipe in the library has a null meal_type (a blank-title Notion row
+  // flagged for manual cleanup since Phase 1). Unslottable rather than
+  // silently swept into dinners.
+  if (candidate.mealType === null) return false
+
+  return SLOT_MEAL_TYPES[slot].includes(candidate.mealType)
+}
+
+/**
+ * D6's absolute rule. Any `never_recommend` rule matching any ingredient of
+ * this recipe disqualifies it from every slot, unconditionally.
+ */
+export function isNeverRecommend(candidate: Candidate, rules: DietaryRule[]): boolean {
+  const bans = rules.filter((r) => r.ruleType === 'never_recommend')
+  if (bans.length === 0) return false
+  return candidate.ingredients.some((ingredient) => bans.some((rule) => matchesRule(rule, ingredient)))
+}
+
+/**
+ * D6's conditional rule: "pork only in lunch slots" (§5.1, §6.7). Unlike
+ * `never_recommend` this does not disqualify the recipe — it restricts
+ * which slot may propose it. Phase 2A's Plan screen surfaces the same rule
+ * as a warning when a human assigns one anyway; here it is a real
+ * constraint, because here it is the machine choosing.
+ */
+export function violatesSoloLunchOnly(candidate: Candidate, rules: DietaryRule[], slot: Slot): boolean {
+  if (slot === 'lunch') return false
+  const lunchOnly = rules.filter((r) => r.ruleType === 'solo_lunch_only')
+  if (lunchOnly.length === 0) return false
+  return candidate.ingredients.some((ingredient) => lunchOnly.some((rule) => matchesRule(rule, ingredient)))
+}
+
+export interface EligibilityContext {
+  rules: DietaryRule[]
+  slot: Slot
+  /** Ingredient ids the household asked to avoid this week (§6.4 input 7). */
+  avoid: number[]
+  /** Recipe ids already in this week's pool — never propose what is already planned. */
+  alreadyPlanned: number[]
+  /** Recipe ids excluded by the caller: locked cards, and rerolled-away cards. */
+  exclude: number[]
+}
+
+/** Every reason a candidate can be rejected, in the order they are checked. */
+export function rejectionReason(candidate: Candidate, ctx: EligibilityContext): string | null {
+  if (isNeverRecommend(candidate, ctx.rules)) return 'never_recommend'
+  if (!isSlotEligible(candidate, ctx.slot)) return 'slot_ineligible'
+  if (violatesSoloLunchOnly(candidate, ctx.rules, ctx.slot)) return 'solo_lunch_only'
+  if (ctx.alreadyPlanned.includes(candidate.recipeId)) return 'already_planned'
+  if (ctx.exclude.includes(candidate.recipeId)) return 'excluded'
+  if (ctx.avoid.length > 0 && candidate.ingredients.some((i) => ctx.avoid.includes(i.id))) return 'avoided'
+  return null
+}
+
+/**
+ * The only way a candidate reaches scoring. Everything downstream —
+ * ranking, reroll, surprise-me — operates on this return value.
+ */
+export function eligibleCandidates(candidates: Candidate[], ctx: EligibilityContext): Candidate[] {
+  return candidates.filter((c) => rejectionReason(c, ctx) === null)
+}

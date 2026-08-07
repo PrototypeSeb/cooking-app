@@ -354,3 +354,72 @@ describe('reconcileGroceryItems — rebuild merges, never clobbers', () => {
     expect(result.toInsert).toEqual([])
   })
 })
+
+/**
+ * Regression: the crash Phase 3's live verification found (see
+ * generate.ts's `neededComponents` note and docs/PROGRESS.md's Phase 3
+ * section). Two planned meals requiring the SAME out-of-stock component
+ * used to contribute that component's ingredients twice under one
+ * recipeId, which violated grocery_item_sources' UNIQUE (grocery_item_id,
+ * recipe_id) and 500ed the entire rebuild.
+ */
+describe('buildMealDrivenLines — one out-of-stock component shared by two meals', () => {
+  const sharedComponentInput = (dates: [string | null, string | null]) =>
+    baseInput({
+      entries: [
+        { recipeId: 1, assignedDate: dates[0] },
+        { recipeId: 2, assignedDate: dates[1] },
+      ],
+      recipeIngredientsByRecipe: new Map([
+        [1, [{ recipeId: 1, ingredientId: 10, displayText: null, amount: 1, unit: 'cup' }]],
+        [2, [{ recipeId: 2, ingredientId: 11, displayText: null, amount: 1, unit: 'cup' }]],
+        [99, [{ recipeId: 99, ingredientId: 20, displayText: null, amount: 2, unit: 'lb' }]],
+      ]),
+      requiredComponentLinks: [
+        { recipeId: 1, componentRecipeId: 99 },
+        { recipeId: 2, componentRecipeId: 99 },
+      ],
+      componentInStock: new Set<number>(),
+      ingredientMeta: new Map([
+        [10, meta({ id: 10 })],
+        [11, meta({ id: 11 })],
+        [20, meta({ id: 20 })],
+      ]),
+    })
+
+  it('emits exactly one source row for the component, not one per requesting meal', () => {
+    const lines = buildMealDrivenLines(sharedComponentInput(['2026-08-11', '2026-08-13']))
+    const componentLine = lines.find((l) => l.ingredientId === 20)!
+    expect(componentLine.sources).toHaveLength(1)
+    expect(componentLine.sources[0].recipeId).toBe(99)
+  })
+
+  it('never emits two sources with the same recipeId on any line (the UNIQUE constraint)', () => {
+    const lines = buildMealDrivenLines(sharedComponentInput(['2026-08-11', '2026-08-13']))
+    for (const line of lines) {
+      const recipeIds = line.sources.map((s) => s.recipeId)
+      expect(new Set(recipeIds).size).toBe(recipeIds.length)
+    }
+  })
+
+  it('counts the component as one batch, not one per meal (no yield model until §6.10)', () => {
+    const lines = buildMealDrivenLines(sharedComponentInput([null, null]))
+    expect(lines.find((l) => l.ingredientId === 20)).toMatchObject({ amountTotal: 2, unit: 'lb' })
+  })
+
+  it('carries the earliest requesting meal\'s day chip', () => {
+    const lines = buildMealDrivenLines(sharedComponentInput(['2026-08-13', '2026-08-11']))
+    expect(lines.find((l) => l.ingredientId === 20)!.sources[0].assignedDate).toBe('2026-08-11')
+  })
+
+  it('prefers a real date over an unassigned meal for the day chip', () => {
+    const lines = buildMealDrivenLines(sharedComponentInput([null, '2026-08-12']))
+    expect(lines.find((l) => l.ingredientId === 20)!.sources[0].assignedDate).toBe('2026-08-12')
+  })
+
+  it('still skips the component entirely when it is in stock (D4)', () => {
+    const input = sharedComponentInput(['2026-08-11', '2026-08-13'])
+    input.componentInStock = new Set([99])
+    expect(buildMealDrivenLines(input).find((l) => l.ingredientId === 20)).toBeUndefined()
+  })
+})

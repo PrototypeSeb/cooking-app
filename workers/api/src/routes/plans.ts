@@ -89,10 +89,17 @@ export async function getPlan(db: D1Database): Promise<Response> {
     db.prepare(`SELECT rule_type, ingredient_id, scope FROM household_rules;`).all<HouseholdRuleRow>(),
     db
       .prepare(
+        // §6.6's "component expires → auto out_of_stock, surfaced in the
+        // freezer strip." Phase 2A wrote `expires_at` but nothing read it
+        // back, so an expired component stayed on the strip indefinitely.
+        // Filtered in SQL here (rather than via pantry/expiry.ts's helper)
+        // because this is a single-purpose query and the date comparison is
+        // the whole filter — the helper governs every path that has to
+        // reason about a stock row in JS.
         `SELECT r.id, r.slug, r.title, cs.expires_at,
                 (SELECT r2_key FROM images WHERE recipe_id = r.id AND is_hero = 1 LIMIT 1) AS hero_image_key
            FROM component_stock cs JOIN recipes r ON r.id = cs.recipe_id
-          WHERE cs.in_stock = 1
+          WHERE cs.in_stock = 1 AND (cs.expires_at IS NULL OR cs.expires_at >= date('now'))
           ORDER BY r.title;`,
       )
       .all<FreezerRow>(),

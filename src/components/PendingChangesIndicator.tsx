@@ -10,6 +10,13 @@ const OP_LABELS: Record<string, string> = {
   'grocery.add_manual': 'Add grocery item',
   'grocery.set_amount': 'Edit amount',
   'grocery.complete_trip': 'Complete trip',
+  'pantry.set_status': 'Pantry update',
+  'pantry.bulk_set_status': 'Pantry sweep',
+  'breakfast.resolve_suggestion': 'Breakfast suggestion',
+  'rotation.add': 'Add to breakfast rotation',
+  'rotation.remove': 'Remove from breakfast rotation',
+  'rotation.reorder': 'Reorder breakfast rotation',
+  'settings.set': 'Settings change',
 }
 
 function FailedOpRow({ op, onDiscarded }: { op: OutboxOp; onDiscarded: () => void }) {

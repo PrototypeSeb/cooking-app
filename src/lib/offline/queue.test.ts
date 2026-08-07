@@ -77,14 +77,22 @@ describe('enqueueOp', () => {
     expect(list?.items[0].status).toBe('bought')
   })
 
-  it('rejects pantry.set_status while offline instead of queuing it without LWW protection', async () => {
+  /**
+   * Phase 2B rejected `pantry.set_status` offline because `pantry_state`
+   * had no `updated_at` column, so a replayed op could silently clobber a
+   * newer write. Migration 0004 adds the column and routes/ops.ts guards
+   * every pantry write with it, so the exclusion is gone and pantry ops
+   * queue durably like everything else — the reason was removed rather
+   * than worked around. See ONLINE_ONLY_OPS in queue.ts.
+   */
+  it('queues pantry.set_status offline now that pantry_state carries updated_at for LWW', async () => {
     const { queue } = await setup()
     Object.defineProperty(navigator, 'onLine', { value: false, configurable: true })
 
     const ok = await queue.enqueueOp('pantry.set_status', { ingredientId: 1, status: 'in_stock' })
 
-    expect(ok).toBe(false)
-    expect((await queue.getQueueStatus()).pendingCount).toBe(0)
+    expect(ok).toBe(true)
+    expect((await queue.getQueueStatus()).pendingCount).toBe(1)
     Object.defineProperty(navigator, 'onLine', { value: true, configurable: true })
   })
 })

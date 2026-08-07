@@ -38,15 +38,23 @@ export interface OutboxOp extends QueuedOpLike {
 }
 
 /**
- * `pantry_state` has no `updated_at` column (migration 0003 deliberately —
- * see docs/PROGRESS.md's op-log contract note). Queuing an edit to it
- * offline would apply unconditionally on replay with no LWW protection, so
- * it's not queued at all — it goes straight to the server and fails fast
- * if there's no network, rather than silently risking a lost-update race.
- * Nothing calls this op today; this guard is here for whenever Phase 3
- * adds a pantry screen.
+ * Empty as of Phase 3, and deliberately so.
+ *
+ * This held `pantry.set_status` for one reason only: `pantry_state` had no
+ * `updated_at` column, so a queued edit would replay with no LWW protection
+ * and could silently lose an update. Migration 0004 adds that column and
+ * routes/ops.ts now guards every pantry write with it, which removes the
+ * reason rather than working around it — so the special case goes away and
+ * pantry ops queue like everything else.
+ *
+ * Note this is about WRITE durability, not about the pantry screen being
+ * usable offline. That screen reads through `fetchPantry`, which has no
+ * offline cache (§8.4 doesn't call for one — the pantry is a kitchen-
+ * counter surface, not a store surface), so in practice these ops rarely
+ * queue. The value is the edge case: a write already in flight when
+ * connectivity drops now survives instead of being lost.
  */
-const ONLINE_ONLY_OPS = new Set<OpType>(['pantry.set_status'])
+const ONLINE_ONLY_OPS = new Set<OpType>([])
 
 type Reconciler = () => Promise<void>
 let reconciler: Reconciler | null = null

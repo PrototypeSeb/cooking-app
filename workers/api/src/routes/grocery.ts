@@ -69,7 +69,12 @@ async function buildGenerateInput(db: D1Database, planId: number): Promise<Gener
       recipe_id: number
       component_recipe_id: number
     }>(),
-    db.prepare(`SELECT recipe_id FROM component_stock WHERE in_stock = 1;`).all<{ recipe_id: number }>(),
+    // Expiry matters more here than anywhere else: D4 keeps an in-stock
+    // component's ingredients OFF the grocery list, so a component that
+    // expired silently would keep them off forever (§6.6, pantry/expiry.ts).
+    db
+      .prepare(`SELECT recipe_id FROM component_stock WHERE in_stock = 1 AND (expires_at IS NULL OR expires_at >= date('now'));`)
+      .all<{ recipe_id: number }>(),
     db.prepare(`SELECT ingredient_id, status, manual_override FROM pantry_state;`).all<{
       ingredient_id: number
       status: string

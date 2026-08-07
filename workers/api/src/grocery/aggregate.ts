@@ -119,8 +119,36 @@ function lineSource(contributions: Contribution[]): 'from_meal' | 'from_componen
   return contributions.some((c) => c.source === 'from_meal') ? 'from_meal' : 'from_component'
 }
 
+/**
+ * One source row per contributing recipe — never two.
+ *
+ * `grocery_item_sources` enforces UNIQUE (grocery_item_id, recipe_id), so a
+ * line carrying two sources for the same recipe doesn't merely render a
+ * duplicate row in the §6.5.1 why-sheet: it makes the INSERT batch throw
+ * and takes the ENTIRE grocery rebuild down with a 500. Phase 3 hit exactly
+ * that (see generate.ts's `neededComponents` note) and fixed the specific
+ * cause upstream. This merge is the backstop, because the blast radius of
+ * getting it wrong again — the list stops updating at all — is far worse
+ * than the cost of being defensive here.
+ *
+ * Merging sums parseable amounts and keeps the earliest day chip. Contributions
+ * are only ever grouped here after already sharing an ingredient and a unit
+ * bucket, so summing is the same arithmetic the line total already does.
+ */
 function toSources(contributions: Contribution[]): GrocerySource[] {
-  return contributions.map(({ recipeId, amount, unit, assignedDate }) => ({ recipeId, amount, unit, assignedDate }))
+  const byRecipe = new Map<number, GrocerySource>()
+  for (const { recipeId, amount, unit, assignedDate } of contributions) {
+    const existing = byRecipe.get(recipeId)
+    if (existing === undefined) {
+      byRecipe.set(recipeId, { recipeId, amount, unit, assignedDate })
+      continue
+    }
+    existing.amount = existing.amount === null || amount === null ? null : round3(existing.amount + amount)
+    if (assignedDate !== null && (existing.assignedDate === null || assignedDate < existing.assignedDate)) {
+      existing.assignedDate = assignedDate
+    }
+  }
+  return [...byRecipe.values()]
 }
 
 export function aggregateContributions(contributions: Contribution[]): AggregatedLine[] {

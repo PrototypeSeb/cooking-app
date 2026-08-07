@@ -396,9 +396,164 @@ export type OpType =
   | 'grocery.set_amount'
   | 'grocery.complete_trip'
   | 'pantry.set_status'
+  | 'pantry.bulk_set_status'
+  | 'breakfast.resolve_suggestion'
+  | 'rotation.add'
+  | 'rotation.remove'
+  | 'rotation.reorder'
+  | 'settings.set'
 
 export async function submitOp(type: OpType, payload: Record<string, unknown>): Promise<boolean> {
   return enqueueOp(type, payload)
+}
+
+// ── Phase 3: guided pick (§6.4) and pantry (§6.6) ───────────────────────
+//
+// Neither of these is a read-through cache, unlike fetchPlan/
+// fetchGroceryList above. Guided pick needs the whole library to rank
+// against, and §8.4 explicitly excludes the full library from the offline
+// cache — so it fails fast with OfflineError (through apiFetch) and the
+// screen says so honestly, exactly as the Recipes tab does. The pantry is
+// the same call: a kitchen-counter surface, not a store surface. Their
+// WRITES still queue offline like everything else (see queue.ts).
+
+export type EffortTier = 'low' | 'medium' | 'project'
+export type PickSlot = 'dinner' | 'lunch' | 'batch_prep'
+
+export interface PickCard {
+  slot: PickSlot
+  recipeId: number
+  slug: string
+  title: string
+  heroImageKey: string | null
+  mealType: string | null
+  cuisine: string | null
+  cookTimeMinutes: number | null
+  effort: EffortTier
+  locked: boolean
+  reasons: string[]
+  missingComponents: number[]
+}
+
+export interface BreakfastCard {
+  recipeId: number
+  slug: string
+  title: string
+  heroImageKey: string | null
+  cookTimeMinutes: number | null
+}
+
+export interface PickResult {
+  planId: number
+  seed: number
+  cards: PickCard[]
+  shortfalls: { slot: PickSlot; requested: number; filled: number; reason: string }[]
+  breakfasts: BreakfastCard[]
+  nudge: BreakfastCard | null
+}
+
+export interface PickRequest {
+  dinners?: number
+  lunches?: number
+  batchPrep?: number
+  cuisines?: string[]
+  effortMix?: { low: number; project: number } | null
+  useUp?: number[]
+  onSpecial?: number[]
+  equipment?: string[]
+  avoid?: number[]
+  seed?: number
+  locked?: { slot: PickSlot; recipeId: number }[]
+  exclude?: number[]
+  surprise?: boolean
+}
+
+export interface PickOptions {
+  cuisines: { name: string; count: number }[]
+  equipment: { name: string; count: number }[]
+  effortCounts: Record<EffortTier, number>
+}
+
+export async function fetchPickOptions(): Promise<PickOptions> {
+  const res = await apiFetch('/api/pick/options')
+  if (!res.ok) throw new Error('Failed to load pick options')
+  return res.json()
+}
+
+export async function requestPick(request: PickRequest): Promise<PickResult> {
+  const res = await apiFetch('/api/pick', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(request),
+  })
+  if (!res.ok) throw new Error('Failed to build a shortlist')
+  return res.json()
+}
+
+export interface PantryItem {
+  ingredientId: number
+  name: string
+  status: 'in_stock' | 'out_of_stock' | 'low'
+  lastPurchasedAt: string | null
+  lastAuditedAt: string | null
+  manualOverride: boolean
+  sourcingType: string | null
+  usageFrequency: string | null
+  defaultStore: string | null
+  probablyOut: boolean
+}
+
+export interface PantryCategory {
+  name: string
+  inStock: number
+  low: number
+  outOfStock: number
+  probablyOut: number
+  items: PantryItem[]
+}
+
+export interface PantryComponent {
+  recipeId: number
+  slug: string
+  title: string
+  inStock: boolean
+  expired: boolean
+  madeAt: string | null
+  expiresAt: string | null
+  keepsDays: number | null
+}
+
+export interface Pantry {
+  categories: PantryCategory[]
+  overdue: { ingredientId: number; name: string; daysSincePurchase: number; expectedWithinDays: number }[]
+  components: PantryComponent[]
+  settings: Record<string, string>
+}
+
+export async function fetchPantry(): Promise<Pantry> {
+  const res = await apiFetch('/api/pantry')
+  if (!res.ok) throw new Error('Failed to load the pantry')
+  return res.json()
+}
+
+export interface RotationEntryView {
+  recipeId: number
+  position: number
+  title: string
+  slug: string
+  /** True when §6.4.1's accepted-and-cooked-twice rule added it, not a person. */
+  autoJoined: boolean
+}
+
+export interface AppSettings {
+  settings: Record<string, string>
+  rotation: RotationEntryView[]
+}
+
+export async function fetchSettings(): Promise<AppSettings> {
+  const res = await apiFetch('/api/settings')
+  if (!res.ok) throw new Error('Failed to load settings')
+  return res.json()
 }
 
 // Registered once, at module load — queue.ts can't import fetchPlan/

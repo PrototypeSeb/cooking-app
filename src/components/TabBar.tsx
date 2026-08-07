@@ -1,9 +1,13 @@
 /**
- * §7.2 bottom tab bar — lands now that Plan and Grocery have real screens
- * to point at. Four tabs, not the PRD's five: Pantry stays off the bar
- * until it has a real screen (Phase 3), matching Phase 1's own call that
- * a dead-end tab is worse than no tab (see docs/PROGRESS.md).
+ * §7.2 bottom tab bar. Five tabs as of Phase 3 — Pantry joins now that it
+ * has a real screen, which is exactly the condition Phase 1 and 2A set
+ * when they held it back ("a dead-end tab is worse than no tab").
  * Thumb-first (§7.1 principle 2) — fixed to the bottom third on phone.
+ *
+ * Pick and Settings are deliberately NOT tabs. Guided pick is a Saturday
+ * ritual reached from Home's quick actions, not a destination you live in;
+ * giving it permanent real estate would push all five other tabs narrower
+ * for something used once a week. Settings is reached from Pantry.
  */
 import type { Route } from '../router'
 import { navigate } from '../router'
@@ -13,12 +17,14 @@ const TABS: Array<{ route: Route['name']; path: string; label: string; icon: str
   { route: 'library', path: '/recipes', label: 'Recipes', icon: '▤' },
   { route: 'plan', path: '/plan', label: 'Plan', icon: '▦' },
   { route: 'grocery', path: '/grocery', label: 'Grocery', icon: '☑' },
+  { route: 'pantry', path: '/pantry', label: 'Pantry', icon: '▣' },
 ]
 
 export function TabBar({ current }: { current: Route['name'] }) {
   // Recipe detail is reached from the library — keep the Recipes tab lit
-  // rather than showing no active tab at all.
-  const active = current === 'detail' ? 'library' : current
+  // rather than showing no active tab at all. Same for the two screens
+  // that hang off a tab: Pick belongs to Home, Settings to Pantry.
+  const active = current === 'detail' ? 'library' : current === 'pick' ? 'home' : current === 'settings' ? 'pantry' : current
 
   return (
     <nav

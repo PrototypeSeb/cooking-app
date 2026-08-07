@@ -6,25 +6,37 @@ building a feature. Do not re-derive decisions already logged there (§13).
 
 ## Current state (2026-08-07)
 
-Phases 0–2 are code-complete on `main`, **deployed live**, and **Phase 2's
-real exit criterion is met**: https://cooking-app-api.smorontablanco.workers.dev
-(passcode-gated, verified on both phones), including §8.4's non-negotiable
-two-phone airplane-mode acceptance test, which passed on real hardware on
-the third attempt. The first two attempts each found a real gap — see
-docs/PROGRESS.md's Phase 2B addenda for the full account: attempt 1 failed
-because Phase 2B simply hadn't been deployed yet; attempt 2 found a real
-bug (an unbounded fetch hanging instead of failing fast, compounded by no
-error boundary anywhere in the app); attempt 3's "loaded very slowly"
-report led to finding several *other* unbounded `fetch()` calls in the
-offline path (the write queue, the service worker's image fallback, one
-pre-existing in `AddToPlanSheet.tsx`) that a lying `navigator.onLine`
-(a documented iOS Safari quirk) could hang indefinitely on, each fixed with
-a shared bounded-timeout helper. That last fix is deployed but its actual
+Phases 0–3 are code-complete on `main`. **Phases 0–2 are deployed live**
+(https://cooking-app-api.smorontablanco.workers.dev, passcode-gated) and
+**Phase 2's real exit criterion is met** — §8.4's non-negotiable two-phone
+airplane-mode acceptance test passed on real hardware on the third attempt.
+The first two attempts each found a real gap; see docs/PROGRESS.md's Phase
+2B addenda. The third attempt's "loaded very slowly" report led to bounding
+every remaining unbounded `fetch()` in the offline path (a lying
+`navigator.onLine` is a documented iOS Safari quirk), but that fix's actual
 speed improvement is **unverified** beyond code review — this environment
-can't reliably measure real click-to-response latency, so if Phase 3 or a
-future session hears "still feels slow," treat it as open, not closed.
+can't measure real click-to-response latency. If anyone hears "still feels
+slow," treat it as open, not closed.
+
+**Phase 3 is NOT deployed.** Guided pick, the breakfast rotation + monthly
+nudge, and the remaining pantry automation are built, tested (331 passing)
+and verified locally, but shipping them needs `npm run deploy` plus a
+remote `migrations apply` for **0004 and 0005**. Phase 3's exit criterion
+("Sebastian stops opening Notion to choose meals") is behavioral and can
+only be judged by using it for a real Saturday.
+
+Two Phase 3 findings worth knowing before touching anything:
+- **A pre-existing Phase 2A bug made every grocery rebuild 500** whenever
+  two planned meals required the same out-of-stock component (duplicate
+  `grocery_item_sources` rows against its UNIQUE constraint). Fixed in two
+  layers with six regression tests — read that section of PROGRESS.md
+  before touching `grocery/generate.ts` or `grocery/aggregate.ts`.
+- **D6's peanut rule was enforced by nothing** until migration 0004 seeded
+  it, and the pork rule was missing six genuinely-pork ingredients until
+  0005. Both are now verified end-to-end against the real library.
+
 Read docs/PROGRESS.md for exactly what each phase shipped/stubbed before
-starting Phase 3 — don't re-derive any of this from the code.
+starting Phase 4 — don't re-derive any of this from the code.
 
 ## Stack
 - React + TypeScript + Vite, installable PWA
@@ -57,6 +69,10 @@ starting Phase 3 — don't re-derive any of this from the code.
   plumbing never appear during planning or shopping.
 - **Dietary rules are enforced constraints, not tags.** No peanuts, ever.
   Pork only in lunch slots. These cannot be violated by any recommender.
+  Enforced in `workers/api/src/pick/constraints.ts` as a **filter that runs
+  before any scoring** — never as a weight, which a strong enough candidate
+  could outvote. Anything new that must never be recommended goes there,
+  not in `score.ts`.
 - **A grocery item is never dropped** because its quantity failed to parse.
   Degrade to a name-only line.
 - **Step-level timeline fields ship in the Phase 0 schema** — `duration_minutes`,

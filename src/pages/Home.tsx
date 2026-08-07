@@ -143,13 +143,25 @@ export function Home({ onUnauthorized }: { onUnauthorized: () => void }) {
         {plan.entries.length === 0 && (
           <p className="rounded-xl border border-dashed border-neutral-300 p-5 text-center text-sm text-neutral-500">
             Nothing planned yet.{' '}
-            <Link to="/recipes" className="text-accent-600 hover:underline">
-              Browse recipes
+            <Link to="/pick" className="text-accent-600 hover:underline">
+              Pick this week's meals
             </Link>{' '}
-            to start this week's plan.
+            to get started.
           </p>
         )}
       </section>
+
+      {/* §6.4 guided pick — the Saturday ritual, and the phase's exit
+          criterion ("Sebastian stops opening Notion to choose meals"), so it
+          gets the primary action rather than sitting among the secondary
+          quick actions below. */}
+      <button
+        type="button"
+        onClick={() => navigate('/pick')}
+        className="rounded-lg bg-accent-600 px-4 py-3 text-sm font-medium text-white hover:bg-accent-700"
+      >
+        Pick this week's meals
+      </button>
 
       <section className="flex gap-2">
         <button

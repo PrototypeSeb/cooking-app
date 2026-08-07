@@ -21,14 +21,19 @@
  * reach the server; it just lost the race, which is correct LWW
  * behavior, not a failure).
  *
- * `pantry_state` has no `updated_at` column (migration 0003 deliberately
- * didn't add one — pantry edits are low-frequency, online, settings-page
- * actions, not part of the offline shopping trip 2B protects) — its op
- * applies unconditionally. Disclosed here rather than silently assumed.
+ * `pantry_state` gained its `updated_at` column in migration 0004, so as of
+ * Phase 3 every mutating write in this file — including the pantry writes
+ * that happen as a SIDE EFFECT of a grocery action (§6.5.2's bought /
+ * skip-have-it) — carries the same LWW guard as everything else. That
+ * matters more than 0003's original reasoning allowed for: `grocery.
+ * set_status` is an offline-queued op, so two phones shopping offline could
+ * previously land pantry writes in arrival order rather than timestamp
+ * order, and the older one would win.
  */
 import { addSubstitute } from '../grocery/substitutes'
 import { resolveAisle, resolveStore } from '../grocery/routing'
 import { getOrCreateActiveList, getOrCreateCurrentPlan } from '../grocery/plan-lookup'
+import { PROMOTION_COOK_COUNT } from '../pick/breakfast'
 
 export interface OpRequest {
   opId: string
@@ -56,6 +61,13 @@ const planAddEntry: Handler = async (db, payload, clientTs) => {
          VALUES (?, ?, ?, ?, ?, 'planned', ?, ?);`,
       )
       .bind(planId, recipeId, assignedDate, slot, position, autoAdded ? 1 : 0, clientTs),
+    // §6.4's staleness weight ("favors meals you haven't cooked lately")
+    // reads `last_planned_at`. Phase 2A never wrote it, so it was NULL for
+    // all 232 recipes and the term contributed nothing to any ranking.
+    // Guarded so a replayed offline op can't move the timestamp backwards.
+    db
+      .prepare(`UPDATE recipes SET last_planned_at = ? WHERE id = ? AND (last_planned_at IS NULL OR last_planned_at <= ?);`)
+      .bind(clientTs, recipeId, clientTs),
   ]
 }
 
@@ -92,20 +104,31 @@ const planSetStatus: Handler = async (db, payload, clientTs) => {
   ]
 
   // §6.6: "Component made → in_stock, expires_at = now + keeps_days."
-  // Marking a batch-prep entry cooked IS "the component was made." Plain
-  // meals marked cooked are deliberately NOT wired to decrement pantry
-  // quantities here — §6.6's own phrasing ("non-staple ingredients
-  // decrement toward out_of_stock") assumes a quantity-on-hand model this
-  // schema doesn't have (pantry_state.status is a 3-value enum, not a
-  // count); building that model is out of Phase 2A's named scope.
+  // Marking a batch-prep entry cooked IS "the component was made."
+  //
+  // Plain meals marked cooked are still deliberately NOT wired to decrement
+  // pantry state — §6.6's "non-staple ingredients decrement toward
+  // out_of_stock" assumes a quantity-on-hand model this schema doesn't have
+  // (pantry_state.status is a 3-value enum, not a count). Phase 3 revisited
+  // this and confirmed leaving it unwired, rather than either faking a
+  // quantity model or stepping the enum down on every cook; the pantry
+  // still self-repairs from shopping (§6.5.2), which is where the household
+  // actually has ground truth. See docs/PROGRESS.md's Phase 3 section.
   if (status === 'cooked') {
     const recipe = await db
       .prepare(
-        `SELECT r.id AS recipe_id, r.is_component, r.keeps_days
+        `SELECT r.id AS recipe_id, r.is_component, r.keeps_days, r.meal_type, r.times_cooked
            FROM meal_plan_entries e JOIN recipes r ON r.id = e.recipe_id WHERE e.id = ?;`,
       )
       .bind(entryId)
-      .first<{ recipe_id: number; is_component: number; keeps_days: number | null }>()
+      .first<{ recipe_id: number; is_component: number; keeps_days: number | null; meal_type: string | null; times_cooked: number }>()
+
+    if (recipe) {
+      // §6.2's "most cooked" sort and §6.4.1's promotion rule both read
+      // this; like last_planned_at, Phase 2A never wrote it.
+      statements.push(db.prepare(`UPDATE recipes SET times_cooked = times_cooked + 1 WHERE id = ?;`).bind(recipe.recipe_id))
+    }
+
     if (recipe?.is_component === 1) {
       statements.push(
         db
@@ -116,6 +139,28 @@ const planSetStatus: Handler = async (db, payload, clientTs) => {
           )
           .bind(clientTs, recipe.keeps_days, clientTs, recipe.keeps_days, recipe.recipe_id),
       )
+    }
+
+    // §6.4.1: "a suggestion accepted and cooked twice auto-joins the
+    // standing rotation. The rotation grows by use, not by administration."
+    // Checked here rather than in a background job so the promotion happens
+    // at the moment the evidence arrives. `times_cooked` is read pre-
+    // increment, hence the + 1.
+    if (recipe && recipe.is_component === 0 && recipe.meal_type === 'Breakfast' && recipe.times_cooked + 1 >= PROMOTION_COOK_COUNT) {
+      const accepted = await db
+        .prepare(`SELECT 1 FROM breakfast_suggestions WHERE recipe_id = ? AND outcome = 'accepted' LIMIT 1;`)
+        .bind(recipe.recipe_id)
+        .first()
+      if (accepted) {
+        statements.push(
+          db
+            .prepare(
+              `INSERT OR IGNORE INTO breakfast_rotation (recipe_id, position, auto_joined, added_at)
+               VALUES (?, (SELECT COALESCE(MAX(position), -1) + 1 FROM breakfast_rotation), 1, ?);`,
+            )
+            .bind(recipe.recipe_id, clientTs),
+        )
+      }
     }
   }
 
@@ -154,7 +199,12 @@ const grocerySetStatus: Handler = async (db, payload, clientTs) => {
   // correction), both mean "this is actually in stock now."
   if (ingredientId !== null && (status === 'bought' || (status === 'skipped' && skipReason === 'have_it'))) {
     statements.push(
-      db.prepare(`UPDATE pantry_state SET status = 'in_stock', last_purchased_at = ? WHERE ingredient_id = ?;`).bind(clientTs, ingredientId),
+      db
+        .prepare(
+          `UPDATE pantry_state SET status = 'in_stock', last_purchased_at = ?, updated_at = ?
+            WHERE ingredient_id = ? AND updated_at <= ?;`,
+        )
+        .bind(clientTs, clientTs, ingredientId, clientTs),
     )
   }
 
@@ -239,12 +289,121 @@ const groceryCompleteTrip: Handler = async (db, payload, clientTs) => {
 const pantrySetStatus: Handler = async (db, payload, clientTs) => {
   const { ingredientId, status, manualOverride } = payload as { ingredientId: number; status: string; manualOverride?: boolean }
   if (manualOverride === undefined) {
-    return [db.prepare(`UPDATE pantry_state SET status = ?, last_audited_at = ? WHERE ingredient_id = ?;`).bind(status, clientTs, ingredientId)]
+    return [
+      db
+        .prepare(
+          `UPDATE pantry_state SET status = ?, last_audited_at = ?, updated_at = ? WHERE ingredient_id = ? AND updated_at <= ?;`,
+        )
+        .bind(status, clientTs, clientTs, ingredientId, clientTs),
+    ]
   }
   return [
     db
-      .prepare(`UPDATE pantry_state SET status = ?, manual_override = ?, last_audited_at = ? WHERE ingredient_id = ?;`)
-      .bind(status, manualOverride ? 1 : 0, clientTs, ingredientId),
+      .prepare(
+        `UPDATE pantry_state SET status = ?, manual_override = ?, last_audited_at = ?, updated_at = ?
+          WHERE ingredient_id = ? AND updated_at <= ?;`,
+      )
+      .bind(status, manualOverride ? 1 : 0, clientTs, clientTs, ingredientId, clientTs),
+  ]
+}
+
+/**
+ * §6.6's "one-tap, category-by-category sweep, not a 389-row table" —
+ * the whole point is that auditing a category is ONE action, so it is one
+ * op with one `op_id`, not N queued writes that can partially land.
+ */
+const pantryBulkSetStatus: Handler = async (db, payload, clientTs) => {
+  const { ingredientIds, status } = payload as { ingredientIds: number[]; status: string }
+  if (!Array.isArray(ingredientIds) || ingredientIds.length === 0) return []
+  const placeholders = ingredientIds.map(() => '?').join(', ')
+  return [
+    db
+      .prepare(
+        `UPDATE pantry_state SET status = ?, last_audited_at = ?, updated_at = ?
+          WHERE ingredient_id IN (${placeholders}) AND updated_at <= ?;`,
+      )
+      .bind(status, clientTs, clientTs, ...ingredientIds, clientTs),
+  ]
+}
+
+// ── breakfast.* / rotation.* (§6.4.1) ───────────────────────────────────
+
+/**
+ * Accepting the nudge does two things at once: records the outcome (which
+ * feeds both the "never twice in a row" rule and the promotion rule) and
+ * puts the meal in the week. The plan entry itself is a normal
+ * `plan.add_entry`, sent by the client alongside this op — this handler
+ * deliberately does not add it, so there is exactly one code path that
+ * creates plan entries.
+ */
+const breakfastResolveSuggestion: Handler = async (db, payload, clientTs) => {
+  const { recipeId, outcome } = payload as { recipeId: number; outcome: 'accepted' | 'dismissed' }
+  return [
+    db
+      .prepare(
+        `UPDATE breakfast_suggestions SET outcome = ?
+          WHERE id = (SELECT id FROM breakfast_suggestions WHERE recipe_id = ? AND outcome IS NULL ORDER BY suggested_at DESC LIMIT 1);`,
+      )
+      .bind(outcome, recipeId),
+    // If the suggestion was never recorded server-side (the client can
+    // surface one from a cached pick response), record it now so the
+    // cadence and the promotion rule still see it. INSERT-then-UPDATE order
+    // within a batch would double-write, so this only fires when the UPDATE
+    // above found nothing to touch.
+    db
+      .prepare(
+        `INSERT INTO breakfast_suggestions (recipe_id, suggested_at, outcome)
+         SELECT ?, ?, ?
+          WHERE NOT EXISTS (SELECT 1 FROM breakfast_suggestions WHERE recipe_id = ? AND outcome = ?);`,
+      )
+      .bind(recipeId, clientTs, outcome, recipeId, outcome),
+  ]
+}
+
+const rotationAdd: Handler = async (db, payload, clientTs) => {
+  const { recipeId } = payload as { recipeId: number }
+  return [
+    db
+      .prepare(
+        `INSERT OR IGNORE INTO breakfast_rotation (recipe_id, position, auto_joined, added_at)
+         VALUES (?, (SELECT COALESCE(MAX(position), -1) + 1 FROM breakfast_rotation), 0, ?);`,
+      )
+      .bind(recipeId, clientTs),
+  ]
+}
+
+const rotationRemove: Handler = async (db, payload) => {
+  const { recipeId } = payload as { recipeId: number }
+  return [db.prepare(`DELETE FROM breakfast_rotation WHERE recipe_id = ?;`).bind(recipeId)]
+}
+
+const rotationReorder: Handler = async (db, payload) => {
+  const { recipeIds } = payload as { recipeIds: number[] }
+  if (!Array.isArray(recipeIds)) return []
+  return recipeIds.map((recipeId, index) =>
+    db.prepare(`UPDATE breakfast_rotation SET position = ? WHERE recipe_id = ?;`).bind(index, recipeId),
+  )
+}
+
+// ── settings.* ──────────────────────────────────────────────────────────
+
+/**
+ * §6.4.1's required off switch ("if it becomes noise, it dies") and the
+ * staple-overdue hint toggle. Values are stored as text — there are two
+ * boolean keys today and no reason to invent a typed settings layer for it.
+ */
+const settingsSet: Handler = async (db, payload, clientTs) => {
+  const { key, value } = payload as { key: string; value: string }
+  const ALLOWED = ['breakfast_nudge_enabled', 'staple_overdue_hint_enabled']
+  if (!ALLOWED.includes(key)) throw new Error(`Unknown setting: ${key}`)
+  return [
+    db
+      .prepare(
+        `INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+          WHERE app_settings.updated_at <= excluded.updated_at;`,
+      )
+      .bind(key, String(value), clientTs),
   ]
 }
 
@@ -260,6 +419,12 @@ const HANDLERS: Record<string, Handler> = {
   'grocery.set_amount': grocerySetAmount,
   'grocery.complete_trip': groceryCompleteTrip,
   'pantry.set_status': pantrySetStatus,
+  'pantry.bulk_set_status': pantryBulkSetStatus,
+  'breakfast.resolve_suggestion': breakfastResolveSuggestion,
+  'rotation.add': rotationAdd,
+  'rotation.remove': rotationRemove,
+  'rotation.reorder': rotationReorder,
+  'settings.set': settingsSet,
 }
 
 function isDuplicateOpError(err: unknown): boolean {
