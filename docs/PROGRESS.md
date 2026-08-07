@@ -1726,3 +1726,30 @@ recipe's image corrupts nothing.
   not introduced here, but Cook Mode's large type makes it much more obvious.
 - No visual/design pass, unchanged since Phase 1 and now across eleven
   surfaces.
+
+#### Phase 4 shipped
+
+Version `ba7473eb-d737-4bad-8a45-a12188264600`, commit `a1f562c`. No
+migration in this workstream — 0007 went out with WS1.
+
+Post-deploy smoke: `/health` and `/` 200; `/api/import/preview`,
+`/api/ops` and both `/api/recipes/:slug/photos` methods correctly 401
+without a session (registered and gated, not 404); `/sw.js` still real
+workbox content. Remote data intact: 232 recipes, 389 ingredients, 86
+images, 577 grocery items, 10 plan entries, 85 ops.
+
+**The whole roadmap row is now deployed** — web import, clone & vary,
+manual entry, Cook Mode and photo capture. The exit criterion ("a recipe
+can be added from a URL in under a minute") was met and verified in the
+database, but **only against a locally-run Worker**. See WS1's "the one
+thing the live test did NOT prove": every scrape so far went out from a
+residential IP, and a deployed Worker fetches from Cloudflare's edge, which
+recipe sites may treat differently. **The first real import from a phone is
+a genuine test, not a formality.** A 403 there means "this site blocks
+Cloudflare", not "the scraper is broken", and `/api/import/paste` is the
+designed answer.
+
+Two things worth a real-device check beyond that, neither provable here:
+photo capture actually opening the camera (`capture="environment"` is a
+hint browsers may ignore, and desktop can only ever show a file picker),
+and the wake lock genuinely holding the screen awake through a cook.
