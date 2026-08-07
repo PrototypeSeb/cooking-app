@@ -17,6 +17,7 @@ export type Route =
   | { name: 'pick' }
   | { name: 'pantry' }
   | { name: 'settings' }
+  | { name: 'add' }
 
 export function parsePath(pathname: string): Route {
   const detailMatch = pathname.match(/^\/recipes\/([^/]+)\/?$/)
@@ -27,6 +28,7 @@ export function parsePath(pathname: string): Route {
   if (pathname.startsWith('/pick')) return { name: 'pick' }
   if (pathname.startsWith('/pantry')) return { name: 'pantry' }
   if (pathname.startsWith('/settings')) return { name: 'settings' }
+  if (pathname.startsWith('/add')) return { name: 'add' }
   return { name: 'home' }
 }
 

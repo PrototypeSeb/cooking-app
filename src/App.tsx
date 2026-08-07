@@ -13,6 +13,7 @@ import { Grocery } from './pages/Grocery'
 import { Pick } from './pages/Pick'
 import { Pantry } from './pages/Pantry'
 import { Settings } from './pages/Settings'
+import { AddRecipe } from './pages/AddRecipe'
 import { RouterProvider, useRoute } from './router'
 
 type AuthState = 'checking' | 'authenticated' | 'unauthenticated'
@@ -49,6 +50,7 @@ function AppRoutes({ onUnauthorized }: { onUnauthorized: () => void }) {
   if (route.name === 'pick') return <Pick onUnauthorized={onUnauthorized} />
   if (route.name === 'pantry') return <Pantry onUnauthorized={onUnauthorized} />
   if (route.name === 'settings') return <Settings onUnauthorized={onUnauthorized} />
+  if (route.name === 'add') return <AddRecipe onUnauthorized={onUnauthorized} />
   return <Home onUnauthorized={onUnauthorized} />
 }
 

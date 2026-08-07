@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
-import { fetchRecipeDetail, imageUrl, OfflineError, UnauthorizedError, type RecipeDetail as RecipeDetailType, type RecipeIngredientView } from '../lib/api'
+import { fetchRecipeDetail, imageUrl, OfflineError, submitOp, UnauthorizedError, type RecipeDetail as RecipeDetailType, type RecipeIngredientView } from '../lib/api'
 import { formatAmount, scaleAmount } from '../lib/format'
-import { Link } from '../router'
+import { Link, navigate } from '../router'
+import { uniqueSlug } from '../lib/slug'
 import { RecipePlaceholderArt } from '../components/RecipePlaceholderArt'
 import { AddToPlanSheet } from '../components/AddToPlanSheet'
 
@@ -68,6 +69,29 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
   const [targetServings, setTargetServings] = useState<number | null>(null)
   const [addToPlanOpen, setAddToPlanOpen] = useState(false)
   const [addedConfirmation, setAddedConfirmation] = useState(false)
+  const [cloning, setCloning] = useState(false)
+  const [cloneError, setCloneError] = useState<string | null>(null)
+
+  /**
+   * §6.8's clone & vary. Goes through the ordinary op log like every other
+   * mutation — the server copies ingredients, steps (including all four of
+   * §6.12b's timeline fields, which a clone dropping them would silently
+   * degrade) and component links in one batch, correlating on the new slug.
+   */
+  async function handleClone() {
+    if (!recipe) return
+    setCloning(true)
+    setCloneError(null)
+    const slugForCopy = uniqueSlug(`${recipe.title} variation`)
+    const ok = await submitOp('recipe.clone', {
+      slug: slugForCopy,
+      title: `${recipe.title} (variation)`,
+      sourceRecipeId: recipe.id,
+    })
+    setCloning(false)
+    if (ok) navigate(`/recipes/${slugForCopy}`)
+    else setCloneError("Couldn't copy that one.")
+  }
 
   useEffect(() => {
     setRecipe(undefined)
@@ -157,7 +181,19 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
           )}
         </header>
 
-        <div className="flex items-center gap-2">
+        {/* R1's mitigation, made visible. Shown only when the recipe HAS
+            content but hasn't been confirmed — 173 of 232 recipes are
+            unverified, but those are the ones with no recipe written at all,
+            which already say so plainly below. Badging all of them would be
+            noise; badging a recipe whose quantities came from an importer or
+            a generator is the actual signal. */}
+        {!recipe.recipeVerified && recipe.hasRecipe && (
+          <p className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+            Unconfirmed draft — the quantities came from the source, not from cooking it. Worth checking as you go.
+          </p>
+        )}
+
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => setAddToPlanOpen(true)}
@@ -165,7 +201,18 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
           >
             Add to plan
           </button>
+          {/* §6.8's clone & vary. `parent_recipe_id` preserves the lineage so
+              variations stay discoverable from the original. */}
+          <button
+            type="button"
+            disabled={cloning}
+            onClick={handleClone}
+            className="rounded-lg border border-neutral-300 px-4 py-2 text-sm font-medium text-neutral-700 hover:border-accent-400 hover:text-accent-700 disabled:opacity-50"
+          >
+            {cloning ? 'Copying…' : 'Clone & vary'}
+          </button>
           {addedConfirmation && <span className="text-sm text-accent-700">Added ✓</span>}
+          {cloneError && <span className="text-sm text-neutral-600">{cloneError}</span>}
         </div>
 
         {recipe.components.length > 0 && (

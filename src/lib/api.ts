@@ -416,6 +416,12 @@ export type OpType =
   | 'rotation.remove'
   | 'rotation.reorder'
   | 'settings.set'
+  // Phase 4 (§6.8). Creating a recipe is an ordinary op, not a new endpoint:
+  // recipes.slug is UNIQUE, so the server resolves the new row's id with a
+  // subquery inside the same batch (workers/api/src/import/create-recipe.ts).
+  | 'recipe.create'
+  | 'recipe.clone'
+  | 'recipe.update'
 
 export async function submitOp(type: OpType, payload: Record<string, unknown>): Promise<boolean> {
   return enqueueOp(type, payload)
@@ -578,3 +584,124 @@ export async function fetchSettings(): Promise<AppSettings> {
 setReconciler(async () => {
   await Promise.allSettled([fetchPlan(), fetchGroceryList()])
 })
+
+// ── Phase 4: recipe import (§6.8) ───────────────────────────────────────
+//
+// Both preview calls are READS despite being POSTs — §6.8's "nothing is
+// written until confirmed" is literal, and the confirmed draft is saved via
+// `submitOp('recipe.create', ...)` like every other mutation. Online-only,
+// same as Pick/Pantry: there is no meaningful offline story for "fetch a
+// website and match it against the ingredient master."
+
+export interface ImportSuggestion {
+  id: number
+  name: string
+  aliases: string[]
+}
+
+/**
+ * `confidence` is deliberately NOT rendered to the user. 'exact' | 'alias' |
+ * 'contained' all mean "this is fine"; 'ambiguous' | 'none' mean "you decide"
+ * — see `lineNeedsDecision`. CLAUDE.md: hide the machinery.
+ */
+export interface ImportLine {
+  raw: string
+  amount: number | null
+  unit: string | null
+  descriptor: string
+  prepNote: string | null
+  ingredientId: number | null
+  ingredientName: string | null
+  confidence: 'exact' | 'alias' | 'contained' | 'ambiguous' | 'none'
+  suggestions: ImportSuggestion[]
+  suggestedAllergens: string[]
+  existingAllergens: string[]
+}
+
+export interface ImportStep {
+  stepNumber: number
+  text: string
+  durationMinutes: number | null
+  isPassive: boolean
+  dependsOnSteps: number[]
+  station: string | null
+  durationInferred: boolean
+}
+
+export interface ImportPreview {
+  draft: {
+    title: string | null
+    sourceUrl: string | null
+    servings: number | null
+    cookTimeMinutes: number | null
+    prepTimeMinutes: number | null
+    imageUrl: string | null
+    notes: string | null
+  }
+  cookTimeSource: 'imported'
+  lines: ImportLine[]
+  steps: ImportStep[]
+  needsTimelineEnrichment: boolean
+  unresolvedCount: number
+  warnings: string[]
+}
+
+export function lineNeedsDecision(line: ImportLine): boolean {
+  return line.confidence === 'ambiguous' || line.confidence === 'none'
+}
+
+/** A failed import that the UI can act on, rather than a generic Error. */
+export class ImportError extends Error {
+  reason: string
+  constructor(message: string, reason: string) {
+    super(message)
+    this.name = 'ImportError'
+    this.reason = reason
+  }
+}
+
+/**
+ * The server fetches a third-party website inside this request (bounded at 8s
+ * on its side), so the 4s default from network-status.ts — tuned for
+ * offline-path reads during a shopping trip — is the wrong bound here, for
+ * the same reason REBUILD_TIMEOUT_MS exists. Long enough to cover a slow
+ * site plus the server's own bound, short enough that a dead site doesn't
+ * leave the screen looking frozen.
+ */
+export const IMPORT_TIMEOUT_MS = 15_000
+
+async function postPreview(path: string, body: Record<string, unknown>): Promise<ImportPreview> {
+  const res = await apiFetch(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  }, IMPORT_TIMEOUT_MS)
+
+  if (!res.ok) {
+    const parsed = (await res.json().catch(() => ({}))) as { error?: string; reason?: string }
+    throw new ImportError(parsed.error ?? "Couldn't read that page.", parsed.reason ?? 'unknown')
+  }
+  return res.json()
+}
+
+/** §6.8: paste a URL → scraper → parse. Writes nothing. */
+export async function importFromUrl(url: string): Promise<ImportPreview> {
+  return postPreview('/api/import/preview', { url })
+}
+
+/**
+ * §6.8's stated fallback ("Fallbacks: paste raw text"), and R4's mitigation
+ * for a site whose markup changes or which blocks us outright. Runs the
+ * identical pipeline from ingredient matching onward.
+ */
+export async function importFromText(input: {
+  title: string
+  ingredientLines: string[]
+  stepTexts: string[]
+  servings?: number | null
+  cookTimeMinutes?: number | null
+  notes?: string | null
+  sourceUrl?: string | null
+}): Promise<ImportPreview> {
+  return postPreview('/api/import/paste', input as unknown as Record<string, unknown>)
+}

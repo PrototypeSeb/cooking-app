@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { fetchRecipes, OfflineError, UnauthorizedError, type RecipeSummary } from '../lib/api'
+import { navigate } from '../router'
 import {
   DEFAULT_FILTERS,
   distinctAttributes,
@@ -71,7 +72,19 @@ export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-4 pt-4 pb-24 sm:px-6">
       <div className="sticky top-0 z-10 -mx-4 flex flex-col gap-3 bg-neutral-50/95 px-4 pt-2 pb-3 backdrop-blur-sm sm:-mx-6 sm:px-6">
-        <h1 className="text-xl font-medium text-neutral-800">Recipes</h1>
+        {/* §6.8's entry point. Deliberately NOT a sixth tab: five is already
+            the limit §7.2 set, and adding a recipe is an errand, not a place
+            you live in. */}
+        <div className="flex items-center justify-between gap-3">
+          <h1 className="text-xl font-medium text-neutral-800">Recipes</h1>
+          <button
+            type="button"
+            onClick={() => navigate('/add')}
+            className="shrink-0 rounded-lg border border-neutral-300 bg-neutral-0 px-3 py-1.5 text-sm font-medium text-neutral-700 hover:border-accent-400 hover:text-accent-700"
+          >
+            Add recipe
+          </button>
+        </div>
         <div className="flex gap-2">
           <input
             type="search"

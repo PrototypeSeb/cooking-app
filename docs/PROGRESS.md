@@ -1551,3 +1551,85 @@ and to read a 403 as "this site blocks Cloudflare" rather than "the scraper
 is broken." §6.8's paste-text fallback (`/api/import/paste`, already built
 and running the identical pipeline from matching onward) is the designed
 answer if a favourite site turns out to block.
+
+### Workstream 2 — import & create UI
+
+**Phase 4's exit criterion is met.** A recipe was added from a URL, end to
+end through the real UI, in well under a minute — and the resulting rows were
+checked in D1 rather than trusted from the screen.
+
+Built inline rather than by subagent: the agent doing this work died on an
+account session limit mid-task, and re-spawning would have hit the same wall.
+Noted only so the commit history's shape makes sense.
+
+**Shipped:** `src/pages/AddRecipe.tsx` (one confirmation screen, three ways
+in — URL, pasted text, manual), `src/lib/slug.ts`, a `/add` route, an "Add
+recipe" affordance in the Recipes header (**not** a sixth tab — five is the
+limit §7.2 set, and adding a recipe is an errand, not a place you live),
+clone & vary on `RecipeDetail`, and the R1 draft badge. `api.ts` gained
+`importFromUrl`/`importFromText` with `IMPORT_TIMEOUT_MS` (15s — the server
+fetches a third-party site inside that request, so the 4s offline-path
+default is the wrong bound, same reasoning as `REBUILD_TIMEOUT_MS`).
+
+#### Verified live, then verified in the database
+
+Imported `budgetbytes.com/garlic-noodles` through the actual UI:
+
+- 6 of 8 ingredients auto-linked; the 2 that didn't were offered as taps.
+  Tapping "Add angel hair pasta" created it with a **pre-ticked "Contains
+  wheat"** chip, and the pending count dropped 2 → 1.
+- Saved via **one `recipe.create` op** — confirmed in `sync_ops`. No new
+  write path, exactly as guided pick managed.
+- Row: `origin='Web'`, `cook_time_source='imported'`, `recipe_verified=0`,
+  servings 4, source_url preserved.
+- **All four D-21 timeline fields populated on all four steps** — durations
+  where the text stated one (10, 2) and null where it didn't, sequential
+  `depends_on_steps`, stations where unambiguous. This is the first recipe in
+  the project's history created with those fields intact at write time.
+- **`contains_allergens: ["wheat"]` on the new ingredient** — the first
+  non-empty value in that column ever, which is what turns D6 from
+  decorative into structural.
+- 7 of 8 lines linked to master ids; "butter" saved as text only, never
+  dropped.
+- Clone & vary: `parent_recipe_id` set, 8 ingredients and 4 steps copied with
+  timeline fields intact, `times_cooked` reset.
+- **The `db:load` guard was tested with real app-created rows present**, not
+  just written: it refused by name and count, then the test rows were removed
+  and local D1 returned to 232 recipes / 389 ingredients.
+
+#### One defect found by importing a real page, not by tests
+
+Budget Bytes embeds per-ingredient costs and footnote markers directly in its
+ingredient text: `"8 oz angel hair pasta*** ($0.54)"`. Saving `displayText:
+line.raw` — which is what the first version did — would have stored a price
+and a stray `***` as the ingredient's name forever, **and duplicated the
+amount**, since `amount`/`unit` already have their own columns; the recipe
+would have rendered `8 oz | 8 oz angel hair pasta*** ($0.54)`. Now the
+descriptor is used (the server's parser already strips parentheticals) with
+trailing footnote markers removed. Regression-tested.
+
+Also worth knowing for any future live UI check: **`wrangler dev` serves the
+built `dist`, and the service worker precaches it.** A client change needs
+`npm run build` AND an unregister-plus-cache-clear before the browser will
+show it — twice during this session a fix looked like it hadn't worked when
+it had.
+
+#### Deliberate limitations
+
+- **Steps are read-only on the confirmation screen.** They arrive already
+  carrying the four timeline fields, parsed server-side from the step text;
+  letting someone edit the text here without re-parsing would leave those
+  fields describing a sentence that no longer exists — silently corrupting
+  the exact data D-21 exists to protect. Authoring happens in the
+  paste/manual step. Editing a saved recipe is `recipe.update`, which has a
+  handler and no UI.
+- **An undecided ingredient line defaults to plain text** rather than
+  blocking the save. Nothing is lost and the save is never gated on a
+  judgement the user may not want to make; the row stays visibly highlighted
+  until they do.
+- Cook Mode and photo capture (§6.3) are **not built** — they were the
+  planned cut order if the session ran long, and it did. Phase 4's roadmap
+  row is not fully complete without them.
+- No visual/design pass on this screen, consistent with every screen since
+  Phase 1. It follows `DESIGN.md`'s existing tokens but has not been reviewed
+  at pixel level.

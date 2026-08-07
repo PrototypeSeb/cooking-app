@@ -1,0 +1,215 @@
+import { describe, expect, it, vi, beforeEach } from 'vitest'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { AddRecipe } from './AddRecipe'
+import * as api from '../lib/api'
+
+vi.mock('../router', () => ({ navigate: vi.fn() }))
+
+function preview(over: Partial<api.ImportPreview> = {}): api.ImportPreview {
+  return {
+    draft: { title: 'Garlic Noodles', sourceUrl: 'https://example.com/r', servings: 4, cookTimeMinutes: 25, prepTimeMinutes: null, imageUrl: null, notes: null },
+    cookTimeSource: 'imported',
+    lines: [],
+    steps: [],
+    needsTimelineEnrichment: false,
+    unresolvedCount: 0,
+    warnings: [],
+    ...over,
+  }
+}
+
+function line(over: Partial<api.ImportLine> = {}): api.ImportLine {
+  return {
+    raw: '2 cups white onion',
+    amount: 2,
+    unit: 'cup',
+    descriptor: 'white onion',
+    prepNote: null,
+    ingredientId: 1,
+    ingredientName: 'White Onion',
+    confidence: 'exact',
+    suggestions: [],
+    suggestedAllergens: [],
+    existingAllergens: [],
+    ...over,
+  }
+}
+
+const noop = () => {}
+
+beforeEach(() => {
+  vi.restoreAllMocks()
+})
+
+async function importUrl() {
+  fireEvent.change(screen.getByPlaceholderText('https://…'), { target: { value: 'https://example.com/r' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Import' }))
+}
+
+describe('AddRecipe — importing', () => {
+  it('shows the confirmation screen with the scraped title prefilled', async () => {
+    vi.spyOn(api, 'importFromUrl').mockResolvedValue(preview({ lines: [line()] }))
+    render(<AddRecipe onUnauthorized={noop} />)
+    await importUrl()
+    expect(await screen.findByDisplayValue('Garlic Noodles')).toBeInTheDocument()
+    expect(screen.getByDisplayValue('4')).toBeInTheDocument()
+  })
+
+  /**
+   * §6.8/R4 make paste a first-class fallback. A site without readable
+   * recipe data is an expected outcome, not a dead end — this is the whole
+   * reason the server returns a distinct `no_recipe_found` reason.
+   */
+  it('hands the user to paste-text when a page has no readable recipe', async () => {
+    vi.spyOn(api, 'importFromUrl').mockRejectedValue(new api.ImportError('No recipe found there.', 'no_recipe_found'))
+    render(<AddRecipe onUnauthorized={noop} />)
+    await importUrl()
+    expect(await screen.findByText(/Ingredients — one per line/i)).toBeInTheDocument()
+  })
+
+  it('stays put and explains itself on any other import failure', async () => {
+    vi.spyOn(api, 'importFromUrl').mockRejectedValue(new api.ImportError('That site returned an error (403).', 'http_error'))
+    render(<AddRecipe onUnauthorized={noop} />)
+    await importUrl()
+    expect(await screen.findByText(/returned an error/)).toBeInTheDocument()
+    expect(screen.queryByText(/Ingredients — one per line/i)).not.toBeInTheDocument()
+  })
+
+  it('says so honestly when offline rather than looking broken', async () => {
+    vi.spyOn(api, 'importFromUrl').mockRejectedValue(new api.OfflineError())
+    render(<AddRecipe onUnauthorized={noop} />)
+    await importUrl()
+    expect(await screen.findByText(/needs a connection/i)).toBeInTheDocument()
+  })
+
+  it('escalates a 401 rather than swallowing it', async () => {
+    const onUnauthorized = vi.fn()
+    vi.spyOn(api, 'importFromUrl').mockRejectedValue(new api.UnauthorizedError())
+    render(<AddRecipe onUnauthorized={onUnauthorized} />)
+    await importUrl()
+    await waitFor(() => expect(onUnauthorized).toHaveBeenCalled())
+  })
+})
+
+describe('AddRecipe — the confirmation screen', () => {
+  it('never shows the raw confidence enum (hide the machinery)', async () => {
+    vi.spyOn(api, 'importFromUrl').mockResolvedValue(
+      preview({ lines: [line(), line({ raw: '1 tbsp gochujang', descriptor: 'gochujang', ingredientId: null, ingredientName: null, confidence: 'none' })] }),
+    )
+    render(<AddRecipe onUnauthorized={noop} />)
+    await importUrl()
+    await screen.findByDisplayValue('Garlic Noodles')
+    for (const word of ['exact', 'alias', 'contained', 'ambiguous', 'confidence']) {
+      expect(screen.queryByText(new RegExp(word, 'i'))).not.toBeInTheDocument()
+    }
+  })
+
+  /** D6 is the household's one absolute rule; this warning must be impossible to miss. */
+  it('renders the peanut warning prominently', async () => {
+    vi.spyOn(api, 'importFromUrl').mockResolvedValue(
+      preview({ warnings: ['Contains peanuts (peanut butter). It will be saved, but the guided pick will never recommend it.'] }),
+    )
+    render(<AddRecipe onUnauthorized={noop} />)
+    await importUrl()
+    expect(await screen.findByText(/Contains peanuts/)).toBeInTheDocument()
+  })
+
+  it('resolves a line needing a decision by tapping a suggestion', async () => {
+    const unmatched = line({
+      raw: '1 cup stock',
+      descriptor: 'stock',
+      ingredientId: null,
+      ingredientName: null,
+      confidence: 'ambiguous',
+      suggestions: [{ id: 20, name: 'Chicken Stock', aliases: [] }],
+    })
+    vi.spyOn(api, 'importFromUrl').mockResolvedValue(preview({ lines: [unmatched] }))
+    render(<AddRecipe onUnauthorized={noop} />)
+    await importUrl()
+    fireEvent.click(await screen.findByRole('button', { name: 'Chicken Stock' }))
+    expect(screen.getByText('Chicken Stock')).toBeInTheDocument()
+  })
+})
+
+describe('AddRecipe — saving', () => {
+  /**
+   * The server rejects an ingredient line carrying none of ingredientId /
+   * ingredientName / displayText, and a rejection rolls back the entire
+   * recipe (recipe_ingredients' CHECK plus a transactional batch). Sending
+   * displayText unconditionally is what makes that unreachable.
+   */
+  it('gives every line at least a displayText, even an unresolved one', async () => {
+    const submitOp = vi.spyOn(api, 'submitOp').mockResolvedValue(true)
+    vi.spyOn(api, 'importFromUrl').mockResolvedValue(
+      preview({ lines: [line(), line({ raw: '1 tbsp gochujang', descriptor: 'gochujang', ingredientId: null, ingredientName: null, confidence: 'none' })] }),
+    )
+    render(<AddRecipe onUnauthorized={noop} />)
+    await importUrl()
+    fireEvent.click(await screen.findByRole('button', { name: 'Save recipe' }))
+
+    await waitFor(() => expect(submitOp).toHaveBeenCalled())
+    const [type, payload] = submitOp.mock.calls[0]
+    expect(type).toBe('recipe.create')
+    const ingredients = payload.ingredients as Array<Record<string, unknown>>
+    for (const ing of ingredients) {
+      expect(ing.ingredientId ?? ing.ingredientName ?? ing.displayText).toBeTruthy()
+    }
+  })
+
+  /**
+   * Live finding: Budget Bytes embeds costs and footnote markers in its
+   * ingredient text ("8 oz angel hair pasta*** ($0.54)"). Storing the raw
+   * line would put a price in the recipe forever and duplicate the amount,
+   * which already has its own column.
+   */
+  it('stores a clean ingredient name, not the raw source line', async () => {
+    const submitOp = vi.spyOn(api, 'submitOp').mockResolvedValue(true)
+    vi.spyOn(api, 'importFromUrl').mockResolvedValue(
+      preview({
+        lines: [line({ raw: '8 oz angel hair pasta*** ($0.54)', descriptor: 'angel hair pasta***', ingredientId: null, ingredientName: null, confidence: 'none' })],
+      }),
+    )
+    render(<AddRecipe onUnauthorized={noop} />)
+    await importUrl()
+    fireEvent.click(await screen.findByRole('button', { name: 'Save recipe' }))
+
+    await waitFor(() => expect(submitOp).toHaveBeenCalled())
+    const ingredients = submitOp.mock.calls[0][1].ingredients as Array<Record<string, unknown>>
+    expect(ingredients[0].displayText).toBe('angel hair pasta')
+  })
+
+  it('sends every step with all four timeline fields (§6.12b / D-21)', async () => {
+    const submitOp = vi.spyOn(api, 'submitOp').mockResolvedValue(true)
+    vi.spyOn(api, 'importFromUrl').mockResolvedValue(
+      preview({
+        steps: [{ stepNumber: 1, text: 'Simmer for 20 minutes.', durationMinutes: 20, isPassive: true, dependsOnSteps: [], station: 'stove', durationInferred: true }],
+      }),
+    )
+    render(<AddRecipe onUnauthorized={noop} />)
+    await importUrl()
+    fireEvent.click(await screen.findByRole('button', { name: 'Save recipe' }))
+
+    await waitFor(() => expect(submitOp).toHaveBeenCalled())
+    const steps = submitOp.mock.calls[0][1].steps as Array<Record<string, unknown>>
+    expect(steps[0]).toMatchObject({ durationMinutes: 20, isPassive: true, dependsOnSteps: [], station: 'stove' })
+  })
+
+  it('marks an imported cook time as imported, never as a bucket midpoint', async () => {
+    const submitOp = vi.spyOn(api, 'submitOp').mockResolvedValue(true)
+    vi.spyOn(api, 'importFromUrl').mockResolvedValue(preview())
+    render(<AddRecipe onUnauthorized={noop} />)
+    await importUrl()
+    fireEvent.click(await screen.findByRole('button', { name: 'Save recipe' }))
+    await waitFor(() => expect(submitOp).toHaveBeenCalled())
+    expect(submitOp.mock.calls[0][1].cookTimeSource).toBe('imported')
+  })
+
+  it('reports a rejected save instead of pretending it worked', async () => {
+    vi.spyOn(api, 'submitOp').mockResolvedValue(false)
+    vi.spyOn(api, 'importFromUrl').mockResolvedValue(preview())
+    render(<AddRecipe onUnauthorized={noop} />)
+    await importUrl()
+    fireEvent.click(await screen.findByRole('button', { name: 'Save recipe' }))
+    expect(await screen.findByText(/Couldn't save that recipe/)).toBeInTheDocument()
+  })
+})
