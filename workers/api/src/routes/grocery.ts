@@ -123,52 +123,102 @@ interface ExistingItemRow {
   amount_total: number | null
   source: string
   status: string
+  store: string | null
+  aisle: string | null
+  has_sources: number
 }
 
-async function applyReconciliation(db: D1Database, listId: number, existing: ExistingGroceryItem[], computed: GeneratedLine[]) {
+/**
+ * D1 caps bound parameters per statement, and a single `batch()` call has to
+ * fit in one request body — so both the `IN (...)` list and the batch size
+ * are chunked rather than sent whole. Same instinct as scripts/transform.ts's
+ * statement chunking, for the same reason.
+ */
+const BATCH_CHUNK = 40
+
+async function runChunked(db: D1Database, stmts: D1PreparedStatement[]): Promise<D1Result[]> {
+  const out: D1Result[] = []
+  for (let i = 0; i < stmts.length; i += BATCH_CHUNK) {
+    out.push(...(await db.batch(stmts.slice(i, i + BATCH_CHUNK))))
+  }
+  return out
+}
+
+/**
+ * Phase 4 rewrite. This was one sequential `await` per item — an UPDATE, a
+ * sources DELETE, and a batch, each its own round trip. Against **local** D1
+ * that is invisible (~0.1ms a hop); against **remote** D1 a full list is
+ * 700-1000 sequential hops, which ran past the client's abort bound. A client
+ * abort cancels the Worker invocation, so the loop died mid-write and left a
+ * half-built list, which the UI then reported as "couldn't load the grocery
+ * list." Found by inspecting real remote rows, not locally — see
+ * docs/PROGRESS.md's Phase 4 section.
+ *
+ * Everything is now grouped into chunked `db.batch()` calls. The one thing
+ * that genuinely can't be batched with the rest is reading back a new row's
+ * id before its `grocery_item_sources` rows can reference it — but that does
+ * NOT require a round trip per insert, as the previous implementation
+ * assumed: `batch()` returns per-statement results, so a batch of
+ * `INSERT ... RETURNING id` hands back every new id at once.
+ *
+ * Still deliberately not one atomic transaction (see this file's header):
+ * each chunk is transactional on its own, and reconciliation converges to the
+ * same end state when re-run, so an interrupted rebuild is recoverable by
+ * simply rebuilding again.
+ */
+export async function applyReconciliation(db: D1Database, listId: number, existing: ExistingGroceryItem[], computed: GeneratedLine[]) {
   const { toInsert, toUpdate, toDeleteIds } = reconcileGroceryItems(existing, computed)
   const now = new Date().toISOString()
 
-  if (toDeleteIds.length > 0) {
-    const placeholders = toDeleteIds.map(() => '?').join(',')
-    await db.prepare(`DELETE FROM grocery_items WHERE id IN (${placeholders});`).bind(...toDeleteIds).run()
+  const sourceInsert = (itemId: number, s: GeneratedLine['sources'][number]) =>
+    db
+      .prepare(`INSERT INTO grocery_item_sources (grocery_item_id, recipe_id, amount, unit, assigned_date) VALUES (?, ?, ?, ?, ?);`)
+      .bind(itemId, s.recipeId, s.amount, s.unit, s.assignedDate)
+
+  // Pass 1 — deletes, updates, and the updated rows' sources.
+  const pass1: D1PreparedStatement[] = []
+
+  for (let i = 0; i < toDeleteIds.length; i += BATCH_CHUNK) {
+    const ids = toDeleteIds.slice(i, i + BATCH_CHUNK)
+    pass1.push(db.prepare(`DELETE FROM grocery_items WHERE id IN (${ids.map(() => '?').join(',')});`).bind(...ids))
   }
 
   for (const { id, line } of toUpdate) {
-    await db
-      .prepare(
-        `UPDATE grocery_items SET amount_total = ?, unit = ?, source = ?, store = ?, aisle = ?, updated_at = ? WHERE id = ?;`,
-      )
-      .bind(line.amountTotal, line.unit, line.source, line.store, line.aisle, now, id)
-      .run()
-    await db.prepare(`DELETE FROM grocery_item_sources WHERE grocery_item_id = ?;`).bind(id).run()
-    if (line.sources.length > 0) {
-      const stmts = line.sources.map((s) =>
-        db
-          .prepare(`INSERT INTO grocery_item_sources (grocery_item_id, recipe_id, amount, unit, assigned_date) VALUES (?, ?, ?, ?, ?);`)
-          .bind(id, s.recipeId, s.amount, s.unit, s.assignedDate),
-      )
-      await db.batch(stmts)
-    }
+    pass1.push(
+      db
+        .prepare(`UPDATE grocery_items SET amount_total = ?, unit = ?, source = ?, store = ?, aisle = ?, updated_at = ? WHERE id = ?;`)
+        .bind(line.amountTotal, line.unit, line.source, line.store, line.aisle, now, id),
+    )
+    pass1.push(db.prepare(`DELETE FROM grocery_item_sources WHERE grocery_item_id = ?;`).bind(id))
+    for (const s of line.sources) pass1.push(sourceInsert(id, s))
   }
 
-  for (const line of toInsert) {
-    const inserted = await db
-      .prepare(
-        `INSERT INTO grocery_items (list_id, ingredient_id, display_name, amount_total, unit, source, store, aisle, status, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'needed', ?) RETURNING id;`,
-      )
-      .bind(listId, line.ingredientId, line.displayName, line.amountTotal, line.unit, line.source, line.store, line.aisle, now)
-      .first<{ id: number }>()
-    if (line.sources.length > 0 && inserted) {
-      const stmts = line.sources.map((s) =>
-        db
-          .prepare(`INSERT INTO grocery_item_sources (grocery_item_id, recipe_id, amount, unit, assigned_date) VALUES (?, ?, ?, ?, ?);`)
-          .bind(inserted.id, s.recipeId, s.amount, s.unit, s.assignedDate),
-      )
-      await db.batch(stmts)
-    }
-  }
+  if (pass1.length > 0) await runChunked(db, pass1)
+
+  // Pass 2 — inserts, reading every new id back out of the batch results.
+  if (toInsert.length === 0) return
+
+  const insertResults = await runChunked(
+    db,
+    toInsert.map((line) =>
+      db
+        .prepare(
+          `INSERT INTO grocery_items (list_id, ingredient_id, display_name, amount_total, unit, source, store, aisle, status, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'needed', ?) RETURNING id;`,
+        )
+        .bind(listId, line.ingredientId, line.displayName, line.amountTotal, line.unit, line.source, line.store, line.aisle, now),
+    ),
+  )
+
+  const pass3: D1PreparedStatement[] = []
+  toInsert.forEach((line, i) => {
+    if (line.sources.length === 0) return
+    const newId = (insertResults[i]?.results as Array<{ id: number }> | undefined)?.[0]?.id
+    if (newId === undefined) return
+    for (const s of line.sources) pass3.push(sourceInsert(newId, s))
+  })
+
+  if (pass3.length > 0) await runChunked(db, pass3)
 }
 
 export async function rebuildGroceryList(db: D1Database): Promise<Response> {
@@ -177,8 +227,16 @@ export async function rebuildGroceryList(db: D1Database): Promise<Response> {
 
   const [input, existingRes] = await Promise.all([
     buildGenerateInput(db, plan.id),
+    // `has_sources` rides along on this same query rather than costing a
+    // second one — reconcileGroceryItems needs it to tell an unchanged row
+    // (skippable) from one whose source rows still have to be rewritten.
     db
-      .prepare(`SELECT id, ingredient_id, display_name, unit, amount_total, source, status FROM grocery_items WHERE list_id = ?;`)
+      .prepare(
+        `SELECT gi.id, gi.ingredient_id, gi.display_name, gi.unit, gi.amount_total, gi.source, gi.status, gi.store, gi.aisle,
+                EXISTS (SELECT 1 FROM grocery_item_sources s WHERE s.grocery_item_id = gi.id) AS has_sources
+           FROM grocery_items gi
+          WHERE gi.list_id = ?;`,
+      )
       .bind(list.id)
       .all<ExistingItemRow>(),
   ])
@@ -192,6 +250,9 @@ export async function rebuildGroceryList(db: D1Database): Promise<Response> {
     amountTotal: r.amount_total,
     source: r.source as ExistingGroceryItem['source'],
     status: r.status as ExistingGroceryItem['status'],
+    store: r.store,
+    aisle: r.aisle,
+    hasSources: r.has_sources === 1,
   }))
 
   await applyReconciliation(db, list.id, existing, computed)

@@ -239,12 +239,25 @@ export interface ExistingGroceryItem {
   amountTotal: number | null // needed to disambiguate an 'unparsed' row from a 'unit:none' row — see lineIdentityKey
   source: 'from_meal' | 'from_component' | 'manual' | 'staple'
   status: 'needed' | 'bought' | 'skipped'
+  // The three below exist solely so an unchanged row can be recognised as
+  // unchanged and skipped — see `isUnchanged` and the Phase 4 note on
+  // `reconcileGroceryItems`. They are not part of line identity.
+  store: string | null
+  aisle: string | null
+  hasSources: boolean
 }
 
 export interface ReconcileResult {
   /** New rows to insert, status defaults to 'needed'. */
   toInsert: GeneratedLine[]
-  /** Existing rows whose amount/unit/store/aisle/sources should refresh — status, resolved_at, resolved_by, skip_reason, substituted_ingredient_id are left untouched by this update. */
+  /**
+   * Existing rows whose amount/unit/store/aisle/sources should refresh —
+   * status, resolved_at, resolved_by, skip_reason, substituted_ingredient_id
+   * are left untouched by this update. Rows that matched a computed line but
+   * would be rewritten to exactly what they already hold are **omitted**
+   * (see `isUnchanged`); they are still treated as matched, so they are
+   * never deleted.
+   */
   toUpdate: Array<{ id: number; line: GeneratedLine }>
   /** Existing 'needed' rows no longer justified by the current plan — safe to delete. */
   toDeleteIds: number[]
@@ -269,6 +282,36 @@ function keyKind(source: string): 'meal' | 'staple' {
   return source === 'staple' ? 'staple' : 'meal'
 }
 
+/**
+ * A matched row that would be rewritten to exactly what it already holds.
+ *
+ * Phase 4, measured against remote D1: the staple section is ~250-310 rows
+ * and almost none of them change between rebuilds (a staple line carries no
+ * amount, no unit and no sources — only its store/aisle, which only move if
+ * the ingredient master is edited). Emitting an UPDATE plus a sources DELETE
+ * for every one of them was most of a rebuild's write volume, and against
+ * remote D1 that pushed the whole request past the client's abort bound —
+ * which cancels the Worker mid-write and leaves a half-built list. See
+ * docs/PROGRESS.md's Phase 4 section.
+ *
+ * `hasSources` is what makes skipping the sources DELETE safe rather than
+ * merely likely-safe: a row is only skippable when it has no source rows
+ * today AND the computed line asks for none. Identity already keeps staples
+ * in their own namespace (`keyKind`), so in practice this is the staple
+ * case — but it is checked, not assumed.
+ */
+function isUnchanged(item: ExistingGroceryItem, line: GeneratedLine): boolean {
+  return (
+    item.amountTotal === line.amountTotal &&
+    item.unit === line.unit &&
+    item.source === line.source &&
+    item.store === line.store &&
+    item.aisle === line.aisle &&
+    !item.hasSources &&
+    line.sources.length === 0
+  )
+}
+
 export function reconcileGroceryItems(existing: ExistingGroceryItem[], computed: GeneratedLine[]): ReconcileResult {
   const managed = existing.filter((item) => item.source !== 'manual')
   const byKey = new Map(
@@ -286,8 +329,10 @@ export function reconcileGroceryItems(existing: ExistingGroceryItem[], computed:
     const key = lineIdentityKey(line.ingredientId, line.displayName, line.unit, keyKind(line.source), line.amountTotal !== null)
     const match = byKey.get(key)
     if (match) {
+      // Matched counts as matched whether or not it needs rewriting — a
+      // skipped row must never fall through to `toDeleteIds` below.
       matchedIds.add(match.id)
-      toUpdate.push({ id: match.id, line })
+      if (!isUnchanged(match, line)) toUpdate.push({ id: match.id, line })
     } else {
       toInsert.push(line)
     }

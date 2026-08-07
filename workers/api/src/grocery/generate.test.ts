@@ -230,6 +230,26 @@ describe('reconcileGroceryItems — rebuild merges, never clobbers', () => {
     ...over,
   })
 
+  /**
+   * Existing rows default to `store: null, aisle: null` so that every row in
+   * the identity-matching tests below is genuinely *changed* relative to
+   * `line()` (which resolves to Food Lion / Produce) and therefore still
+   * lands in `toUpdate`. Those tests are about identity, not about change
+   * detection — the skip-unchanged behaviour has its own tests at the end.
+   */
+  const existingItem = (over: Partial<ExistingGroceryItem> & { id: number }): ExistingGroceryItem => ({
+    ingredientId: 10,
+    displayName: null,
+    unit: 'cup',
+    amountTotal: 2,
+    source: 'from_meal',
+    status: 'needed',
+    store: null,
+    aisle: null,
+    hasSources: false,
+    ...over,
+  })
+
   it('inserts a genuinely new computed line', () => {
     const result = reconcileGroceryItems([], [line()])
     expect(result.toInsert).toHaveLength(1)
@@ -239,7 +259,7 @@ describe('reconcileGroceryItems — rebuild merges, never clobbers', () => {
 
   it('updates an existing needed item that still matches', () => {
     const existing: ExistingGroceryItem[] = [
-      { id: 1, ingredientId: 10, displayName: null, unit: 'cup', amountTotal: 2, source: 'from_meal', status: 'needed' },
+      existingItem({ id: 1 }),
     ]
     const result = reconcileGroceryItems(existing, [line({ })])
     expect(result.toUpdate).toEqual([{ id: 1, line: line() }])
@@ -249,7 +269,7 @@ describe('reconcileGroceryItems — rebuild merges, never clobbers', () => {
 
   it('preserves a bought item\'s status by refreshing it in place rather than deleting and reinserting', () => {
     const existing: ExistingGroceryItem[] = [
-      { id: 1, ingredientId: 10, displayName: null, unit: 'cup', amountTotal: 2, source: 'from_meal', status: 'bought' },
+      existingItem({ id: 1, status: 'bought' }),
     ]
     const result = reconcileGroceryItems(existing, [line()])
     expect(result.toUpdate).toEqual([{ id: 1, line: line() }])
@@ -258,7 +278,7 @@ describe('reconcileGroceryItems — rebuild merges, never clobbers', () => {
 
   it('deletes a needed item no longer justified by the plan', () => {
     const existing: ExistingGroceryItem[] = [
-      { id: 1, ingredientId: 99, displayName: null, unit: 'cup', amountTotal: 1, source: 'from_meal', status: 'needed' },
+      existingItem({ id: 1, ingredientId: 99, amountTotal: 1 }),
     ]
     const result = reconcileGroceryItems(existing, [])
     expect(result.toDeleteIds).toEqual([1])
@@ -266,7 +286,7 @@ describe('reconcileGroceryItems — rebuild merges, never clobbers', () => {
 
   it('does NOT delete a bought item that no longer matches the plan — history is preserved', () => {
     const existing: ExistingGroceryItem[] = [
-      { id: 1, ingredientId: 99, displayName: null, unit: 'cup', amountTotal: 1, source: 'from_meal', status: 'bought' },
+      existingItem({ id: 1, ingredientId: 99, amountTotal: 1, status: 'bought' }),
     ]
     const result = reconcileGroceryItems(existing, [])
     expect(result.toDeleteIds).toEqual([])
@@ -274,7 +294,7 @@ describe('reconcileGroceryItems — rebuild merges, never clobbers', () => {
 
   it('does NOT delete a skipped item that no longer matches the plan', () => {
     const existing: ExistingGroceryItem[] = [
-      { id: 1, ingredientId: 99, displayName: null, unit: 'cup', amountTotal: 1, source: 'from_meal', status: 'skipped' },
+      existingItem({ id: 1, ingredientId: 99, amountTotal: 1, status: 'skipped' }),
     ]
     const result = reconcileGroceryItems(existing, [])
     expect(result.toDeleteIds).toEqual([])
@@ -282,7 +302,7 @@ describe('reconcileGroceryItems — rebuild merges, never clobbers', () => {
 
   it('never touches a manually-added item, matched or not', () => {
     const existing: ExistingGroceryItem[] = [
-      { id: 1, ingredientId: 10, displayName: null, unit: 'cup', amountTotal: 2, source: 'manual', status: 'needed' },
+      existingItem({ id: 1, source: 'manual' }),
     ]
     // Even though a computed line matches this key, manual items are
     // entirely outside generation — no update, no delete.
@@ -297,7 +317,7 @@ describe('reconcileGroceryItems — rebuild merges, never clobbers', () => {
 
   it('matches display-text-only lines by normalized name, not identity', () => {
     const existing: ExistingGroceryItem[] = [
-      { id: 1, ingredientId: null, displayName: 'Warm Water', unit: 'cup', amountTotal: 2, source: 'from_meal', status: 'needed' },
+      existingItem({ id: 1, ingredientId: null, displayName: 'Warm Water' }),
     ]
     const computed = [line({ ingredientId: null, displayName: 'warm water' })]
     const result = reconcileGroceryItems(existing, computed)
@@ -316,8 +336,8 @@ describe('reconcileGroceryItems — rebuild merges, never clobbers', () => {
   // ingredientId, same null unit, different source) on both sides.
   it('never merges a meal-driven line and a staple line for the same ingredient — they stay two rows', () => {
     const existing: ExistingGroceryItem[] = [
-      { id: 1, ingredientId: 42, displayName: null, unit: null, amountTotal: null, source: 'from_meal', status: 'needed' },
-      { id: 2, ingredientId: 42, displayName: null, unit: null, amountTotal: null, source: 'staple', status: 'needed' },
+      existingItem({ id: 1, ingredientId: 42, unit: null, amountTotal: null }),
+      existingItem({ id: 2, ingredientId: 42, unit: null, amountTotal: null, source: 'staple' }),
     ]
     const computed: GeneratedLine[] = [
       { ingredientId: 42, displayName: null, amountTotal: null, unit: null, source: 'from_meal', store: 'Food Lion', aisle: 'Produce', sources: [{ recipeId: 5, amount: null, unit: null, assignedDate: null }] },
@@ -340,8 +360,8 @@ describe('reconcileGroceryItems — rebuild merges, never clobbers', () => {
   // above, merging a real quantity with a "couldn't parse this" line.
   it('never merges an unparsed line with a same-ingredient parsed-but-unitless line', () => {
     const existing: ExistingGroceryItem[] = [
-      { id: 1, ingredientId: 42, displayName: null, unit: null, amountTotal: 2, source: 'from_meal', status: 'needed' },
-      { id: 2, ingredientId: 42, displayName: null, unit: null, amountTotal: null, source: 'from_meal', status: 'needed' },
+      existingItem({ id: 1, ingredientId: 42, unit: null, amountTotal: 2 }),
+      existingItem({ id: 2, ingredientId: 42, unit: null, amountTotal: null }),
     ]
     const computed: GeneratedLine[] = [
       { ingredientId: 42, displayName: null, amountTotal: 2, unit: null, source: 'from_meal', store: 'Food Lion', aisle: 'Produce', sources: [] },
@@ -352,6 +372,101 @@ describe('reconcileGroceryItems — rebuild merges, never clobbers', () => {
     expect(result.toUpdate).toHaveLength(2)
     expect(result.toUpdate.map((u) => u.id).sort()).toEqual([1, 2])
     expect(result.toInsert).toEqual([])
+  })
+})
+
+/**
+ * Phase 4. A rebuild used to rewrite every matched row unconditionally,
+ * which for a real list meant ~300 staple rows getting an UPDATE and a
+ * sources DELETE apiece that changed nothing. Against remote D1 that write
+ * volume ran the request past the client's abort bound, and a client abort
+ * cancels the Worker mid-write — so the visible symptom was a half-built
+ * list and a "couldn't load the grocery list" screen, not a slow rebuild.
+ * See docs/PROGRESS.md's Phase 4 section.
+ *
+ * The load-bearing invariant here is the second test: skipped means
+ * *matched*, not *absent*. If a skipped row ever fell through to
+ * `toDeleteIds`, every unchanged staple would be deleted on every rebuild —
+ * far worse than the problem being solved.
+ */
+describe('reconcileGroceryItems — skips rows a rebuild would rewrite to what they already hold', () => {
+  const stapleLine = (over: Partial<GeneratedLine> = {}): GeneratedLine => ({
+    ingredientId: 42,
+    displayName: null,
+    unit: null,
+    amountTotal: null,
+    source: 'staple',
+    store: 'Food Lion',
+    aisle: 'Produce',
+    sources: [],
+    ...over,
+  })
+
+  const stapleRow = (over: Partial<ExistingGroceryItem> = {}): ExistingGroceryItem => ({
+    id: 1,
+    ingredientId: 42,
+    displayName: null,
+    unit: null,
+    amountTotal: null,
+    source: 'staple',
+    status: 'needed',
+    store: 'Food Lion',
+    aisle: 'Produce',
+    hasSources: false,
+    ...over,
+  })
+
+  it('emits no update for an identical staple row', () => {
+    const result = reconcileGroceryItems([stapleRow()], [stapleLine()])
+    expect(result.toUpdate).toEqual([])
+    expect(result.toInsert).toEqual([])
+  })
+
+  it('still treats a skipped row as matched, so it is never deleted', () => {
+    const result = reconcileGroceryItems([stapleRow()], [stapleLine()])
+    expect(result.toDeleteIds).toEqual([])
+  })
+
+  it('updates when the store moved (the ingredient master was edited)', () => {
+    const result = reconcileGroceryItems([stapleRow({ store: 'Food Lion' })], [stapleLine({ store: 'GMart' })])
+    expect(result.toUpdate).toHaveLength(1)
+  })
+
+  it('updates when the aisle moved', () => {
+    const result = reconcileGroceryItems([stapleRow({ aisle: 'Produce' })], [stapleLine({ aisle: 'Dairy' })])
+    expect(result.toUpdate).toHaveLength(1)
+  })
+
+  /**
+   * A row carrying source rows can never be skipped: the computed line's
+   * sources are not compared field by field, so the only safe answer is to
+   * rewrite them. Cheap in practice — meal-driven lines are ~26 of a ~300
+   * row list, and the staples that dominate the volume carry none.
+   */
+  it('never skips a row that has source rows today', () => {
+    const result = reconcileGroceryItems([stapleRow({ hasSources: true })], [stapleLine()])
+    expect(result.toUpdate).toHaveLength(1)
+  })
+
+  it('never skips a row whose computed line brings sources', () => {
+    const withSources = stapleLine({ source: 'from_meal', sources: [{ recipeId: 5, amount: null, unit: null, assignedDate: null }] })
+    const result = reconcileGroceryItems([stapleRow({ source: 'from_meal' })], [withSources])
+    expect(result.toUpdate).toHaveLength(1)
+  })
+
+  it('leaves a bought row untouched when nothing about it changed', () => {
+    const result = reconcileGroceryItems([stapleRow({ status: 'bought' })], [stapleLine()])
+    expect(result.toUpdate).toEqual([])
+    expect(result.toDeleteIds).toEqual([])
+  })
+
+  it('collapses a realistic full staple section to zero writes', () => {
+    const rows = Array.from({ length: 300 }, (_, i) => stapleRow({ id: i + 1, ingredientId: i + 1 }))
+    const lines = rows.map((r) => stapleLine({ ingredientId: r.ingredientId }))
+    const result = reconcileGroceryItems(rows, lines)
+    expect(result.toUpdate).toEqual([])
+    expect(result.toInsert).toEqual([])
+    expect(result.toDeleteIds).toEqual([])
   })
 })
 

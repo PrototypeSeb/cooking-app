@@ -108,9 +108,9 @@ export class OfflineError extends Error {
   }
 }
 
-async function apiFetch(input: string, init?: RequestInit): Promise<Response> {
+async function apiFetch(input: string, init?: RequestInit, timeoutMs?: number): Promise<Response> {
   if (!isOnline()) throw new OfflineError()
-  const res = await fetchWithTimeout(input, init)
+  const res = await fetchWithTimeout(input, init, timeoutMs)
   if (res.status === 401) throw new UnauthorizedError()
   return res
 }
@@ -322,8 +322,22 @@ export async function fetchGroceryList(): Promise<GroceryList> {
 // requires offline *reading and checking off*, not offline *generation*
 // (see workers/api/src/routes/grocery.ts's header). Online-only; if it
 // fails there's no meaningful offline fallback for "regenerate the list."
+
+/**
+ * `NETWORK_TIMEOUT_MS` (network-status.ts) is tuned for offline-path
+ * *reads* during a shopping trip — a bulk generation write is a different
+ * shape of call and needs its own bound, not a smaller share of that one.
+ * On remote D1 this write reliably takes well over 4s, and because
+ * Cloudflare cancels a Worker invocation the moment the client disconnects,
+ * hitting the 4s bound doesn't just fail the request — it kills the
+ * rebuild mid-write server-side, leaving a half-built list. This call is
+ * online-only (see above) with no offline fallback either way, so there's
+ * no reason to bound it as tightly as a call with a cache to fall back to.
+ */
+export const REBUILD_TIMEOUT_MS = 30_000
+
 export async function rebuildGroceryList(): Promise<GroceryList> {
-  const res = await apiFetch('/api/grocery-list/rebuild', { method: 'POST' })
+  const res = await apiFetch('/api/grocery-list/rebuild', { method: 'POST' }, REBUILD_TIMEOUT_MS)
   if (!res.ok) throw new Error(`Failed to rebuild grocery list: ${res.status}`)
   const list: GroceryList = await res.json()
   void setCachedGroceryList(list)

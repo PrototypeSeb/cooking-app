@@ -182,10 +182,13 @@ function ItemRow({
   )
 }
 
+type RebuildError = 'timeout' | 'failed'
+
 export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [list, setList] = useState<GroceryList | undefined>(undefined)
   const [error, setError] = useState(false)
   const [rebuilding, setRebuilding] = useState(false)
+  const [rebuildError, setRebuildError] = useState<RebuildError | null>(null)
   const [whyItem, setWhyItem] = useState<GroceryItem | null>(null)
   const [quickAddOpen, setQuickAddOpen] = useState(false)
   const [stapleOpen, setStapleOpen] = useState(false)
@@ -218,8 +221,24 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
     setRebuilding(true)
     try {
       setList(await rebuildGroceryListApi())
-    } catch {
-      setError(true)
+      setRebuildError(null)
+    } catch (err) {
+      if (err instanceof UnauthorizedError) {
+        onUnauthorized()
+      // Checked by name rather than `instanceof DOMException`: DOMException
+      // does not inherit from Error in every browser, and this has to be
+      // right on iOS Safari specifically, where it can't be tested here.
+      } else if ((err as { name?: string } | null)?.name === 'AbortError') {
+        // fetchWithTimeout's abort — the rebuild is a long-running bulk
+        // write (see REBUILD_TIMEOUT_MS in lib/api.ts) that can still
+        // outrun even that extended bound on remote D1. The server-side
+        // rebuild is convergent, so a retry converges to the correct list
+        // rather than duplicating anything — worth saying, since "it
+        // didn't finish" on its own reads like data loss.
+        setRebuildError('timeout')
+      } else {
+        setRebuildError('failed')
+      }
     }
     setRebuilding(false)
   }
@@ -259,6 +278,32 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
           {rebuilding ? 'Rebuilding…' : 'Rebuild from plan'}
         </button>
       </div>
+
+      {rebuildError && (
+        <div className="flex flex-col gap-2 rounded-xl border border-accent-200 bg-accent-50 p-3 text-sm text-accent-900 sm:flex-row sm:items-center sm:justify-between">
+          <p>
+            {/*
+              Deliberately does NOT claim the list is unchanged. A rebuild
+              that ran out of time may have partly applied server-side —
+              that is exactly what a real one did — so what's shown below
+              can be out of date rather than merely un-refreshed. Rebuilding
+              converges to the correct list, which is the useful thing to
+              say and also the true one.
+            */}
+            {rebuildError === 'timeout'
+              ? "The rebuild ran out of time and may have only partly finished. Rebuilding again will finish it — nothing gets duplicated."
+              : "The rebuild didn't go through. Try again to bring the list back in step with your plan."}
+          </p>
+          <div className="flex shrink-0 items-center gap-3">
+            <button type="button" onClick={handleRebuild} disabled={rebuilding} className="text-sm font-medium text-accent-700 hover:underline disabled:opacity-50">
+              {rebuilding ? 'Trying…' : 'Try again'}
+            </button>
+            <button type="button" onClick={() => setRebuildError(null)} className="text-sm text-accent-600 hover:underline">
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-xs font-medium tracking-wide text-neutral-500 uppercase">Shopping today:</span>

@@ -1231,3 +1231,148 @@ action and was left in place, local only.
   twice: **a grocery line's identity and its attribution are both easy to
   get subtly wrong, and both failures are near-invisible until real plan data
   hits them.**
+
+## Phase 4 — Create
+
+Plan agreed with Sebastian before any code
+(`C:\Users\smoro\.claude\plans\phase-4-create.md`). Four decisions were
+settled there and are not re-litigated below: the importer is built on
+Workers' native **HTMLRewriter** (no new runtime dependency), a
+**`cook_time_source`** column will distinguish real minutes from §9.3's
+bucket midpoints, imported steps **parse what the text states and flag the
+rest** rather than leaving D-21's four fields unaddressed, and `db:load`
+will **refuse to run** once app-created recipes exist.
+
+### Workstream 0 — the grocery rebuild failure (shipped first, on its own)
+
+Reported as: guided pick works on the phone, but selecting meals and
+tapping **Rebuild from plan** lands on a white screen reading "Couldn't
+load the grocery list. Check your connection and reload."
+
+**This was not a 500, and not Phase 3's UNIQUE-constraint bug recurring.**
+Diagnosed from real remote rows before writing any code — remote D1 held
+the evidence directly:
+
+| list | source | rows | `updated_at` range |
+|---|---|---|---|
+| 2 (previous week) | staple | 247 | 04:03 → 06:48 |
+| 2 | from_meal | 26 | 06:48 |
+| **3 (current)** | **staple** | **66** | **14:26 → 15:05** |
+| **3** | **from_meal** | **4** | **15:05** |
+
+Eight plan entries, but list 3 held four meal lines against list 2's 26,
+and 66 staples against 247 — with **two** distinct timestamp clusters, one
+per attempt. The list wasn't failing to build; it was being built
+**partway and then cut off**, twice. Zero duplicate
+`(grocery_item_id, recipe_id)` pairs anywhere, which ruled out Phase 3's
+bug immediately.
+
+**Root cause, three layers deep:**
+
+1. `reconcileGroceryItems` pushed **every** matched row into `toUpdate`
+   unconditionally — there was no "did anything actually change?" check. A
+   real list is ~250-310 staples that change essentially never (a staple
+   line carries no amount, no unit and no sources; only its store/aisle can
+   move, and only if the ingredient master is edited). All of them were
+   rewritten on every rebuild.
+2. `applyReconciliation` wrote them **one round trip at a time** — an
+   `UPDATE`, a sources `DELETE`, and a `batch()` per item, each its own
+   `await`. That is 700-1000 sequential hops to D1.
+3. `rebuildGroceryList` went through `apiFetch` → `fetchWithTimeout`, whose
+   default bound is **4000 ms** — the bound Phase 2B Addendum 3 introduced
+   for offline-path *reads* during a shopping trip. It was correct there and
+   silently wrong here.
+
+At 4s the client aborted. **Cloudflare cancels a Worker invocation the
+moment the client disconnects**, so the abort didn't merely fail the
+request — it killed the write loop mid-flight, leaving the half-built list
+above. `handleRebuild`'s bare `catch` then set the same error flag a failed
+*initial load* uses, which is what turned a partially-completed background
+write into a full-screen "couldn't load."
+
+**Why every previous phase missed it.** Local D1 round trips are ~0.1 ms, so
+the same rebuild that needs >4s remotely finishes in ~0.4s locally — 2A's
+and 3's live verification both ran against `wrangler dev --local`, where
+this is structurally invisible. Exactly the shape of Phase 2B's "connection
+refused is not airplane mode" lesson, one layer down: **local D1 is not
+remote D1, and the difference is latency, not behaviour.**
+
+**Fix, in four parts:**
+
+- `reconcileGroceryItems` now skips a matched row whose rewrite would be a
+  no-op (`isUnchanged` in `grocery/generate.ts`). `ExistingGroceryItem`
+  gained `store`, `aisle` and `hasSources` purely to make that decision
+  possible — `hasSources` is what makes skipping the sources `DELETE` safe
+  rather than merely probably-safe. **A skipped row still counts as
+  matched**, which is the load-bearing invariant: if a skipped row ever fell
+  through to `toDeleteIds`, every unchanged staple would be deleted on every
+  rebuild — far worse than the original bug.
+- `applyReconciliation` is now chunked `db.batch()` calls instead of a
+  per-item loop. The old file header claimed a batch couldn't work because a
+  new row's id has to be read back before its `grocery_item_sources` rows
+  can reference it. **That premise was wrong**: `batch()` returns
+  per-statement results, so a batch of `INSERT ... RETURNING id` hands back
+  every new id at once. Both the `IN (...)` delete list and the batches
+  themselves are chunked (D1 caps bound parameters per statement).
+- `apiFetch` gained an optional `timeoutMs`; `rebuildGroceryList` passes
+  `REBUILD_TIMEOUT_MS` (30s). **The 4s default is unchanged everywhere
+  else** — it is load-bearing for the airplane-mode acceptance test that
+  passed on real hardware, and nothing in the offline path was touched.
+- `Grocery.tsx` no longer destroys a valid screen on a failed rebuild: a
+  dismissible inline banner over the still-rendered list, with distinct copy
+  for a timeout vs. any other failure, and a "Try again". The timeout copy
+  deliberately does **not** claim the list is unchanged — a rebuild that ran
+  out of time may have partly applied, which is precisely what happened
+  here. `AbortError` is detected by `name`, not `instanceof DOMException`,
+  since DOMException doesn't inherit from Error in every browser and this
+  has to be right on iOS Safari, where it can't be tested from here.
+
+### Verification actually run
+
+Against **local** D1 holding real data (232 recipes, 11 plan entries, 317
+grocery items of which 243 staples) via a throwaway `wrangler dev` given a
+passcode chosen for the run — the real `APP_PASSCODE` was never read:
+
+- Three consecutive rebuilds: **200, 0.45s / 0.40s / 0.41s.**
+- **The skip provably fires against real D1, not just in unit tests:** after
+  the third rebuild the 243 staples' newest `updated_at` was still
+  `05:35:39` from a previous session, while the 71 meal rows moved to the
+  new timestamp. Every staple was skipped entirely — zero writes.
+- Integrity after the run: 0 duplicate `(grocery_item_id, recipe_id)` pairs,
+  0 orphaned source rows, 0 source rows pointing at a missing recipe, and
+  **0 meal-driven rows without sources** — that last one is the direct
+  evidence that reading new ids back out of the insert batch actually works,
+  since getting it wrong would silently orphan every source row.
+- **Convergence proven, not assumed:** two consecutive rebuilds produce
+  identical output once normalised.
+- Merge-not-clobber survived the rewrite: statuses set in earlier sessions
+  ("already had it", "using Red Pepper Flake instead") were still intact
+  after three rebuilds.
+- End-to-end through the real UI (Browser pane): tapping **Rebuild from
+  plan** → `POST /api/grocery-list/rebuild` 200, no console errors, no
+  banner. The Browser pane still can't composite frames for screenshots
+  (unchanged limitation since Phase 1), so this was verified via DOM and
+  network inspection, not visually.
+- 352 tests pass (up from 331). New: eight in `grocery/generate.test.ts` for
+  the skip behaviour, six in a new `routes/grocery.test.ts` asserting the
+  **shape of the write traffic** against a recording fake D1 — a future
+  refactor that reintroduces a per-item `await` would still produce a
+  correct list and still pass every other test, so that file is the only
+  thing standing in its way — and seven client-side.
+
+### Still open after Workstream 0
+
+- **Only the client's bound was raised; the server's speed was improved but
+  never measured remotely.** A rebuild is now ~6 batches instead of ~700
+  round trips, which should put it comfortably inside a second — but that is
+  measured locally and inferred remotely. Worth timing once against remote,
+  and the half-built list 3 needs one successful rebuild to converge.
+- **The same 4s bound still wraps two other bulk writes**, flagged and
+  deliberately not changed: `queue.ts`'s `doFlush` bounds the *entire*
+  batched `/api/ops` POST regardless of how many ops accumulated offline,
+  and a large `pantry.bulk_set_status` category sweep rides that same path.
+  Neither is known to have failed. Changing `doFlush` touches the exact code
+  the airplane-mode acceptance test validated on real hardware, so it needs
+  its own decision rather than a drive-by fix.
+- `requestPick` is also bound at 4s, but it is a stateless computation — an
+  abort wastes work and cannot corrupt server state.
