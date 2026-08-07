@@ -131,6 +131,15 @@ function warn(report: Report, message: string) {
 // rerun would silently repoint them at the wrong recipes. Refuse unless
 // `--force` is passed explicitly, so that's a decision someone makes on
 // purpose, not a default.
+//
+// Phase 4 adds a second, worse case. Everything this script wipes could
+// previously be rebuilt from the Notion snapshot, so `--force` cost time and
+// nothing else. §6.8's import, clone-and-vary and manual entry create
+// recipes that **exist nowhere but this database** — no Notion page, no
+// snapshot, no way back. Wiping those is unrecoverable data loss, not an
+// expensive rerun, so they get their own named check rather than being
+// covered incidentally by the plan/grocery one above (which would stop
+// protecting them the moment a plan was ever cleared).
 async function assertSafeToWipe(remote: boolean, force: boolean) {
   if (force) return
   const target = remote ? '--remote' : '--local'
@@ -140,12 +149,27 @@ async function assertSafeToWipe(remote: boolean, force: boolean) {
     [
       'wrangler', 'd1', 'execute', 'cooking-app-db', target,
       '--config', 'workers/api/wrangler.jsonc', '--json',
-      '--command', 'SELECT (SELECT COUNT(*) FROM meal_plans) meal_plans, (SELECT COUNT(*) FROM grocery_lists) grocery_lists;',
+      '--command',
+      'SELECT (SELECT COUNT(*) FROM meal_plans) meal_plans, (SELECT COUNT(*) FROM grocery_lists) grocery_lists, ' +
+        "(SELECT COUNT(*) FROM recipes WHERE origin IN ('Web', 'Manual') OR parent_recipe_id IS NOT NULL) app_created;",
     ].map(q),
     { shell: true },
   ).toString()
-  const [{ results }] = JSON.parse(output) as [{ results: [{ meal_plans: number; grocery_lists: number }] }]
-  const { meal_plans, grocery_lists } = results[0]
+  const [{ results }] = JSON.parse(output) as [{ results: [{ meal_plans: number; grocery_lists: number; app_created: number }] }]
+  const { meal_plans, grocery_lists, app_created } = results[0]
+
+  // Checked first and reported on its own: this one is not recoverable by
+  // re-running anything, so it deserves its own sentence rather than being
+  // buried in a list of counts.
+  if (app_created > 0) {
+    throw new Error(
+      `Refusing to run: ${target} D1 holds ${app_created} recipe(s) created in the app — imported from the web, ` +
+        'entered by hand, or cloned from another recipe. Those exist nowhere else: there is no Notion page and no ' +
+        'extraction snapshot to reload them from, so wiping them loses them permanently. Export them first if you ' +
+        'really mean to do this, then pass --force.',
+    )
+  }
+
   if (meal_plans > 0 || grocery_lists > 0) {
     throw new Error(
       `Refusing to run: ${target} D1 already has ${meal_plans} meal_plans and ${grocery_lists} grocery_lists row(s). ` +

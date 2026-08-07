@@ -1,0 +1,630 @@
+/**
+ * §6.8 F8 — web half of recipe import: fetch a user-supplied URL, pull its
+ * schema.org/JSON-LD `Recipe` node out of the HTML, and normalize it into a
+ * `ScrapedDraft`. Ingredient *lines* are left as raw strings on purpose —
+ * amount/unit/name parsing and ingredient-master fuzzy matching are a
+ * separate stage (ingredient-line.ts) owned by another part of this change;
+ * nothing here decides whether a line is well-formed.
+ *
+ * This is a Cloudflare Worker: no DOM, no Node APIs, no new npm dependency
+ * (the PRD's own §8.1 rationale for recipe import says "do not hand-roll
+ * site scraping" for maintenance reasons, but this project's explicit call
+ * — CLAUDE.md's "zero new runtime deps" — is to do exactly that using only
+ * platform primitives: `fetch`, `HTMLRewriter`, `JSON.parse`, regex. No
+ * external scraper library is pulled in).
+ *
+ * Two failure classes this module exists to prevent, both hard-won
+ * elsewhere in this codebase (see docs/PROGRESS.md's Phase 2B addenda):
+ *
+ *   1. **Unbounded `fetch()`.** Addendum 3 found several raw `fetch()`
+ *      calls with no timeout hung indefinitely and starved the browser's
+ *      per-origin connection pool. This module takes a user-supplied URL
+ *      to a third-party server we don't control — an unbounded fetch here
+ *      is strictly worse (attacker-controlled slow-loris target, not just
+ *      a flaky local network). `fetchRecipeHtml` bounds *both* the wall
+ *      clock (single `AbortController` timeout across every redirect hop
+ *      and the body read) and the response size (an active byte cap while
+ *      streaming the body — never trusting a `content-length` header,
+ *      which can be absent or wrong).
+ *   2. **SSRF via a user-supplied URL.** This endpoint lets any household
+ *      member paste an arbitrary URL for the Worker to fetch server-side.
+ *      Without a host check that is a way to make the Worker probe
+ *      internal/link-local addresses. `isBlockedHost` rejects the obvious
+ *      non-public ranges, and — because a redirect can point anywhere,
+ *      including somewhere the original URL didn't — every redirect hop
+ *      is re-validated through the same check, not just the initial URL.
+ *      This is a practical mitigation (hostname-literal check), not a full
+ *      DNS-rebinding defense — the Workers runtime gives no way to resolve
+ *      a hostname to an IP before `fetch()` actually dials it.
+ *
+ * `extractJsonLdBlocks` is a thin shim over `HTMLRewriter` (a Workers
+ * runtime global with no vitest/jsdom equivalent — see its own comment).
+ * Every other function in this file is pure and takes already-parsed JSON,
+ * so it's fully unit-testable without any Workers global.
+ */
+
+// ---------------------------------------------------------------------------
+// Fetching
+// ---------------------------------------------------------------------------
+
+const USER_AGENT = 'cooking-app-recipe-importer/1.0 (+household PWA; single fetch per import)'
+const FETCH_TIMEOUT_MS = 8000
+const MAX_RESPONSE_BYTES = 2 * 1024 * 1024 // ~2 MB — a recipe page bigger than this isn't worth importing
+const MAX_REDIRECTS = 5
+
+export type ImportFetchErrorReason =
+  | 'invalid_url'
+  | 'blocked_host'
+  | 'timeout'
+  | 'too_large'
+  | 'too_many_redirects'
+  | 'http_error'
+  | 'network_error'
+
+/** Typed so the route can turn a failure into an honest, specific message instead of a generic "import failed." */
+export class ImportFetchError extends Error {
+  readonly reason: ImportFetchErrorReason
+  readonly status?: number
+
+  constructor(reason: ImportFetchErrorReason, message: string, status?: number) {
+    super(message)
+    this.name = 'ImportFetchError'
+    this.reason = reason
+    this.status = status
+  }
+}
+
+/**
+ * Host literal check for the SSRF mitigation described in the file header.
+ * Deliberately conservative — checks the hostname/IP literal only, no DNS
+ * resolution (not available pre-fetch in the Workers runtime). Exported
+ * because it's the one piece of "fetching" logic worth unit-testing on its
+ * own; everything else in `fetchRecipeHtml` needs a real `fetch`.
+ */
+export function isBlockedHost(hostname: string): boolean {
+  const host = hostname.toLowerCase()
+  // URL#hostname returns IPv6 literals bracketed, e.g. "[::1]".
+  const stripped = host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host
+
+  if (stripped === 'localhost' || stripped.endsWith('.localhost')) return true
+  if (stripped.endsWith('.local')) return true
+  if (stripped === '0.0.0.0') return true
+
+  // IPv6 loopback / unspecified / link-local / unique-local.
+  if (stripped === '::1' || stripped === '::') return true
+  if (stripped.startsWith('fe80:')) return true
+  if (/^f[cd][0-9a-f]{2}:/.test(stripped)) return true
+
+  const ipv4 = stripped.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
+  if (ipv4) {
+    const a = Number(ipv4[1])
+    const b = Number(ipv4[2])
+    if (a === 127) return true // 127.0.0.0/8 loopback
+    if (a === 10) return true // 10.0.0.0/8
+    if (a === 169 && b === 254) return true // 169.254.0.0/16 link-local
+    if (a === 172 && b >= 16 && b <= 31) return true // 172.16.0.0/12
+    if (a === 192 && b === 168) return true // 192.168.0.0/16
+  }
+
+  return false
+}
+
+function assertPublicHttpUrl(raw: string): URL {
+  let parsed: URL
+  try {
+    parsed = new URL(raw)
+  } catch {
+    throw new ImportFetchError('invalid_url', `"${raw}" is not a valid URL`)
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new ImportFetchError('invalid_url', `Unsupported URL scheme "${parsed.protocol}" — only http/https may be imported`)
+  }
+  if (isBlockedHost(parsed.hostname)) {
+    throw new ImportFetchError('blocked_host', `"${parsed.hostname}" is not a fetchable public host`)
+  }
+  return parsed
+}
+
+/**
+ * Drains a response body into a string while actively enforcing
+ * `MAX_RESPONSE_BYTES` — never trusts `content-length`, which can be
+ * absent, wrong, or (worst case) a lie designed to get past a naive check
+ * that only looks at the header. Throws rather than silently truncating: a
+ * cut-off HTML document is likely to have broken/partial JSON-LD anyway, so
+ * there's nothing honest to parse from it.
+ */
+async function readBodyCapped(response: Response, controller: AbortController): Promise<string> {
+  const body = response.body
+  if (!body) return ''
+
+  const reader = body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (!value || value.byteLength === 0) continue
+
+      total += value.byteLength
+      if (total > MAX_RESPONSE_BYTES) {
+        await reader.cancel().catch(() => {})
+        throw new ImportFetchError('too_large', `Response exceeded the ${MAX_RESPONSE_BYTES} byte import cap`)
+      }
+      chunks.push(value)
+    }
+  } catch (err) {
+    if (err instanceof ImportFetchError) throw err
+    if (controller.signal.aborted) throw new ImportFetchError('timeout', 'Timed out reading the response body')
+    throw new ImportFetchError('network_error', `Failed reading response body: ${(err as Error).message}`)
+  } finally {
+    try {
+      reader.releaseLock()
+    } catch {
+      // already released via cancel() above — fine.
+    }
+  }
+
+  const merged = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    merged.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return new TextDecoder('utf-8').decode(merged)
+}
+
+/**
+ * Fetches a recipe page's raw HTML. Bounded in every dimension described in
+ * the file header: scheme + host validated (and re-validated on every
+ * redirect hop), one shared `AbortController` timeout across the whole
+ * call, redirects capped and followed manually (so each hop's target gets
+ * the same host check as the original URL), body size actively capped
+ * while streaming.
+ */
+export async function fetchRecipeHtml(url: string): Promise<string> {
+  let current = assertPublicHttpUrl(url)
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS)
+
+  try {
+    for (let redirects = 0; ; redirects++) {
+      let response: Response
+      try {
+        response = await fetch(current.toString(), {
+          signal: controller.signal,
+          redirect: 'manual',
+          headers: {
+            'user-agent': USER_AGENT,
+            accept: 'text/html,application/xhtml+xml',
+          },
+        })
+      } catch (err) {
+        if (controller.signal.aborted) {
+          throw new ImportFetchError('timeout', `Timed out fetching ${current.toString()}`)
+        }
+        throw new ImportFetchError('network_error', `Network error fetching ${current.toString()}: ${(err as Error).message}`)
+      }
+
+      if (response.status >= 300 && response.status < 400) {
+        const location = response.headers.get('location')
+        if (!location) {
+          throw new ImportFetchError('http_error', `Redirect with no Location header from ${current.toString()}`, response.status)
+        }
+        if (redirects >= MAX_REDIRECTS) {
+          throw new ImportFetchError('too_many_redirects', `Exceeded ${MAX_REDIRECTS} redirects fetching ${url}`)
+        }
+        // Re-run the full public-URL check on the redirect target — it can
+        // point anywhere, including a host the original URL didn't.
+        current = assertPublicHttpUrl(new URL(location, current).toString())
+        continue
+      }
+
+      if (!response.ok) {
+        throw new ImportFetchError('http_error', `${current.toString()} responded ${response.status}`, response.status)
+      }
+
+      return await readBodyCapped(response, controller)
+    }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// JSON-LD extraction (thin HTMLRewriter shim — see file header)
+// ---------------------------------------------------------------------------
+
+/**
+ * Pulls every `<script type="application/ld+json">` element's text content
+ * out of `html` and `JSON.parse`s each block, skipping ones that fail to
+ * parse (real pages ship broken JSON-LD — trailing commas, an HTML comment
+ * left inside the script tag, a truncated block from a CMS bug — and one
+ * bad block shouldn't fail the whole import when another block on the same
+ * page has the actual Recipe).
+ *
+ * `HTMLRewriter` streams: nothing runs until the transformed body is
+ * actually read, so this is necessarily async despite operating on an
+ * in-memory string. Not available outside the Workers runtime (no
+ * vitest/jsdom equivalent) — guarded so the test suite can skip it and
+ * exercise `findRecipeNode`/`toDraft` directly against hand-built JSON
+ * instead.
+ */
+export async function extractJsonLdBlocks(html: string): Promise<unknown[]> {
+  if (typeof HTMLRewriter === 'undefined') return []
+
+  const blocks: string[] = []
+  let current = ''
+
+  const rewriter = new HTMLRewriter().on('script[type="application/ld+json"]', {
+    text(text) {
+      current += text.text
+      if (text.lastInTextNode) {
+        blocks.push(current)
+        current = ''
+      }
+    },
+  })
+
+  const transformed = rewriter.transform(new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8' } }))
+  await transformed.text() // drain the stream — this is what actually runs the handler above
+
+  const parsed: unknown[] = []
+  for (const block of blocks) {
+    const trimmed = block.trim()
+    if (!trimmed) continue
+    try {
+      parsed.push(JSON.parse(trimmed))
+    } catch {
+      // Skip — see doc comment above.
+    }
+  }
+  return parsed
+}
+
+// ---------------------------------------------------------------------------
+// Pure normalization — fully unit-tested, no Workers globals
+// ---------------------------------------------------------------------------
+
+/** An already-parsed JSON-LD node believed to describe a schema.org Recipe. */
+export type RecipeNode = Record<string, unknown>
+
+export interface ScrapedDraft {
+  title: string | null
+  sourceUrl: string | null
+  servings: number | null
+  cookTimeMinutes: number | null // total time to table — see resolveTotalMinutes
+  prepTimeMinutes: number | null
+  ingredientLines: string[] // RAW strings, unparsed — the other agent's parser handles these
+  stepTexts: string[]
+  imageUrl: string | null
+  notes: string | null
+}
+
+function isRecipeType(type: unknown): boolean {
+  if (typeof type === 'string') return type === 'Recipe'
+  if (Array.isArray(type)) return type.some((t) => t === 'Recipe')
+  return false
+}
+
+function searchNode(node: unknown, seen: Set<unknown>): RecipeNode | null {
+  if (node === null || typeof node !== 'object') return null
+  if (seen.has(node)) return null // guard against @graph/mainEntity cycles
+  seen.add(node)
+
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      const found = searchNode(item, seen)
+      if (found) return found
+    }
+    return null
+  }
+
+  const obj = node as Record<string, unknown>
+  if (isRecipeType(obj['@type'])) return obj
+
+  if ('@graph' in obj) {
+    const found = searchNode(obj['@graph'], seen)
+    if (found) return found
+  }
+  if ('mainEntity' in obj) {
+    const found = searchNode(obj['mainEntity'], seen)
+    if (found) return found
+  }
+  if ('mainEntityOfPage' in obj) {
+    const found = searchNode(obj['mainEntityOfPage'], seen)
+    if (found) return found
+  }
+  return null
+}
+
+/**
+ * Finds the first schema.org Recipe node across every JSON-LD block on the
+ * page. Handles the real-world shapes listed in the import spec: a bare
+ * Recipe object, a top-level array of mixed nodes, `@graph`-wrapped nodes,
+ * `"@type"` as an array (e.g. `["Recipe", "NewsArticle"]`), and a Recipe
+ * nested under `mainEntity`/`mainEntityOfPage`. Returns `null` if no block
+ * contains one.
+ */
+export function findRecipeNode(blocks: unknown[]): RecipeNode | null {
+  const seen = new Set<unknown>()
+  for (const block of blocks) {
+    const found = searchNode(block, seen)
+    if (found) return found
+  }
+  return null
+}
+
+const NAMED_ENTITIES: Record<string, string> = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: ' ',
+}
+
+function decodeHtmlEntities(input: string): string {
+  return input.replace(/&(#x[0-9a-fA-F]+|#\d+|[a-zA-Z]+);/g, (match, entity: string) => {
+    if (entity in NAMED_ENTITIES) return NAMED_ENTITIES[entity]
+    if (entity[0] === '#') {
+      const isHex = entity[1] === 'x' || entity[1] === 'X'
+      const code = isHex ? parseInt(entity.slice(2), 16) : parseInt(entity.slice(1), 10)
+      return Number.isFinite(code) ? String.fromCodePoint(code) : match
+    }
+    return match // unknown named entity — leave it rather than guess wrong
+  })
+}
+
+/** Strips tags, decodes entities, and collapses whitespace — for a single already-isolated piece of text (one step, one description). */
+function cleanText(input: string): string {
+  const noTags = input.replace(/<[^>]*>/g, ' ')
+  const decoded = decodeHtmlEntities(noTags)
+  return decoded.replace(/\s+/g, ' ').trim()
+}
+
+/**
+ * Splits a single instruction blob into steps on newlines and/or leading
+ * numbering ("1. ", "2) "), *before* whitespace is collapsed — collapsing
+ * first would destroy the newlines this needs to split on. Each resulting
+ * piece is cleaned (tags/entities/whitespace) afterward.
+ */
+function splitPlainInstructionText(raw: string): string[] {
+  const normalized = raw.replace(/\r\n?/g, '\n')
+  const byLines = normalized
+    .split(/\n+/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+  const candidates = byLines.length > 1 ? byLines : [normalized]
+
+  const steps: string[] = []
+  for (const candidate of candidates) {
+    const parts = candidate
+      .split(/(?=\d+[.)]\s+)/)
+      .map((p) => p.trim())
+      .filter(Boolean)
+    if (parts.length > 1) {
+      for (const part of parts) steps.push(part.replace(/^\d+[.)]\s*/, ''))
+    } else {
+      steps.push(candidate.replace(/^\d+[.)]\s*/, ''))
+    }
+  }
+  return steps.map(cleanText).filter(Boolean)
+}
+
+function stepTextOf(item: unknown): string | null {
+  if (typeof item === 'string') return item
+  if (item && typeof item === 'object' && !Array.isArray(item)) {
+    const obj = item as Record<string, unknown>
+    const text = obj['text'] ?? obj['name']
+    if (typeof text === 'string') return text
+  }
+  return null
+}
+
+/** Flattens `HowToStep`/`HowToSection` nodes (and arrays of them) into an ordered list of step strings, descending into `itemListElement` wherever present. */
+function flattenInstructionNodes(nodes: unknown[]): string[] {
+  const steps: string[] = []
+  for (const node of nodes) {
+    if (node && typeof node === 'object' && !Array.isArray(node)) {
+      const nested = (node as Record<string, unknown>)['itemListElement']
+      if (Array.isArray(nested)) {
+        steps.push(...flattenInstructionNodes(nested))
+        continue
+      }
+    }
+    const text = stepTextOf(node)
+    if (text) steps.push(text)
+  }
+  return steps
+}
+
+function extractStepTexts(instructions: unknown): string[] {
+  if (instructions == null) return []
+
+  if (typeof instructions === 'string') {
+    return splitPlainInstructionText(instructions)
+  }
+
+  if (Array.isArray(instructions)) {
+    if (instructions.every((i) => typeof i === 'string')) {
+      return (instructions as string[]).flatMap((s) => splitPlainInstructionText(s))
+    }
+    return flattenInstructionNodes(instructions).map(cleanText).filter(Boolean)
+  }
+
+  // A single HowToStep/HowToSection object at the top level.
+  return flattenInstructionNodes([instructions]).map(cleanText).filter(Boolean)
+}
+
+function toStringArray(value: unknown): string[] {
+  if (typeof value === 'string') return [value]
+  if (Array.isArray(value)) return value.filter((v): v is string => typeof v === 'string')
+  return []
+}
+
+function extractIngredientLines(node: RecipeNode): string[] {
+  const raw = node['recipeIngredient'] ?? node['ingredients']
+  return toStringArray(raw)
+    .map((s) => s.trim())
+    .filter(Boolean)
+}
+
+/**
+ * Titles get the same `cleanText` treatment as instruction text, not a bare
+ * `.trim()`. Found live rather than in review: Budget Bytes publishes
+ * `"Quick &amp; Easy Garlic Noodles"` in its JSON-LD, and an entity left
+ * undecoded here would be stored as the recipe's actual title and rendered
+ * literally everywhere in the library. Entities in `name` are common — any
+ * title containing "&" is a candidate.
+ */
+function extractName(value: unknown): string | null {
+  if (typeof value === 'string') {
+    const trimmed = cleanText(value)
+    return trimmed || null
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = extractName(item)
+      if (found) return found
+    }
+    return null
+  }
+  if (value && typeof value === 'object') {
+    const val = (value as Record<string, unknown>)['@value']
+    if (typeof val === 'string') return extractName(val)
+  }
+  return null
+}
+
+function extractImageUrl(image: unknown): string | null {
+  if (typeof image === 'string') {
+    const trimmed = image.trim()
+    return trimmed || null
+  }
+  if (Array.isArray(image)) {
+    for (const item of image) {
+      const found = extractImageUrl(item)
+      if (found) return found
+    }
+    return null
+  }
+  if (image && typeof image === 'object') {
+    const obj = image as Record<string, unknown>
+    if (typeof obj['url'] === 'string') return extractImageUrl(obj['url'])
+    if (typeof obj['contentUrl'] === 'string') return extractImageUrl(obj['contentUrl'])
+  }
+  return null
+}
+
+function extractSourceUrl(node: RecipeNode): string | null {
+  if (typeof node['url'] === 'string' && node['url'].trim()) return node['url']
+  const mainEntityOfPage = node['mainEntityOfPage']
+  if (typeof mainEntityOfPage === 'string' && mainEntityOfPage.trim()) return mainEntityOfPage
+  if (mainEntityOfPage && typeof mainEntityOfPage === 'object') {
+    const id = (mainEntityOfPage as Record<string, unknown>)['@id']
+    if (typeof id === 'string' && id.trim()) return id
+  }
+  return null
+}
+
+function extractNotes(node: RecipeNode): string | null {
+  const raw = node['description']
+  if (typeof raw !== 'string') return null
+  const cleaned = cleanText(raw)
+  return cleaned || null
+}
+
+/**
+ * Parses `recipeYield` into a serving count. Real-world shapes: a plain
+ * number, a numeric string, a string with trailing words ("4 servings"), a
+ * range ("Serves 4-6" — takes the first number), or an array mixing any of
+ * those (schema.org technically allows `QuantitativeValue` too, but no
+ * source we've seen actually emits it) — takes the first candidate in the
+ * array that yields a number.
+ */
+function parseServings(value: unknown): number | null {
+  const candidates: unknown[] = Array.isArray(value) ? value : [value]
+  for (const candidate of candidates) {
+    if (typeof candidate === 'number' && Number.isFinite(candidate)) return candidate
+    if (typeof candidate === 'string') {
+      const match = candidate.match(/\d+(\.\d+)?/)
+      if (match) return Number(match[0])
+    }
+  }
+  return null
+}
+
+const ISO_DURATION_RE = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?)?$/
+
+/**
+ * ISO-8601 duration → whole minutes, rounded. Also accepts a bare number
+ * (some sites put a plain minute count in a duration field, technically
+ * invalid schema.org but common) and treats it as already-minutes. Returns
+ * `null` for anything absent, unparseable, or a duration with no actual
+ * component (`"P"`/`"PT"` alone).
+ */
+export function parseIsoDuration(value: unknown): number | null {
+  if (value == null) return null
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  if (typeof value !== 'string') return null
+
+  const trimmed = value.trim()
+  if (!trimmed) return null
+  if (/^\d+(\.\d+)?$/.test(trimmed)) return Number(trimmed)
+
+  const match = ISO_DURATION_RE.exec(trimmed)
+  if (!match) return null
+
+  const [, days, hours, minutes, seconds] = match
+  if (!days && !hours && !minutes && !seconds) return null
+
+  const totalMinutes =
+    (days ? Number(days) * 24 * 60 : 0) + (hours ? Number(hours) * 60 : 0) + (minutes ? Number(minutes) : 0) + (seconds ? Number(seconds) / 60 : 0)
+  return Math.round(totalMinutes)
+}
+
+/**
+ * Normalizes a found Recipe node into the draft shape the import route
+ * hands to the confirmation screen.
+ *
+ * `cookTimeMinutes` means **total time to put the dish on the table** — that
+ * is what §4.5's four Notion buckets measured, and what the existing 232
+ * rows' midpoints stand for, so an imported value has to mean the same
+ * thing or the library's cook-time filter starts comparing two different
+ * quantities.
+ *
+ * Resolution order, most authoritative first:
+ *   1. `totalTime` — the site said it outright.
+ *   2. `cookTime + prepTime` — sum whichever are present.
+ *   3. whichever single value exists.
+ *
+ * An earlier revision summed cook+prep only when BOTH existed and otherwise
+ * fell through to `totalTime`, which meant a page publishing only
+ * `cookTime: PT45M` produced `null` — discarding the one real number
+ * available. Flagged during review rather than found in production.
+ */
+function resolveTotalMinutes(cookTime: number | null, prepTime: number | null, totalTime: number | null): number | null {
+  if (totalTime !== null) return totalTime
+  if (cookTime !== null && prepTime !== null) return cookTime + prepTime
+  return cookTime ?? prepTime
+}
+
+export function toDraft(node: RecipeNode): ScrapedDraft {
+  const cookTime = parseIsoDuration(node['cookTime'])
+  const prepTime = parseIsoDuration(node['prepTime'])
+  const totalTime = parseIsoDuration(node['totalTime'])
+
+  return {
+    title: extractName(node['name']),
+    sourceUrl: extractSourceUrl(node),
+    servings: parseServings(node['recipeYield']),
+    cookTimeMinutes: resolveTotalMinutes(cookTime, prepTime, totalTime),
+    prepTimeMinutes: prepTime,
+    ingredientLines: extractIngredientLines(node),
+    stepTexts: extractStepTexts(node['recipeInstructions']),
+    imageUrl: extractImageUrl(node['image']),
+    notes: extractNotes(node),
+  }
+}

@@ -34,6 +34,14 @@ import { addSubstitute } from '../grocery/substitutes'
 import { resolveAisle, resolveStore } from '../grocery/routing'
 import { getOrCreateActiveList, getOrCreateCurrentPlan } from '../grocery/plan-lookup'
 import { PROMOTION_COOK_COUNT } from '../pick/breakfast'
+import {
+  buildRecipeCreateStatements,
+  buildRecipeCloneStatements,
+  buildRecipeUpdateStatements,
+  type RecipeCreatePayload,
+  type RecipeClonePayload,
+  type RecipeUpdatePayload,
+} from '../import/create-recipe'
 
 export interface OpRequest {
   opId: string
@@ -407,6 +415,26 @@ const settingsSet: Handler = async (db, payload, clientTs) => {
   ]
 }
 
+// ── recipe.* (§6.8, import & cloning) ──────────────────────────────────
+//
+// All three delegate to workers/api/src/import/create-recipe.ts's pure
+// statement builders — this file's job is only to unwrap the op's untyped
+// payload and hand it off. Those builders are what resolves the
+// id-before-it-exists problem via the slug/name subquery pattern documented
+// in that file's header; nothing about it is special-cased here.
+
+const recipeCreate: Handler = async (db, payload) => {
+  return buildRecipeCreateStatements(db, payload as unknown as RecipeCreatePayload)
+}
+
+const recipeClone: Handler = async (db, payload) => {
+  return buildRecipeCloneStatements(db, payload as unknown as RecipeClonePayload)
+}
+
+const recipeUpdate: Handler = async (db, payload, clientTs) => {
+  return buildRecipeUpdateStatements(db, payload as unknown as RecipeUpdatePayload, clientTs)
+}
+
 // ── dispatch ────────────────────────────────────────────────────────────
 
 const HANDLERS: Record<string, Handler> = {
@@ -425,6 +453,9 @@ const HANDLERS: Record<string, Handler> = {
   'rotation.remove': rotationRemove,
   'rotation.reorder': rotationReorder,
   'settings.set': settingsSet,
+  'recipe.create': recipeCreate,
+  'recipe.clone': recipeClone,
+  'recipe.update': recipeUpdate,
 }
 
 function isDuplicateOpError(err: unknown): boolean {

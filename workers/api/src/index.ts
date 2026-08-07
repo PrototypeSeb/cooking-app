@@ -21,6 +21,7 @@ import { getGroceryList, rebuildGroceryList } from './routes/grocery'
 import { getPickOptions, postPick } from './routes/pick'
 import { getPantry, getSettings } from './routes/pantry'
 import { applyOps, type OpRequest } from './routes/ops'
+import { previewImport, previewPastedText } from './routes/import'
 import { sweepExpiredComponents } from './pantry/expiry'
 import type { Env } from './types'
 
@@ -128,6 +129,21 @@ export default {
 
       if (pathname === '/api/settings' && request.method === 'GET') {
         return getSettings(env.DB)
+      }
+
+      // Phase 4 (§6.8): both of these are READS despite being POSTs — the
+      // body is a structured input, and "nothing is written until confirmed"
+      // is the section's own wording. The confirmed draft is written later
+      // as an ordinary `recipe.create` op through /api/ops below, so import
+      // adds no new write path.
+      if (pathname === '/api/import/preview' && request.method === 'POST') {
+        const body = await request.json<Record<string, unknown>>().catch((): Record<string, unknown> => ({}))
+        return previewImport(env.DB, body)
+      }
+
+      if (pathname === '/api/import/paste' && request.method === 'POST') {
+        const body = await request.json<Record<string, unknown>>().catch((): Record<string, unknown> => ({}))
+        return previewPastedText(env.DB, body)
       }
 
       if (pathname === '/api/ops' && request.method === 'POST') {

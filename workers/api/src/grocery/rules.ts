@@ -6,17 +6,25 @@
  *   - `household_rules` ties a rule to one specific ingredient (today: 6
  *     pork rows tagged solo_lunch_only, 1 shrimp row tagged minimize).
  *   - `ingredients.contains_allergens[]` is a broad fact about an
- *     ingredient — any ingredient ever tagged with an allergen (today:
- *     empty for all 389; §9.2's job to populate).
+ *     ingredient — any ingredient ever tagged with an allergen.
  *
  * A rule matches an ingredient on EITHER axis: a direct `ingredient_id`
  * match, OR the rule's `scope` naming an allergen the ingredient carries.
  * That second branch is what dissolves the standing "no Peanuts
  * ingredient exists in the 389-row master" problem — a `never_recommend`
- * rule with `scope: 'peanuts'` fires against ANY ingredient §9.2 ever
- * tags `contains_allergens: ['peanuts']`, with no dependency on a
- * specific Notion row existing first. No such rule is seeded yet (no
- * peanut ingredient to reference), but the mechanism is ready for one.
+ * rule with `scope: 'peanuts'` fires against ANY ingredient tagged
+ * `contains_allergens: ['peanuts']`, with no dependency on a specific
+ * Notion row existing first.
+ *
+ * Status, kept current because the wrong answer here is load-bearing:
+ *   - The `never_recommend` / `peanuts` rule **is seeded** — migration 0004
+ *     (Phase 3). This paragraph previously said it wasn't.
+ *   - `contains_allergens[]` was `[]` for all 389 ingredients as of Phase 3,
+ *     so the rule matched nothing and the library was peanut-free by
+ *     accident. Phase 4's importer (`import/allergens.ts`) is the first
+ *     thing that populates it — and `import/allergens.test.ts` asserts a
+ *     detected peanut fires this exact function, so the two can't drift
+ *     apart silently.
  */
 
 export type RuleType = 'never_recommend' | 'solo_lunch_only' | 'minimize'

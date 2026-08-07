@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { matchDescriptorToIngredient, parseIngredientLine } from './units.ts'
+import { matchDescriptorToIngredient, parseIngredientLine } from './units'
 
 describe('parseIngredientLine', () => {
   it('parses a plain integer amount with a canonical unit', () => {

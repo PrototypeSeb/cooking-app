@@ -1362,11 +1362,14 @@ passcode chosen for the run — the real `APP_PASSCODE` was never read:
 
 ### Still open after Workstream 0
 
-- **Only the client's bound was raised; the server's speed was improved but
-  never measured remotely.** A rebuild is now ~6 batches instead of ~700
-  round trips, which should put it comfortably inside a second — but that is
-  measured locally and inferred remotely. Worth timing once against remote,
-  and the half-built list 3 needs one successful rebuild to converge.
+- ~~Only the client's bound was raised; the server's speed was never
+  measured remotely.~~ **Closed.** Deployed as version
+  `6664860a-1277-4933-8e46-311230c29e5a` (commit `2824cce`) and confirmed by
+  Sebastian on a real phone: the rebuild works and is, in his words,
+  "remarkably" faster. The half-built list 3 converged on that rebuild.
+  This is the first Phase 4 change verified on real hardware rather than
+  locally — which, given that the bug itself was invisible locally, is the
+  only verification that counted.
 - **The same 4s bound still wraps two other bulk writes**, flagged and
   deliberately not changed: `queue.ts`'s `doFlush` bounds the *entire*
   batched `/api/ops` POST regardless of how many ops accumulated offline,
@@ -1376,3 +1379,141 @@ passcode chosen for the run — the real `APP_PASSCODE` was never read:
   its own decision rather than a drive-by fix.
 - `requestPick` is also bound at 4s, but it is a stateless computation — an
   abort wastes work and cannot corrupt server state.
+
+### Workstream 1 — the import pipeline (server side)
+
+Built but **not deployed**, and no UI yet (that's Workstream 2). Migration
+0007 is applied **locally only**.
+
+**Shipped:** `workers/api/src/import/` — `scrape.ts` (bounded fetch with an
+SSRF host-block re-checked on every redirect, HTMLRewriter JSON-LD
+extraction, schema.org normalisation), `match.ts` (ingredient matching),
+`steps.ts` (§6.12b/D-21's four timeline fields), `allergens.ts` (D6),
+`create-recipe.ts` (the write path). Plus `routes/import.ts`
+(`POST /api/import/preview`, `POST /api/import/paste`) and three new ops.
+`shared/units.ts` now holds Phase 1's ingredient-line parser, with
+`scripts/transform/units.ts` reduced to a re-export shim so the Worker and
+the transform script share one parser rather than two that must agree.
+
+**Import adds no new write path.** `recipes.slug` and `ingredients.name` are
+both UNIQUE, so a dependent insert resolves its foreign key with
+`(SELECT id FROM recipes WHERE slug = ?)` **inside the same `db.batch()`** as
+the recipe insert. The route that reads a URL writes nothing (§6.8: "nothing
+is written until confirmed"); the confirmed draft goes through the ordinary
+`POST /api/ops` as `recipe.create`. Same idempotency, same atomicity,
+replayable offline — exactly what guided pick managed in Phase 3.
+
+#### Two measurements taken against the real master — read these first
+
+1. **`ingredients.aliases` is `[]` for all 389 rows.** §6.8 specifies that
+   import matching works "using the `aliases` field". That field has never
+   been populated, so the alias mechanism was enforced by nothing — the same
+   shape of finding Phase 3 made about `contains_allergens` and D6.
+2. **53 of 389 names carry a parenthetical qualifier** — "Garlic (Cloves)",
+   "Basil (Fresh)", "Avocado (Frozen)", "Almond Milk (Unsweetened)". That
+   convention *is* the de-facto alias set, so `match.ts` treats a name's base
+   (text before the parenthesis) as an implicit alias. Found by running a
+   real URL through the pipeline: the descriptor "garlic" matched **nothing**
+   before this, on one of the most common ingredients in cooking.
+
+#### D6 — the thing that made this phase's peanut rule real
+
+`grocery/rules.ts`'s `matchesRule` compares `household_rules.scope` against
+`contains_allergens[]` with an **exact string comparison**, and migration
+0004 seeded scope `'peanuts'`. So `'Peanuts'` or `'peanut'` would look
+entirely correct and silently disarm D6. `allergens.test.ts` therefore
+asserts a detected peanut fires **the real `matchesRule`**, not a copy of the
+literal — a rename on either side now fails a test instead of production.
+
+Per Phase 3's 0005/0006 lesson, the importer **never** writes a
+`household_rules` row and never infers rule membership. It tags composition
+(a fact) and surfaces it for confirmation; the household owns the rule.
+`rules.ts`'s header, which still claimed the peanut rule wasn't seeded, was
+corrected — that claim would have misled the next session on the one rule
+that matters most.
+
+#### Found live, against real websites — not in unit tests
+
+The pipeline was run end-to-end against two real recipe sites (Budget Bytes,
+Serious Eats), 200 in ~0.35s each. Three defects that 94 passing fixture
+tests did not catch:
+
+- **HTML entities weren't decoded in the title.** Budget Bytes publishes
+  `"Quick &amp; Easy Garlic Noodles"`; that would have been stored as the
+  recipe's actual title and rendered literally everywhere. Step text was
+  already decoded — only `name` was missed.
+- **The parenthetical-name gap above** (measurement 2).
+- **Plural source lines matched nothing.** "3 scallions" failed against a
+  "scallion" alias. Recipe lines are almost always plural and master names
+  almost never are; `singularize` was already in `shared/units.ts` and simply
+  wasn't being used by the new matcher. Caught by a test, not review.
+
+Live match rates after the fixes: **6/8** and **9/10** lines auto-linked. Every
+remaining unresolved line is correctly unresolved, and one validates a
+deliberate design choice: **"butter" stays unmatched because the master holds
+"Stick Butter", "Buttermilk" and "Butternut Squash"**. `match.ts` disables
+reverse containment (candidate contains descriptor) precisely so a short
+descriptor can't claim a long name — without it, "butter" would have
+auto-linked to *Butternut Squash* on a real recipe. `shared/units.ts`'s
+matcher allows that direction because its candidate set is one recipe's ~15
+ingredients; at 389 it is a liability. That is why there are two matchers.
+
+#### One CHECK that could have lost a whole recipe
+
+`recipe_ingredients` carries
+`CHECK (ingredient_id IS NOT NULL OR display_text IS NOT NULL)` (migration
+0002), and D1 batches are transactional. A line linked by *name* resolves
+through a subquery, and a subquery that finds nothing yields NULL rather than
+failing — so one unresolvable name would trip the CHECK and **roll back the
+entire recipe**, after the user had finished a confirmation screen, with an
+opaque SQL error. Closed from both ends: a name-linked line always carries
+the name as `display_text` too, and `validateCreatePayload` rejects a line
+with no link and no text, naming which line. The CHECK is now unreachable
+from any input.
+
+#### Decisions and their consequences
+
+- **`cook_time_source`** (migration 0007) backfilled all 232 existing recipes
+  to `'bucket'` — verified as exactly the four §9.3 midpoints
+  (129×25, 74×45, 10×90, 8×150) with the 11 unknown-time rows left NULL,
+  independently reconfirming Phase 3's measurement 1. Imports write
+  `'imported'`. **A deliberately-omitted column:** "these steps still need
+  §9.2 enrichment" is derivable (`EXISTS (... duration_minutes IS NULL)`), so
+  following Phase 3's `pantry/expiry.ts` precedent it is derived at read time
+  rather than stored.
+- **Cook time means total time to table** (§4.5), resolved as `totalTime` →
+  else `cookTime + prepTime` → else whichever exists. An earlier revision
+  summed only when *both* were present and otherwise fell through, so a page
+  publishing only `cookTime` produced null, discarding the one real number it
+  had.
+- **Passive/active tie-break: active wins**, regardless of word order. Not
+  the better linguistic guess, but the errors are asymmetric — mislabelling
+  an active step passive tells §6.12b's timeline you're free to walk away
+  from a pan that needs you. Same trade, same direction, as
+  `pick/types.ts`'s `effortTier` mapping an unmeasured cook time to `medium`
+  and never `low`.
+- **`recipe_verified` is hardcoded 0** on create and clone, never read from
+  the payload — R1's mitigation. Every imported recipe is an unconfirmed
+  draft until someone cooks it.
+- **`db:load` now refuses** when any recipe has `origin IN ('Web','Manual')`
+  or a `parent_recipe_id`, with its own error message ahead of the existing
+  plan/grocery check. That case is *unrecoverable* — no Notion page, no
+  snapshot — unlike the plan/grocery one where `--force` only costs time.
+
+#### What Workstream 2 needs to know
+
+- `POST /api/import/preview` returns `PreviewLine[]` already carrying
+  `confidence`, ranked `suggestions`, `suggestedAllergens` (new ingredients
+  only — an existing master row's curated value is never second-guessed) and
+  `existingAllergens`. The confirmation screen's job is the `none` and
+  `ambiguous` lines; `unresolvedCount` is precomputed.
+- A site with no JSON-LD returns a specific `no_recipe_found` rather than a
+  generic error, because §6.8/R4 make paste-text a first-class fallback, not
+  a dead end. `POST /api/import/paste` runs the identical pipeline from
+  matching onward.
+- `recipe.update` uses `COALESCE(?, column)`, so an omitted field is
+  preserved but an explicit null **cannot currently clear** a field (e.g.
+  emptying `notes`). Flagged rather than fixed — no edit UI exists yet to
+  say which behaviour is wanted.
+- Nothing here is deployed and migration 0007 is **local only**. Remote needs
+  `migrations apply` before the Worker that reads `cook_time_source` ships.
