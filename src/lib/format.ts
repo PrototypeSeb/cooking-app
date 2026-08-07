@@ -35,3 +35,45 @@ export function scaleAmount(amount: number, recipeServings: number, targetServin
   if (recipeServings <= 0) return amount
   return amount * (targetServings / recipeServings)
 }
+
+const DAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+
+/**
+ * §6.1's day chip — "Tue" for an assigned meal, or a neutral label for
+ * one still floating in the pool. Parses the date string's own calendar
+ * components rather than going through `new Date('YYYY-MM-DD')` (which
+ * parses as UTC midnight and can print the *previous* day in a
+ * negative-UTC-offset timezone) — the plan's dates are calendar dates,
+ * not instants, so this must never be timezone-sensitive.
+ */
+export function dayChipLabel(assignedDate: string | null): string {
+  if (assignedDate === null) return 'Unassigned'
+  const [year, month, day] = assignedDate.split('-').map(Number)
+  return DAY_LABELS[new Date(year, month - 1, day).getDay()]
+}
+
+/** True when `assignedDate` is today's calendar date, for the §6.1 "Tonight" callout. */
+export function isToday(assignedDate: string | null, now: Date = new Date()): boolean {
+  if (assignedDate === null) return false
+  const todayStr = toDateString(now)
+  return assignedDate === todayStr
+}
+
+function toDateString(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+/**
+ * The current Monday–Sunday, as 'YYYY-MM-DD' strings, for the §6.7 day
+ * picker. Local-calendar based (not UTC, unlike the server's
+ * weekStartDate) — these are days a household experiences in its own
+ * timezone, not instants that need to agree with the server's boundary
+ * calculation; assignedDate is stored and rendered as an opaque date
+ * string either way.
+ */
+export function currentWeekDates(now: Date = new Date()): string[] {
+  const day = now.getDay() // 0 = Sunday .. 6 = Saturday
+  const diffToMonday = day === 0 ? -6 : 1 - day
+  const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() + diffToMonday)
+  return Array.from({ length: 7 }, (_, i) => toDateString(new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + i)))
+}

@@ -6,6 +6,18 @@
       "runtimeExecutable": "npx",
       "runtimeArgs": ["wrangler", "dev", "--config", "workers/api/wrangler.jsonc", "--port", "8787"],
       "port": 8787
+    },
+    {
+      "name": "wrangler-api-2a",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": ["wrangler", "dev", "--config", "workers/api/wrangler.jsonc", "--port", "8790"],
+      "port": 8790
+    },
+    {
+      "name": "wrangler-api-2b",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": ["wrangler", "dev", "--config", "workers/api/wrangler.jsonc", "--port", "8791"],
+      "port": 8791
     }
   ]
 }

@@ -75,4 +75,13 @@ describe('mapUsageFrequency', () => {
   it('passes through already-correct values unchanged', () => {
     expect(mapUsageFrequency('Weekly')).toBe('Weekly')
   })
+
+  it('passes null through for an empty multi_select (219/389 ingredients)', () => {
+    // "How often I use these" is a Notion multi_select, not a select — the
+    // call site reads it as `multiSelectOf(page, ...)[0] ?? null`, which is
+    // `null` when the array is empty. Regression test for the real Phase 1
+    // bug where selectOf() silently returned null for all 389 rows
+    // regardless of value (see scripts/transform.ts).
+    expect(mapUsageFrequency(null)).toBeNull()
+  })
 })

@@ -16,8 +16,11 @@
  * Run `npm run extract` first for a fresh snapshot. This script always
  * wipes the transform-owned tables and reloads from scratch — local D1's
  * Phase 0 raw-loaded rows (title/slug only, no notion_page_id) are
- * discarded, not built on top of, exactly as planned. It does NOT touch
- * `users`, `meal_plans`, `meal_plan_entries`, `grocery_lists`,
+ * discarded, not built on top of, exactly as planned. Since Phase 2 (see
+ * `assertSafeToWipe` below), it refuses to run at all once real
+ * `meal_plans`/`grocery_lists` rows exist — rerunning would reassign every
+ * recipe id out from under them — unless `--force` is passed explicitly.
+ * It does NOT touch `users`, `meal_plans`, `meal_plan_entries`, `grocery_lists`,
  * `grocery_items`, or `grocery_item_sources` — those are Phase 2+.
  *
  * `images` IS wiped and reloaded here too, even though scripts/images.ts
@@ -122,8 +125,40 @@ function warn(report: Report, message: string) {
   console.warn(`  ⚠️  ${message}`)
 }
 
+// This script always wipes and reassigns ids (see file header). That's free
+// while `meal_plans`/`grocery_lists` are empty, but destructive the moment
+// Phase 2 has real plan/grocery rows pointing at today's recipe ids — a
+// rerun would silently repoint them at the wrong recipes. Refuse unless
+// `--force` is passed explicitly, so that's a decision someone makes on
+// purpose, not a default.
+async function assertSafeToWipe(remote: boolean, force: boolean) {
+  if (force) return
+  const target = remote ? '--remote' : '--local'
+  const q = (arg: string) => `"${arg.replace(/"/g, '\\"')}"`
+  const output = execFileSync(
+    'npx',
+    [
+      'wrangler', 'd1', 'execute', 'cooking-app-db', target,
+      '--config', 'workers/api/wrangler.jsonc', '--json',
+      '--command', 'SELECT (SELECT COUNT(*) FROM meal_plans) meal_plans, (SELECT COUNT(*) FROM grocery_lists) grocery_lists;',
+    ].map(q),
+    { shell: true },
+  ).toString()
+  const [{ results }] = JSON.parse(output) as [{ results: [{ meal_plans: number; grocery_lists: number }] }]
+  const { meal_plans, grocery_lists } = results[0]
+  if (meal_plans > 0 || grocery_lists > 0) {
+    throw new Error(
+      `Refusing to run: ${target} D1 already has ${meal_plans} meal_plans and ${grocery_lists} grocery_lists row(s). ` +
+        'db:load wipes and reassigns recipe ids, which would orphan or silently repoint that plan/grocery data. ' +
+        'Pass --force if you really mean to discard it.',
+    )
+  }
+}
+
 async function main() {
   const remote = process.argv.includes('--remote')
+  const force = process.argv.includes('--force')
+  await assertSafeToWipe(remote, force)
   const dir = await latestSnapshotDir()
   console.log(`Transforming snapshot: ${dir}\n`)
 
@@ -189,7 +224,14 @@ async function main() {
         grocery_location: jsonLiteral(multiSelectOf(page, 'Grocery Location')),
         default_store: mapDefaultStore(selectOf(page, 'Store')),
         cooking_roles: jsonLiteral(multiSelectOf(page, 'Cooking Role(s)')),
-        usage_frequency: mapUsageFrequency(selectOf(page, 'How often I use these')),
+        // "How often I use these" is a Notion multi_select (confirmed via
+        // the raw snapshot), not a select — reading it with selectOf()
+        // silently returned null for all 389 rows (a real Phase 1 bug,
+        // caught in Phase 2 before any plan data existed to make this
+        // destructive to fix). Only the first value is used; the schema
+        // column is single-valued and no ingredient in the live data
+        // actually carries more than one.
+        usage_frequency: mapUsageFrequency(multiSelectOf(page, 'How often I use these')[0] ?? null),
         sourcing_type: selectOf(page, 'Sourcing Type'),
         default_unit: null, // does not exist in Notion (§15)
         contains_allergens: jsonLiteral([]), // none exist in Notion; see peanut finding below
@@ -519,5 +561,10 @@ async function main() {
 
 main().catch((err) => {
   console.error(`\n💥 Transform failed: ${err.message}`)
+  // execFileSync captures the child's stdout/stderr onto the thrown error
+  // rather than printing it — surface it, or a wrangler-side failure (auth,
+  // network, a bad query) shows only the generic "Command failed" message.
+  if (err.stderr) console.error(err.stderr.toString())
+  if (err.stdout) console.error(err.stdout.toString())
   process.exitCode = 1
 })

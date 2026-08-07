@@ -4,14 +4,19 @@ Mobile-first PWA replacing a Notion meal-planning system for a two-person
 household. Full spec: `docs/PRD.md` — read the relevant section before
 building a feature. Do not re-derive decisions already logged there (§13).
 
-## Current state (2026-08-06)
+## Current state (2026-08-08)
 
-Phase 1 shipped and is **live**: https://cooking-app-api.smorontablanco.workers.dev
-(passcode-gated, verified on both phones). The real §9.3 transform is loaded
-(232 recipes, 389 ingredients), 86 images have thumb/card/full webp variants
-in R2, and the Worker serves both the API and the built SPA. Read
-docs/PROGRESS.md for what Phase 1 actually shipped/stubbed before starting
-Phase 2 — don't re-derive it from the code.
+Phases 0–2 are code-complete on `main`. Phase 1 (read-only recipe library)
+and Phase 2A (online plan/grocery/shop) are **live**:
+https://cooking-app-api.smorontablanco.workers.dev (passcode-gated, verified
+on both phones). Phase 2B (offline: service worker, IndexedDB cache, write
+queue, install onboarding) is built and unit/local-simulation-verified but
+**not yet deployed**, and has **not yet passed the real two-phone
+airplane-mode acceptance test** — §8.4's non-negotiable exit criterion for
+Phase 2, which blocks calling Phase 2 actually done. Read docs/PROGRESS.md
+for exactly what each phase shipped/stubbed, and its Phase 2B section for
+the deploy step + the acceptance checklist to run, before starting Phase 3
+— don't re-derive any of this from the code.
 
 ## Stack
 - React + TypeScript + Vite, installable PWA

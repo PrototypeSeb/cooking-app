@@ -103,10 +103,17 @@ describe('mapRecipeStep', () => {
 
 describe('mapRecipeComponent', () => {
   it('coerces is_required to a boolean', () => {
-    const required = mapRecipeComponent({ slug: 'chimichurri', title: 'Chimichurri', is_required: 1, hero_image_key: null })
-    const optional = mapRecipeComponent({ slug: 'chimichurri', title: 'Chimichurri', is_required: 0, hero_image_key: null })
+    const required = mapRecipeComponent({ slug: 'chimichurri', title: 'Chimichurri', is_required: 1, hero_image_key: null, in_stock: 0 })
+    const optional = mapRecipeComponent({ slug: 'chimichurri', title: 'Chimichurri', is_required: 0, hero_image_key: null, in_stock: 0 })
     expect(required.isRequired).toBe(true)
     expect(optional.isRequired).toBe(false)
+  })
+
+  it('coerces in_stock to a boolean — drives §6.7\'s "add to batch prep" prompt', () => {
+    const stocked = mapRecipeComponent({ slug: 'chimichurri', title: 'Chimichurri', is_required: 1, hero_image_key: null, in_stock: 1 })
+    const notStocked = mapRecipeComponent({ slug: 'chimichurri', title: 'Chimichurri', is_required: 1, hero_image_key: null, in_stock: 0 })
+    expect(stocked.inStock).toBe(true)
+    expect(notStocked.inStock).toBe(false)
   })
 })
 

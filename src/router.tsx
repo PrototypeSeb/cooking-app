@@ -1,20 +1,29 @@
 /**
- * Hand-rolled router — no react-router this phase (confirmed with the
- * user during planning). Phase 1 has exactly two real routes plus a
- * redirect; a dependency for that is more surface than value right now.
- * Revisit once Phase 2 adds Plan/Grocery/Pantry and the bottom tab bar.
+ * Hand-rolled router — no react-router (confirmed with the user during
+ * Phase 1 planning; revisited for Phase 2 and still not worth the
+ * dependency for five routes plus a redirect). Phase 2A adds Home/Plan/
+ * Grocery alongside the existing library/detail routes and the bottom
+ * tab bar (§7.2) that navigates between them.
  */
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 
-export type Route = { name: 'library' } | { name: 'detail'; slug: string }
+export type Route =
+  | { name: 'home' }
+  | { name: 'library' }
+  | { name: 'detail'; slug: string }
+  | { name: 'plan' }
+  | { name: 'grocery' }
 
 export function parsePath(pathname: string): Route {
   const detailMatch = pathname.match(/^\/recipes\/([^/]+)\/?$/)
   if (detailMatch) return { name: 'detail', slug: decodeURIComponent(detailMatch[1]) }
-  return { name: 'library' }
+  if (pathname.startsWith('/recipes')) return { name: 'library' }
+  if (pathname.startsWith('/plan')) return { name: 'plan' }
+  if (pathname.startsWith('/grocery')) return { name: 'grocery' }
+  return { name: 'home' }
 }
 
-const RouteContext = createContext<Route>({ name: 'library' })
+const RouteContext = createContext<Route>({ name: 'home' })
 
 export function useRoute(): Route {
   return useContext(RouteContext)
@@ -30,8 +39,8 @@ export function RouterProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (window.location.pathname === '/') {
-      window.history.replaceState(null, '', '/recipes')
-      setRoute({ name: 'library' })
+      window.history.replaceState(null, '', '/home')
+      setRoute({ name: 'home' })
     }
     const onPopState = () => setRoute(parsePath(window.location.pathname))
     window.addEventListener('popstate', onPopState)

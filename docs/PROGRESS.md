@@ -355,3 +355,471 @@ now actually exercised:
 - The `d1 migrations apply --remote` + trigger-block bug above will bite
   again the moment a Phase 2 migration adds another trigger and needs a
   remote apply — use `execute --file` and hand-record `d1_migrations`.
+
+## Phase 2A — Plan, grocery, shop (online) (2026-08-07)
+
+Roadmap row split into 2A (this session, fully online) and 2B (offline
+write queue + install onboarding), confirmed with Sebastian before writing
+code — the roadmap's Phase 2 exit criterion (airplane-mode acceptance test)
+is 2B's, not this session's. See
+`C:\Users\smoro\.claude\plans\this-is-phase-2-optimized-cherny.md` for the
+full plan this phase executed against.
+
+### Shipped
+
+**Data fix, landed first, before any Phase 2 code** — `usage_frequency`
+was `NULL` for all 389 ingredients since Phase 1: `scripts/transform.ts`
+read Notion's `How often I use these` (a `multi_select`) with `selectOf()`
+instead of `multiSelectOf()`, silently returning null every time. Fixed to
+`multiSelectOf(...)[0]`; re-ran `db:load` local and remote before writing
+any code that creates rows referencing recipe ids, since a rerun after
+real plan data exists would reassign ids out from under it. `db:load` now
+refuses to run (`assertSafeToWipe`) once `meal_plans`/`grocery_lists` have
+rows, unless `--force` — this is the permanent guard, not a one-time fix.
+
+**Migration 0003** (`workers/api/migrations/0003_plan_and_shop.sql`) —
+`grocery_items.ingredient_id` made nullable + `display_name` added (same
+"never drop it" pattern 0002 applied one level up); `updated_at` on
+`grocery_items`/`meal_plan_entries` (app-set per write, not trigger-driven
+— §8.4's LWW needs the *client's* timestamp, not the server clock);
+`substituted_ingredient_id`; new `sync_ops` ledger. No new triggers, by
+design — applied cleanly via plain `migrations apply --remote` this time,
+confirming the workaround documented above is specifically about
+multi-statement `CREATE TRIGGER` blocks, not migrations in general.
+
+**Grocery engine** (`workers/api/src/grocery/`, all pure + unit-tested):
+`aggregate.ts` (§5.3 — same-unit sums directly, same-dimension mixed
+units convert to a base unit, cross-dimension or count-type units always
+split into separate lines, unparsed amounts collapse into one name-only
+line never dropped), `routing.ts` (hand-authored store/aisle walk order —
+`§6.11`'s real route-learning is P2/deferred, this is the honest
+placeholder), `rules.ts` (resolves the two-mechanism dietary-rule
+ambiguity flagged since Phase 0: a rule matches an ingredient either by
+direct `ingredient_id` or by `contains_allergens[]` scope — dissolves the
+"no Peanuts ingredient exists" blocker without needing one), `generate.ts`
+(§6.5 steps 1–7 incl. D4 component resolution and rebuild reconciliation),
+`substitutes.ts` (§6.5.2's swap-logging), `date.ts` (week boundary),
+`plan-lookup.ts` (shared find-or-create for the current plan/list, used
+by routes/plans.ts, routes/grocery.ts, *and* routes/ops.ts so a client
+action like "quick-add an item" never needs to know a plan/list id first).
+
+**A real bug, found live, not in review** — see "The real bug" below.
+Caught during this phase's own Browser-pane verification, not a review
+comment; fixed and regression-tested before this phase counted as done.
+
+**API** (`workers/api/src/routes/`): `plans.ts` (`GET /api/plan`
+auto-creates the current week, returns the entry pool with day chips and
+per-entry `solo_lunch_only` warnings; `GET /api/ingredients?q=` for F9),
+`grocery.ts` (`GET /api/grocery-list` auto-creates the active list;
+`POST /api/grocery-list/rebuild` — deliberately not an op, see its file
+header — §8.4 needs offline *reading*, not offline *generation*),
+`ops.ts` (`POST /api/ops` — the single idempotent write path every
+mutation goes through, even though 2A is fully online; see "The op-log
+contract" below). All wired into the existing `index.ts` `/api/*` block —
+same Worker, no new deploy target, per D-22.
+
+**Frontend** (`src/`): four-tab bottom nav (Home · Recipes · Plan ·
+Grocery — Pantry withheld until it has a screen, Phase 3, same "no
+dead-end tab" call Phase 1 made); `Home` (pool by slot, Tonight callout,
+freezer strip, grocery count); `Plan` (all four slots, tap-to-assign day
+chips — see "Cut from scope" below for why not drag-and-drop); `Grocery`
+(store/aisle groups, specialty badge, shop-mode store filter, collapsed
+staples section, bought/skip-have-it/skip-substituting/skip-not-needed
+with undo, complete trip, who's-shopping picker); `WhySheet` (§6.5.1,
+scoped to the current plan only — the actual Notion fix); `QuickAdd` (F9,
+search-and-add only, see cuts below); `AddToPlanSheet` on `RecipeDetail`
+(§6.3's missing action, back now that a plan exists) with the §6.7
+required-and-out-of-stock-component follow-up prompt (added
+`inStock` to `RecipeComponentView`/the recipes API to drive it).
+
+### The real bug — found in this phase's own verification, not by review
+
+`reconcileGroceryItems`'s existing→computed matching used
+`lineIdentityKey(ingredientId, displayName, unit)` with no way to tell
+apart two *legitimately different* lines that happen to share an
+ingredient and a null unit:
+
+1. A meal-driven "needed" line and an Auto-Trigger staple line for the
+   *same* ingredient (both render `unit: null` when unparsed) collided —
+   the second one built silently overwrote the first in the matching
+   `Map`, orphaning the other existing row, which then got deleted as
+   "no longer matches" on the very next rebuild. Real household impact:
+   Bacon, Chicken Breast, Lemon, Cabbage, Green Onion, Yeast and others
+   vanished from a real generated list after one rebuild cycle — exactly
+   the "list you stop trusting" failure G2 exists to prevent.
+2. The same collision existed between the `'unparsed'` bucket (amount
+   couldn't be parsed) and the `'unit:none'` bucket (a real bare-number
+   amount with no unit, e.g. "2 onions") — both also emit `unit: null`.
+
+Caught by generating a real list, buying/skipping real items, rebuilding,
+and noticing the needed count dropped where it shouldn't have — not
+something a code read would have surfaced, since the pure functions are
+individually correct; the bug is only visible when two specific line
+*kinds* collide on identity. Root-caused by instrumenting the live
+Worker (`console.log` in `applyReconciliation`, inspected via
+`preview_logs`) and cross-checking against direct D1 queries, then
+reproduced deterministically in a vitest test before trusting the fix.
+
+**Fix:** `lineIdentityKey` now takes `kind: 'meal' | 'staple'` and
+`hasAmount: boolean`, both required to be correct at every call site
+(`generate.ts`'s `reconcileGroceryItems`, keyed off `source` and
+`amountTotal !== null` for both existing rows and computed lines).
+`ExistingGroceryItem` gained an `amountTotal` field it didn't need before,
+specifically to make this disambiguation possible. Two regression tests
+added (`aggregate.test.ts`, `generate.test.ts`) reproducing each collision
+exactly; re-verified with three consecutive live rebuilds against real
+plan data (26 total lines, stable) before trusting it again.
+**Worth internalizing for any future line-identity work:** a line's
+*kind*, not just its content, is part of its identity — this class of bug
+will recur if a future line type (e.g. a Phase 3 recommender suggestion)
+reuses `ingredient_id`+`unit` as a key without adding a discriminator.
+
+### The op-log contract (2B needs this)
+
+`POST /api/ops` takes `{ ops: [{ opId, type, payload, clientTs }] }`. Each
+op: fast pre-check (`SELECT 1 FROM sync_ops WHERE op_id = ?`), then one
+`db.batch()` containing the `sync_ops` insert *and* the op's effects — a
+duplicate `op_id` hits the primary key, the whole batch rolls back
+(D1 batches are transactional), reported as `applied: true` either way.
+Per-item LWW is plain SQL: every mutating `UPDATE` carries
+`WHERE ... AND updated_at <= ?clientTs` — a stale write matches zero rows
+and is silently a no-op, still reported as applied. **2B's queue just
+needs to call this same endpoint with the same `opId`/`clientTs`
+contract** — nothing server-side should need to change. `pantry_state` has
+no `updated_at` (deliberately — pantry edits are low-frequency, online,
+settings-page actions, not part of the offline shopping trip 2B
+protects); its op applies unconditionally, last-write-wins by arrival
+order. If 2B ever needs offline pantry edits, that's a schema gap to
+close first, not a queue-layer problem.
+
+### Explicitly deferred / cut from scope (flagged, not forgotten)
+
+- **Real `lg`+ drag-and-drop on Plan** — cut first, as flagged in the plan
+  as the thing to cut if the session ran long, which it did. Tap-to-assign
+  day chips work at every breakpoint; a real drag interaction is a
+  follow-up, not a gap in functionality.
+- **Quick-add inline ingredient creation** (a genuinely-unknown item) —
+  search-and-add against the 389-row master ships; creating a brand-new
+  ingredient row from Quick Add does not.
+- **`grocery.set_amount` op exists server-side with no UI wired to it** —
+  manual amount editing on a grocery line has no affordance yet; the op
+  was built ahead of the UI per the plan's op-type list, ready for a
+  follow-up.
+- **`recipes.times_cooked`/`last_planned_at`** — deliberately NOT bumped
+  by `plan.set_status → cooked` for a regular meal. §6.6's "non-staple
+  ingredients decrement toward out_of_stock" needs a pantry *quantity*
+  model this schema doesn't have (`pantry_state.status` is a 3-value enum,
+  not a count) — not implemented rather than faked. Component-made *is*
+  wired (`component_stock.in_stock`/`made_at`/`expires_at`), since that
+  has a real schema field and no ambiguity.
+- **F11 store-routing learning** — still P2/deferred per the PRD; 2A's
+  `routing.ts` is the hand-authored placeholder, unchanged in kind from
+  what the plan always said this phase would ship.
+- **`ingredients.substitutes[]`** — still empty except for the two rows
+  this session's own browser testing populated (Bell Pepper ⇄ Red Pepper
+  Flake, logged via a real skip-substituting action). The mechanism is
+  proven live, not just unit-tested; it fills in from real shopping
+  decisions from here, same as §6.5.2 describes.
+- **Staples (§6.5 step 4)** ship as a separate collapsed section (251 of
+  389 ingredients), not interleaved into the aisles — the literal spec
+  would have drowned the ~24 meal-driven lines. §6.6's real trigger ("not
+  purchased in 3× its frequency window") needs purchase history that
+  doesn't exist yet; revisit once a few real trips have run.
+- **Deployed live**, confirmed with Sebastian first (`npm run deploy`,
+  version `42ddce66-b777-4859-8d70-a221b16288ba`). Smoke-tested post-deploy:
+  `/health` OK, `/` 200, `GET /api/plan` correctly 401s with no session.
+  Remote `meal_plans`/`grocery_items`/`sync_ops` confirmed empty right
+  after deploy — every rebuild/bought/skip/substitute exercised during
+  this phase's verification ran against **local** D1 only
+  (`wrangler dev --local`), never remote, so the real household's first
+  plan starts genuinely fresh, not seeded with test data.
+- **`.claude/launch.json`** gained a second entry (`wrangler-api-2a`,
+  port 8790) purely so this session's Browser-pane verification didn't
+  collide with another session's server already on 8787 — harmless to
+  keep, not part of the app itself.
+
+### What Phase 2B needs to know
+
+- The op-log contract above — build the offline queue as a thin wrapper
+  around the *same* `POST /api/ops` shape, replaying persisted
+  `{opId, type, payload, clientTs}` records on reconnect.
+- §8.4's cached set (grocery list, `grocery_item_sources`, this week's
+  planned recipes + steps, thumbnails only, ingredient master) still needs
+  the actual service worker + IndexedDB cache — nothing from 2A does this
+  yet; the app is fully online-only today.
+- `pantry_state` has no `updated_at` — see the op-log contract note; if
+  offline pantry edits are ever needed, that gap has to close first.
+- Recipe/plan/grocery-item ids are still not stable across `db:load`
+  reruns (unchanged from Phase 1) — now doubly true, since `db:load`'s new
+  guard means a rerun after real plan data exists requires `--force` and
+  explicit acknowledgment that plan/grocery history will be discarded.
+- The real bug section above is worth a skim before writing any new code
+  that keys grocery/plan lines by content — the lesson (a line's *kind* is
+  part of its identity) will recur.
+
+## Phase 2B — Offline (2026-08-08)
+
+Closes out Phase 2's roadmap row: service worker, IndexedDB read-through
+cache, the offline write queue, a pending-changes indicator, and install
+onboarding with browser-tab-mode detection. Plan reviewed and approved with
+Sebastian before writing code (`C:\Users\smoro\.claude\plans\inherited-
+crunching-unicorn.md`) — five ambiguities the plan doc flagged were resolved
+there: read-through cache model (confirmed), always-queue over fallback-queue
+(per Sebastian's lean), a persistent-not-blocking install banner (per his
+proposal), a global pending count with a terminal `failed` state for genuine
+rejections, and excluding `pantry.set_status` from the offline queue entirely
+(confirmed — nothing calls it yet either way).
+
+### Dependencies added (flagged and approved in the plan)
+
+- **`vite-plugin-pwa`** (`injectManifest` strategy) — we author
+  `src/sw.ts`; the plugin only injects the content-hashed precache manifest
+  and owns the install/activate/update lifecycle. Chosen over hand-rolling
+  specifically because that lifecycle is where a subtle bug (stale bundle
+  stuck forever, orphaned caches blowing the 50MB budget) would be
+  catastrophic for a P0 requirement — see the plan doc for the fuller
+  reasoning.
+- **`fake-indexeddb`** (devDependency) — jsdom has no IndexedDB; this is
+  the standard Vitest polyfill, loaded once in `src/test-setup.ts`. No
+  runtime footprint.
+
+### Shipped
+
+**IndexedDB layer** (`src/lib/offline/idb.ts`, `cache.ts`) — one database
+(`cooking-app-offline`), three stores: whole-document `cache` (`plan`,
+`grocery-list`, `ingredients-master`), `recipeCache` (per-recipe detail,
+keyed by slug), `outbox` (queued ops). Hand-rolled promise wrapper around
+raw IndexedDB, not a library — matches the project's existing zero-dep
+calls (the router, the PNG icon encoder) and this scope is mechanical
+enough not to need one.
+
+**Read-through cache** (`src/lib/api.ts`) — `fetchPlan`/`fetchGroceryList`/
+`fetchIngredientMaster`/`fetchRecipeDetail` try network first, write-through
+to the cache on success, fall back to the cache on any failure (rethrowing
+only if there's no cached copy at all, or if it's a real 401 — an
+`UnauthorizedError` is never masked by a stale cache). `fetchPlan`'s success
+path fires `warmPlanRelatedCache` (fire-and-forget): prefetches each
+planned entry's full recipe detail and prunes `recipeCache` down to exactly
+this week's slugs, and warms/prunes `thumbs-v1` (Cache Storage) down to
+exactly this week's thumb URLs — both enforce §8.4's "not cached: the full
+library" by construction, not by convention.
+
+**Backend additions** (§8.4 named two things nothing actually returned yet):
+`GET /api/ingredients/all` (`workers/api/src/routes/plans.ts`'s
+`getAllIngredients`) — the full ~389-row master; `searchIngredients` alone
+(3-char minimum, 20-row cap) can't serve "cache the ingredient master."
+`GroceryItem.pantryStatus` — `workers/api/src/routes/grocery.ts`'s
+`getGroceryList` now returns the `pantry_state` status it was already
+querying server-side to compute the list, satisfying "pantry state for
+anything on the list" with no new query.
+
+**The write queue** (`src/lib/offline/queue.ts`) — `submitOp` (`api.ts`)
+now delegates to `enqueueOp`: writes durably to `outbox`, applies an
+optimistic patch to the cached Plan/GroceryList doc
+(`src/lib/offline/optimistic.ts` — pure functions, colocated tests, same
+style as `grocery/aggregate.ts`), then awaits the flush attempt for up to
+1.5s before resolving (see "The real bugs" below for why that await
+matters). `flushQueue` POSTs the whole pending outbox as one batch to the
+existing `/api/ops`, sorted by `createdAt` — per-op `applied: true` clears
+the outbox row; `applied: false` (a genuine rejection — unknown op type or
+a thrown handler error, which the endpoint already distinguishes from a
+stale-LWW no-op) moves it to a terminal `failed` state and stops retrying
+it; a network-level throw leaves everything `pending`, safe to retry since
+`/api/ops` is idempotent per `opId`. `reconcileAfterFlush` fires one real
+`fetchPlan`+`fetchGroceryList` once the outbox drains from non-empty to
+empty — the "signal restored" moment that catches up anything the
+optimistic patch couldn't reflect (pantry writes, `substitutes[]` logging,
+component stock/freezer effects, real server ids for anything added via
+`grocery.add_manual` while offline). `pantry.set_status` bypasses the queue
+entirely (`ONLINE_ONLY_OPS`) and fails fast if offline — confirmed nothing
+calls it yet. A 20s backstop timer (only while the outbox is non-empty,
+`.unref()`'d so it can't wedge a test process) covers iOS's known-flaky
+`online` event; a module-load check also flushes immediately if the app
+starts up already-online with a leftover pending op from a previous
+session — found necessary live, see below.
+
+**Pending indicator** (`src/components/PendingChangesIndicator.tsx`) —
+global, not per-page; renders nothing at all when the outbox is empty.
+Quiet "N changes pending" pill; switches to a warning "N need(s) attention"
+state when any op is `failed`, tap opens a small list with the op's plain-
+English label, its error, and a manual Discard.
+
+**Install onboarding** (`src/lib/offline/install-prompt.ts`,
+`src/components/InstallBanner.tsx`) — persistent-but-not-blocking banner
+whenever `!isStandalone()` (`display-mode: standalone` + iOS's
+`navigator.standalone`), matching Sebastian's own proposal over a hard
+modal (iOS has no reliable same-session install confirmation; a true block
+risks locking Maizah out of the app at the store). Android/Chrome gets a
+real "Install" button via the captured `beforeinstallprompt`; iOS gets
+manual Share → Add to Home Screen instructions (no programmatic trigger
+exists). Dismiss persists one day (`localStorage`), not forever.
+
+**Service worker** (`src/sw.ts`, `vite-plugin-pwa`'s `injectManifest`
+strategy, registered from `src/main.tsx` via `register-sw.ts`) — precaches
+the app shell (JS/CSS/HTML/icons) so the installed PWA boots with zero
+network; a `NavigationRoute` fallback to the precached shell for any
+non-precached route (see "The real bugs" below — this was missing at
+first); a read-through fetch handler for `/images/*/thumb` only
+(network-first, falling back to the app-managed `thumbs-v1` cache) — the
+SW never writes to that cache itself, only `src/lib/offline/images.ts`
+does, which is what keeps it bounded to planned-recipe thumbs rather than
+every thumbnail anyone's ever scrolled past. `sw.ts` needed its own
+`tsconfig.sw.json` (`lib: ["WebWorker"]`) since it can't share a
+compilation with the DOM-typed rest of `src/` — both declare a conflicting
+global `self`.
+
+### The real bugs — found live, not in review
+
+Same pattern as Phase 2A's own "the real bug" section: caught by actually
+using the app through the Browser pane (stopping/restarting the local
+Worker to simulate airplane mode, since devtools network-throttling isn't
+exposed through this session's tooling), not by reading the code.
+
+1. **A race between the optimistic patch and the component's own refetch,
+   online.** Every write ends in `await submitOp(...); if (ok) onChanged()`,
+   where `onChanged` refetches over the network. With `enqueueOp` originally
+   resolving the instant the op was queued (true fire-and-forget), that
+   refetch could — and, live, did — land *before* the still-in-flight
+   `POST /api/ops` finished, overwriting the just-applied optimistic patch
+   with pre-write server state. Checking off "Chicken Breast" visibly did
+   nothing. **Fix:** `enqueueOp` now awaits the flush attempt for up to
+   1.5s before resolving, so the common (fast, online) case only resolves
+   once the write is durable — closing the race outright rather than
+   relying on a later correction.
+2. **Nothing told an already-mounted page when the cache changed for a
+   reason it didn't cause.** Even after fix #1, a background
+   `reconcileAfterFlush` (or another screen's write) landing the *correct*
+   state in the cache had no way to reach a page whose own `load()` had
+   already run. `cache.ts` gained `subscribeCacheChanged` — `setCachedPlan`/
+   `setCachedGroceryList` now notify on every write — and `Home.tsx`/
+   `Plan.tsx`/`Grocery.tsx` each subscribe, reading straight from the cache
+   (not calling their own network `load()` again, which would re-trigger
+   its own write-through and loop forever).
+3. **The service worker had no SPA navigation fallback.** `precacheAndRoute`
+   alone only serves exact matches (plus `/`, via its directory-index
+   default) — a full-page load of `/grocery` while the server was
+   genuinely unreachable had nothing to catch it and failed outright, never
+   reaching React at all. Wrangler's `not_found_handling:
+   "single-page-application"` does this same job online; `sw.ts` needed the
+   equivalent (`NavigationRoute` → the precached `index.html`) for offline.
+4. **`checkSession` had no offline fallback at all.** A network failure
+   rejected uncaught, `App.tsx`'s `authState` never left `'checking'`, and
+   a fully offline reload hung on a permanently blank screen — the exact
+   opposite of the point of installing the app. Since the session cookie is
+   HttpOnly (`workers/api/auth.ts`), the client can never verify it locally
+   either way; `checkSession` now treats a network failure as "authenticated
+   if there's a previously-synced cache," trusting local history instead of
+   demanding a passcode the server isn't reachable to check.
+
+Verified after each fix, live: stopped the local Worker entirely (not
+devtools throttling — see below), reloaded straight into `/grocery` from
+cold with zero network, confirmed the cached list rendered with correct
+prior state; checked off/skipped/skip-with-have-it two items offline,
+confirmed instant optimistic UI and an accurate "2 changes pending";
+restarted the Worker with no further action taken, confirmed the queue
+auto-flushed to zero and `pantry_state`/`grocery_items` in D1 matched
+exactly (`Lemon` → bought, `Mozzarella` → skipped/have_it, pantry →
+`in_stock`) — including the server-side side effects (`pantry_state`), not
+just the queued op landing. Also seeded and verified the terminal `failed`
+state end-to-end (indicator → detail list → Discard → cleared).
+
+### Explicitly deferred / cut from scope (flagged, not forgotten)
+
+- **`plan.add_entry` is not optimistically applied offline** — it needs
+  recipe display data (title/slug/image/cook time) that isn't available
+  offline (adding a *new* meal means browsing the library first, which
+  §8.4 explicitly excludes from the cache). The op still queues durably and
+  applies for real once online; the Plan screen just won't show it locally
+  until then. Documented in `optimistic.ts`'s header, not silently missing.
+- **Freezer-strip thumbnails aren't warmed offline** — only planned-recipe
+  (`meal_plan_entries`) thumbs are, per §8.4's literal wording ("thumbnail
+  hero images for planned recipes only"). A freezer item's name still
+  renders offline from the cached plan; its image doesn't.
+  `grocery.set_amount` still has no UI (unchanged gap from 2A) so there was
+  nothing to verify offline for it beyond the unit-tested optimistic patch.
+- **Live Browser-pane coverage was grocery ops only** (bought, skip-have-it,
+  the failed-state UI) — the highest-value, most complex path
+  (`grocery.set_status`'s multiple branches) and the one the acceptance
+  test cares most about. `plan.move_entry`/`remove_entry`/`set_status` and
+  `grocery.add_manual`/`complete_trip` share the exact same
+  enqueue/flush/optimistic-patch machinery, already exercised by
+  `optimistic.test.ts`/`queue.test.ts`, but weren't separately clicked
+  through live — worth a quick pass if a future session touches that code.
+- **No devtools network throttling this session** — the Browser pane's
+  network-conditions API isn't exposed through this session's tooling
+  (same limitation Phase 1 flagged for screenshots/click compositing, still
+  true here for the pane generally). Simulated offline by stopping/starting
+  the local Worker entirely instead, which is a *stronger* test in one way
+  (proves the app survives the server being genuinely unreachable, not
+  just slow) but doesn't prove iOS-specific behavior (Safari's storage
+  eviction timer, real backgrounding mid-trip, `navigator.onLine`
+  reliability) — none of that is provable from a desktop browser regardless
+  of tooling.
+- **`.claude/launch.json`** gained a third entry (`wrangler-api-2b`, port
+  8791), same reasoning as 2A's own addition — this session's verification
+  needed a port another concurrent session wasn't already using. Harmless,
+  not part of the app.
+
+### What Phase 3 needs to know
+
+- The three real bugs above are worth a skim before adding any new
+  screen that writes through `submitOp` and reads via `fetchX` — the
+  pattern (optimistic patch → cache → `subscribeCacheChanged` →
+  re-render) is now the load-bearing contract, not just `fetchX`'s
+  return value.
+- `pantry_state` still has no `updated_at` and `pantry.set_status` is still
+  excluded from the offline queue — if Phase 3's pantry screen needs
+  offline edits, that schema gap has to close first (unchanged from 2A's
+  note).
+- Recipe/plan/grocery-item ids are still not stable across `db:load`
+  reruns — `pruneRecipeCache`/`warmThumbCache` key off `slug`/image URL,
+  not raw ids, specifically to survive a rerun without going stale, but
+  any new offline-cached data Phase 3 adds should follow the same rule.
+- `IngredientMasterItem`/`fetchIngredientMaster` (`src/lib/api.ts`) is the
+  first place ingredient `substitutes[]` reaches the client in bulk — worth
+  reusing rather than re-deriving if a future screen needs it.
+
+### Manual acceptance checklist — run this on the real phones
+
+This is §8.4's actual, non-negotiable exit criterion for Phase 2, and it
+needs two real phones in real airplane mode — nothing in this session's
+verification substitutes for it. **Phase 2 isn't complete until this
+passes.**
+
+1. **Install first, on both phones.** Add to Home Screen (Safari share
+   sheet on iOS; the in-app "Install" button, or the Chrome menu, on
+   Android). Confirm both launch chrome-free from the home screen icon, not
+   as a browser tab — the InstallBanner should be gone on each.
+2. **Sync once, online.** Open the app on both, let the grocery list and
+   this week's plan load fully (a few seconds is enough — this is what
+   populates the offline cache).
+3. **Airplane mode, both phones.** Confirm truly no signal (not just Wi-Fi
+   off — cellular data off too).
+4. **Force-quit and relaunch the app on both, still in airplane mode.**
+   This is the part a warm reload can't prove — confirms the installed
+   shell survives a cold start with zero network, not just an already-open
+   tab.
+5. **Full mock shopping trip, split across both phones:**
+   - Check off several items as bought on phone A.
+   - Skip at least one item as "already have it" and one as "substituting"
+     (pick a real substitute) on phone B.
+   - Quick-add one item that wasn't on the list, on either phone.
+   - Confirm the pending indicator shows an accurate, non-zero count on
+     each phone throughout — never a spinner, never stuck at 0 while
+     actions are still unsent.
+   - Complete the trip (the "Complete trip" button) on phone A.
+6. **Restore signal on both.** Don't tap anything — just wait.
+7. **Confirm both phones' pending indicators drain to zero on their own**,
+   within roughly 30 seconds (the backstop timer's interval), with no
+   manual refresh.
+8. **Confirm server state matches exactly** — either phone's grocery list
+   after reconnecting should show every action from step 5, correctly
+   attributed (bought vs. each skip reason vs. the manual add), and the
+   trip marked complete. A direct D1 check
+   (`npx wrangler d1 execute cooking-app-db --remote --config
+   workers/api/wrangler.jsonc --command "SELECT ..."`) against
+   `grocery_items`/`sync_ops` is the authoritative check, not just what the
+   UI shows.
+9. **Nothing lost.** Cross-check the full list of actions taken in step 5
+   against what actually landed — this is the test's real point. A
+   dropped write is a failure even if everything else above passed.

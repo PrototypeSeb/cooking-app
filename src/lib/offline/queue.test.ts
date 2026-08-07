@@ -1,0 +1,204 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+// Every test gets a fresh module registry AND a fresh, uniquely-named fake-
+// indexeddb database — queue.ts intentionally keeps module-level state (the
+// in-flight flush guard, the backstop timer, the registered reconciler,
+// status listeners), exactly what production wants (one queue, one timer,
+// for the whole app lifetime) but wrong to share across tests. A unique DB
+// name per test sidesteps needing to close/delete a shared database between
+// tests (deleteDatabase blocks on any still-open connection, which is easy
+// to leak accidentally and hang a test on).
+let testDbCounter = 0
+
+async function setup() {
+  vi.resetModules()
+  const idb = await import('./idb')
+  idb._setDbNameForTests(`test-db-${++testDbCounter}`)
+  const cache = await import('./cache')
+  const queue = await import('./queue')
+  return { idb, cache, queue }
+}
+
+function jsonResponse(body: unknown, ok = true): Response {
+  return { ok, json: async () => body } as Response
+}
+
+function offlineFetch() {
+  return vi.fn(() => Promise.reject(new Error('offline')))
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+describe('enqueueOp', () => {
+  it('queues durably and returns true even when the network is unreachable', async () => {
+    const { queue } = await setup()
+    vi.stubGlobal('fetch', offlineFetch())
+
+    const ok = await queue.enqueueOp('grocery.set_status', { itemId: 1, status: 'bought' })
+
+    expect(ok).toBe(true)
+    expect((await queue.getQueueStatus()).pendingCount).toBe(1)
+  })
+
+  it('patches the cached grocery list immediately, so an offline refetch shows the change', async () => {
+    const { cache, queue } = await setup()
+    await cache.setCachedGroceryList({
+      listId: 1,
+      planId: 1,
+      completedAt: null,
+      items: [
+        {
+          id: 1,
+          ingredientId: 10,
+          name: 'Bacon',
+          amountTotal: 1,
+          unit: 'lb',
+          source: 'from_meal',
+          store: 'Food Lion',
+          aisle: 'Meat',
+          isSpecialtyStore: false,
+          status: 'needed',
+          skipReason: null,
+          substitutedIngredientName: null,
+          pantryStatus: null,
+          sources: [],
+        },
+      ],
+      staples: [],
+    })
+    vi.stubGlobal('fetch', offlineFetch())
+
+    await queue.enqueueOp('grocery.set_status', { itemId: 1, status: 'bought' })
+
+    const list = await cache.getCachedGroceryList()
+    expect(list?.items[0].status).toBe('bought')
+  })
+
+  it('rejects pantry.set_status while offline instead of queuing it without LWW protection', async () => {
+    const { queue } = await setup()
+    Object.defineProperty(navigator, 'onLine', { value: false, configurable: true })
+
+    const ok = await queue.enqueueOp('pantry.set_status', { ingredientId: 1, status: 'in_stock' })
+
+    expect(ok).toBe(false)
+    expect((await queue.getQueueStatus()).pendingCount).toBe(0)
+    Object.defineProperty(navigator, 'onLine', { value: true, configurable: true })
+  })
+})
+
+describe('flushQueue', () => {
+  it('removes an op from the outbox once the server reports it applied', async () => {
+    const { idb, queue } = await setup()
+    vi.stubGlobal('fetch', offlineFetch())
+    await queue.enqueueOp('grocery.set_status', { itemId: 1, status: 'bought' })
+
+    // opId is generated internally by enqueueOp — read it back from the
+    // outbox so the mocked response can address the real op.
+    const all = await idb.idbGetAll<{ opId: string }>(idb.STORE_OUTBOX)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.resolve(jsonResponse({ results: [{ opId: all[0].opId, applied: true }] }))),
+    )
+
+    await queue.flushQueue()
+
+    expect((await queue.getQueueStatus()).pendingCount).toBe(0)
+  })
+
+  it('moves a genuinely rejected op to failed and stops retrying it', async () => {
+    const { idb, queue } = await setup()
+    vi.stubGlobal('fetch', offlineFetch())
+    await queue.enqueueOp('grocery.set_status', { itemId: 1, status: 'bought' })
+
+    const all = await idb.idbGetAll<{ opId: string }>(idb.STORE_OUTBOX)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.resolve(jsonResponse({ results: [{ opId: all[0].opId, applied: false, error: 'Unknown op type' }] }))),
+    )
+
+    await queue.flushQueue()
+
+    const status = await queue.getQueueStatus()
+    expect(status.pendingCount).toBe(0)
+    expect(status.failed).toHaveLength(1)
+    expect(status.failed[0].lastError).toBe('Unknown op type')
+  })
+
+  it('discardFailedOp removes a failed op for good', async () => {
+    const { idb, queue } = await setup()
+    vi.stubGlobal('fetch', offlineFetch())
+    await queue.enqueueOp('grocery.set_status', { itemId: 1, status: 'bought' })
+    const all = await idb.idbGetAll<{ opId: string }>(idb.STORE_OUTBOX)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.resolve(jsonResponse({ results: [{ opId: all[0].opId, applied: false, error: 'boom' }] }))),
+    )
+    await queue.flushQueue()
+    const { failed } = await queue.getQueueStatus()
+
+    await queue.discardFailedOp(failed[0].opId)
+
+    expect((await queue.getQueueStatus()).failed).toHaveLength(0)
+  })
+
+  it('leaves everything pending on a network throw, safe to retry (idempotent)', async () => {
+    const { queue } = await setup()
+    vi.stubGlobal('fetch', offlineFetch())
+    await queue.enqueueOp('grocery.set_status', { itemId: 1, status: 'bought' })
+
+    await queue.flushQueue()
+
+    expect((await queue.getQueueStatus()).pendingCount).toBe(1)
+  })
+
+  it('calls the registered reconciler once the outbox drains from non-empty to empty', async () => {
+    const { idb, queue } = await setup()
+    const reconcile = vi.fn(() => Promise.resolve())
+    queue.setReconciler(reconcile)
+    vi.stubGlobal('fetch', offlineFetch())
+    await queue.enqueueOp('grocery.set_status', { itemId: 1, status: 'bought' })
+    const all = await idb.idbGetAll<{ opId: string }>(idb.STORE_OUTBOX)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.resolve(jsonResponse({ results: [{ opId: all[0].opId, applied: true }] }))),
+    )
+
+    await queue.flushQueue()
+
+    expect(reconcile).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('startup catch-up', () => {
+  it('flushes an op left over from a previous session as soon as the module loads, if already online', async () => {
+    // Simulates the app being killed mid-trip while offline and relaunched
+    // after signal was already back — nothing else would trigger a flush
+    // in that case (`online` only fires on the transition, not for a page
+    // that loads already-connected).
+    vi.resetModules()
+    const idb = await import('./idb')
+    idb._setDbNameForTests(`test-db-${++testDbCounter}`)
+    await idb.idbPut(idb.STORE_OUTBOX, {
+      opId: 'leftover-1',
+      type: 'grocery.set_status',
+      payload: { itemId: 1, status: 'bought' },
+      clientTs: '2026-08-08T12:00:00.000Z',
+      status: 'pending',
+      attempts: 0,
+      createdAt: '2026-08-08T12:00:00.000Z',
+    })
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.resolve(jsonResponse({ results: [{ opId: 'leftover-1', applied: true }] }))),
+    )
+    const queue = await import('./queue') // module-load side effect should pick up the leftover pending op
+
+    await vi.waitFor(async () => {
+      expect((await queue.getQueueStatus()).pendingCount).toBe(0)
+    })
+  })
+})

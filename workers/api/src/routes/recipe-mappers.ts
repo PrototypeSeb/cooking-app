@@ -156,6 +156,7 @@ export interface RecipeComponentRow {
   title: string
   is_required: number
   hero_image_key: string | null
+  in_stock: number
 }
 
 export interface RecipeComponentView {
@@ -163,6 +164,7 @@ export interface RecipeComponentView {
   title: string
   isRequired: boolean
   heroImageKey: string | null
+  inStock: boolean
 }
 
 export function mapRecipeComponent(row: RecipeComponentRow): RecipeComponentView {
@@ -171,6 +173,7 @@ export function mapRecipeComponent(row: RecipeComponentRow): RecipeComponentView
     title: row.title,
     isRequired: row.is_required === 1,
     heroImageKey: row.hero_image_key,
+    inStock: row.in_stock === 1,
   }
 }
 

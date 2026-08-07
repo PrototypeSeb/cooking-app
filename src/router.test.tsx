@@ -18,7 +18,19 @@ describe('parsePath', () => {
     expect(parsePath('/recipes')).toEqual({ name: 'library' })
   })
 
-  it('falls back to library for an unknown path', () => {
-    expect(parsePath('/something-else')).toEqual({ name: 'library' })
+  it('parses the plan path', () => {
+    expect(parsePath('/plan')).toEqual({ name: 'plan' })
+  })
+
+  it('parses the grocery path', () => {
+    expect(parsePath('/grocery')).toEqual({ name: 'grocery' })
+  })
+
+  it('falls back to home for the home path itself', () => {
+    expect(parsePath('/home')).toEqual({ name: 'home' })
+  })
+
+  it('falls back to home for an unknown path', () => {
+    expect(parsePath('/something-else')).toEqual({ name: 'home' })
   })
 })

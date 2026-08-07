@@ -3,6 +3,7 @@ import { fetchRecipeDetail, imageUrl, UnauthorizedError, type RecipeDetail as Re
 import { formatAmount, scaleAmount } from '../lib/format'
 import { Link } from '../router'
 import { RecipePlaceholderArt } from '../components/RecipePlaceholderArt'
+import { AddToPlanSheet } from '../components/AddToPlanSheet'
 
 function groupIngredients(ingredients: RecipeIngredientView[]): Array<[string | null, RecipeIngredientView[]]> {
   const groups = new Map<string | null, RecipeIngredientView[]>()
@@ -65,6 +66,8 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
   const [recipe, setRecipe] = useState<RecipeDetailType | null | undefined>(undefined)
   const [error, setError] = useState(false)
   const [targetServings, setTargetServings] = useState<number | null>(null)
+  const [addToPlanOpen, setAddToPlanOpen] = useState(false)
+  const [addedConfirmation, setAddedConfirmation] = useState(false)
 
   useEffect(() => {
     setRecipe(undefined)
@@ -142,6 +145,17 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
             </p>
           )}
         </header>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setAddToPlanOpen(true)}
+            className="rounded-lg bg-accent-600 px-4 py-2 text-sm font-medium text-white hover:bg-accent-700"
+          >
+            Add to plan
+          </button>
+          {addedConfirmation && <span className="text-sm text-accent-700">Added ✓</span>}
+        </div>
 
         {recipe.components.length > 0 && (
           <section className="flex flex-col gap-2">
@@ -230,6 +244,20 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
           </>
         )}
       </div>
+
+      {addToPlanOpen && (
+        <AddToPlanSheet
+          recipeId={recipe.id}
+          mealType={recipe.mealType}
+          components={recipe.components}
+          onClose={() => setAddToPlanOpen(false)}
+          onAdded={() => {
+            setAddToPlanOpen(false)
+            setAddedConfirmation(true)
+            setTimeout(() => setAddedConfirmation(false), 3000)
+          }}
+        />
+      )}
     </article>
   )
 }

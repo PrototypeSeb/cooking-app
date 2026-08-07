@@ -67,7 +67,8 @@ export async function getRecipeDetail(db: D1Database, slug: string): Promise<Res
     db
       .prepare(
         `SELECT c.slug, c.title, rc.is_required,
-                (SELECT r2_key FROM images WHERE recipe_id = c.id AND is_hero = 1 LIMIT 1) AS hero_image_key
+                (SELECT r2_key FROM images WHERE recipe_id = c.id AND is_hero = 1 LIMIT 1) AS hero_image_key,
+                COALESCE((SELECT in_stock FROM component_stock WHERE recipe_id = c.id), 0) AS in_stock
            FROM recipe_components rc JOIN recipes c ON c.id = rc.component_recipe_id
           WHERE rc.recipe_id = ?;`,
       )

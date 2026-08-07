@@ -2,7 +2,17 @@
  * Typed fetch wrappers for the Worker API (workers/api/src/routes/*).
  * Same-origin, cookie-based session — no base URL, no auth header
  * plumbing (see workers/api/src/auth.ts for why).
+ *
+ * Phase 2B (§8.4): `fetchPlan`/`fetchGroceryList`/`fetchIngredientMaster`/
+ * `fetchRecipeDetail` are read-through caches — network first, write-through
+ * to IndexedDB (src/lib/offline/cache.ts) on success, fall back to whatever
+ * was last cached on any network failure. `submitOp` delegates to
+ * src/lib/offline/queue.ts's `enqueueOp` (same `Promise<boolean>` contract
+ * as before — no call-site changes anywhere in src/).
  */
+import { getCachedGroceryList, getCachedIngredientMaster, getCachedPlan, getCachedRecipe, hasCachedSessionData, pruneRecipeCache, setCachedGroceryList, setCachedIngredientMaster, setCachedPlan, setCachedRecipe } from './offline/cache'
+import { pruneThumbCache, warmThumbCache } from './offline/images'
+import { enqueueOp, setReconciler } from './offline/queue'
 
 export interface RecipeSummary {
   id: number
@@ -47,6 +57,7 @@ export interface RecipeComponentView {
   title: string
   isRequired: boolean
   heroImageKey: string | null
+  inStock: boolean
 }
 
 export interface RecipeDetail extends RecipeSummary {
@@ -71,11 +82,25 @@ async function apiFetch(input: string, init?: RequestInit): Promise<Response> {
   return res
 }
 
+/**
+ * Phase 2B finding, live (see docs/PROGRESS.md): this had no offline
+ * fallback at all — a network failure rejected uncaught, App.tsx's
+ * `authState` never left 'checking', and a fully offline reload hung on a
+ * blank screen forever. That's the opposite of §8.4's point: the whole
+ * reason to install the app is to survive exactly that reload. The session
+ * cookie is HttpOnly, so there's no way to check it locally — offline, this
+ * now trusts a previously-synced cache instead of demanding a passcode the
+ * server isn't reachable to verify anyway.
+ */
 export async function checkSession(): Promise<boolean> {
-  const res = await fetch('/api/session')
-  if (!res.ok) return false
-  const body = (await res.json()) as { authenticated: boolean }
-  return body.authenticated
+  try {
+    const res = await fetch('/api/session')
+    if (!res.ok) return false
+    const body = (await res.json()) as { authenticated: boolean }
+    return body.authenticated
+  } catch {
+    return hasCachedSessionData()
+  }
 }
 
 export async function submitPasscode(passcode: string): Promise<boolean> {
@@ -94,13 +119,246 @@ export async function fetchRecipes(): Promise<RecipeSummary[]> {
 }
 
 export async function fetchRecipeDetail(slug: string): Promise<RecipeDetail | null> {
-  const res = await apiFetch(`/api/recipes/${encodeURIComponent(slug)}`)
-  if (res.status === 404) return null
-  if (!res.ok) throw new Error(`Failed to load recipe: ${res.status}`)
-  return res.json()
+  try {
+    const res = await apiFetch(`/api/recipes/${encodeURIComponent(slug)}`)
+    if (res.status === 404) return null
+    if (!res.ok) throw new Error(`Failed to load recipe: ${res.status}`)
+    const detail: RecipeDetail = await res.json()
+    void setCachedRecipe(detail)
+    return detail
+  } catch (err) {
+    if (err instanceof UnauthorizedError) throw err
+    // §8.4 only requires THIS WEEK'S planned recipes offline, but caching
+    // whatever was last viewed (any recipe, not just planned ones) costs
+    // nothing extra here — warmPlanRelatedCache's pruneRecipeCache call
+    // below is what actually enforces "not cached: the full library" by
+    // dropping anything not in the current plan on every plan refresh.
+    const cached = await getCachedRecipe(slug)
+    if (cached) return cached
+    throw err
+  }
 }
 
 export function imageUrl(heroImageKey: string, variant: 'thumb' | 'card' | 'full'): string {
   const pageId = heroImageKey.replace(/^recipes\//, '')
   return `/images/${pageId}/${variant}`
 }
+
+// ── Phase 2A: plan, grocery list, ops ──────────────────────────────────
+
+export type Slot = 'breakfast' | 'lunch' | 'dinner' | 'batch_prep'
+export type EntryStatus = 'planned' | 'cooked' | 'skipped'
+
+export interface PlanEntry {
+  id: number
+  recipeId: number
+  recipeSlug: string
+  recipeTitle: string
+  heroImageKey: string | null
+  mealType: string | null
+  cookTimeMinutes: number | null
+  isComponent: boolean
+  assignedDate: string | null
+  slot: Slot
+  status: EntryStatus
+  autoAdded: boolean
+  warnings: string[]
+}
+
+export interface FreezerItem {
+  recipeId: number
+  slug: string
+  title: string
+  expiresAt: string | null
+  heroImageKey: string | null
+}
+
+export interface Plan {
+  planId: number
+  startDate: string
+  entries: PlanEntry[]
+  freezer: FreezerItem[]
+}
+
+/**
+ * §8.4's cached set beyond the plan JSON itself: this week's planned
+ * recipes complete with steps, and thumbnail heroes for them. Fired
+ * fire-and-forget after a successful plan fetch — never blocks the caller,
+ * never surfaces its own errors (a failed prefetch just means that recipe/
+ * thumb won't be available offline, not a reason to fail the plan load).
+ * `pruneRecipeCache`/`pruneThumbCache` are what actually enforce "not
+ * cached: the full library" — anything not in THIS plan gets dropped here,
+ * every time the plan refreshes.
+ */
+async function warmPlanRelatedCache(plan: Plan): Promise<void> {
+  const slugs = plan.entries.map((e) => e.recipeSlug)
+  const thumbUrls = plan.entries.filter((e) => e.heroImageKey).map((e) => imageUrl(e.heroImageKey!, 'thumb'))
+  await Promise.all([
+    pruneRecipeCache(slugs).then(() => Promise.all(slugs.map((slug) => fetchRecipeDetail(slug).catch(() => null)))),
+    pruneThumbCache(thumbUrls).then(() => warmThumbCache(thumbUrls)),
+    fetchIngredientMaster().catch(() => {}),
+  ])
+}
+
+export async function fetchPlan(): Promise<Plan> {
+  try {
+    const res = await apiFetch('/api/plan')
+    if (!res.ok) throw new Error(`Failed to load plan: ${res.status}`)
+    const plan: Plan = await res.json()
+    void setCachedPlan(plan)
+    void warmPlanRelatedCache(plan)
+    return plan
+  } catch (err) {
+    if (err instanceof UnauthorizedError) throw err
+    const cached = await getCachedPlan()
+    if (cached) return cached
+    throw err
+  }
+}
+
+export interface GrocerySourceView {
+  recipeId: number
+  recipeTitle: string
+  recipeSlug: string
+  amount: number | null
+  unit: string | null
+  assignedDate: string | null
+}
+
+export type GroceryItemStatus = 'needed' | 'bought' | 'skipped'
+export type SkipReason = 'have_it' | 'substituting' | 'not_needed'
+
+export type PantryStatus = 'in_stock' | 'out_of_stock' | 'low'
+
+export interface GroceryItem {
+  id: number
+  ingredientId: number | null
+  name: string
+  amountTotal: number | null
+  unit: string | null
+  source: 'from_meal' | 'from_component' | 'manual' | 'staple'
+  store: string | null
+  aisle: string | null
+  isSpecialtyStore: boolean
+  status: GroceryItemStatus
+  skipReason: SkipReason | null
+  substitutedIngredientName: string | null
+  // §8.4: "pantry state for anything on the list" — Phase 2B addition.
+  pantryStatus: PantryStatus | null
+  sources: GrocerySourceView[]
+}
+
+export interface GroceryList {
+  listId: number
+  planId: number
+  completedAt: string | null
+  items: GroceryItem[]
+  staples: GroceryItem[]
+}
+
+export async function fetchGroceryList(): Promise<GroceryList> {
+  try {
+    const res = await apiFetch('/api/grocery-list')
+    if (!res.ok) throw new Error(`Failed to load grocery list: ${res.status}`)
+    const list: GroceryList = await res.json()
+    void setCachedGroceryList(list)
+    return list
+  } catch (err) {
+    if (err instanceof UnauthorizedError) throw err
+    const cached = await getCachedGroceryList()
+    if (cached) return cached
+    throw err
+  }
+}
+
+// Deliberately NOT read-through-cached and NOT queueable offline — §8.4
+// requires offline *reading and checking off*, not offline *generation*
+// (see workers/api/src/routes/grocery.ts's header). Online-only; if it
+// fails there's no meaningful offline fallback for "regenerate the list."
+export async function rebuildGroceryList(): Promise<GroceryList> {
+  const res = await apiFetch('/api/grocery-list/rebuild', { method: 'POST' })
+  if (!res.ok) throw new Error(`Failed to rebuild grocery list: ${res.status}`)
+  const list: GroceryList = await res.json()
+  void setCachedGroceryList(list)
+  return list
+}
+
+export interface IngredientSearchResult {
+  id: number
+  name: string
+  defaultStore: string | null
+  groceryLocation: string[]
+}
+
+export async function searchIngredients(query: string): Promise<IngredientSearchResult[]> {
+  const res = await apiFetch(`/api/ingredients?q=${encodeURIComponent(query)}`)
+  if (!res.ok) throw new Error(`Failed to search ingredients: ${res.status}`)
+  return res.json()
+}
+
+// ── Phase 2B: offline read-through cache ───────────────────────────────
+
+export interface IngredientMasterItem {
+  id: number
+  name: string
+  defaultStore: string | null
+  groceryLocation: string[]
+  substitutes: number[]
+}
+
+/**
+ * §8.4's "ingredient master (names, stores, aisles, substitutes)" — the
+ * full ~389-row table, for offline caching. `searchIngredients` above can't
+ * serve this (3-char minimum, 20-row cap); see workers/api/src/routes/
+ * plans.ts's `getAllIngredients` for why this needed a new endpoint.
+ */
+export async function fetchIngredientMasterFromNetwork(): Promise<IngredientMasterItem[]> {
+  const res = await apiFetch('/api/ingredients/all')
+  if (!res.ok) throw new Error(`Failed to load ingredient master: ${res.status}`)
+  return res.json()
+}
+
+export async function fetchIngredientMaster(): Promise<IngredientMasterItem[]> {
+  try {
+    const items = await fetchIngredientMasterFromNetwork()
+    void setCachedIngredientMaster(items)
+    return items
+  } catch (err) {
+    if (err instanceof UnauthorizedError) throw err
+    const cached = await getCachedIngredientMaster()
+    if (cached) return cached
+    throw err
+  }
+}
+
+// ── Ops — every mutation goes through this single endpoint (Phase 2A's
+// design). Phase 2B: `submitOp` now delegates to src/lib/offline/queue.ts's
+// `enqueueOp` — same `Promise<boolean>` contract (queued successfully, not
+// "server confirmed it"), so no call site anywhere in src/ needed to
+// change. See queue.ts's header for why "queued" can mean "applied
+// immediately" (online) or "durably pending" (offline) without the caller
+// needing to know which.
+
+export type OpType =
+  | 'plan.add_entry'
+  | 'plan.move_entry'
+  | 'plan.remove_entry'
+  | 'plan.set_status'
+  | 'grocery.set_status'
+  | 'grocery.add_manual'
+  | 'grocery.set_amount'
+  | 'grocery.complete_trip'
+  | 'pantry.set_status'
+
+export async function submitOp(type: OpType, payload: Record<string, unknown>): Promise<boolean> {
+  return enqueueOp(type, payload)
+}
+
+// Registered once, at module load — queue.ts can't import fetchPlan/
+// fetchGroceryList directly (it already exports enqueueOp, which this file
+// imports; importing back would be a cycle), so it takes a reconciler
+// callback instead. Fired once the outbox fully drains after being
+// non-empty — see queue.ts's `reconcileAfterFlush` comment.
+setReconciler(async () => {
+  await Promise.allSettled([fetchPlan(), fetchGroceryList()])
+})

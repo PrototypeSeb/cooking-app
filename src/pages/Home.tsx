@@ -1,0 +1,182 @@
+import { useCallback, useEffect, useState } from 'react'
+import { fetchGroceryList, fetchPlan, imageUrl, UnauthorizedError, type FreezerItem, type Plan, type PlanEntry, type Slot } from '../lib/api'
+import { getCachedGroceryList, getCachedPlan, subscribeCacheChanged } from '../lib/offline/cache'
+import { isToday } from '../lib/format'
+import { Link, navigate } from '../router'
+import { PlanEntryCard } from '../components/PlanEntryCard'
+import { QuickAdd } from '../components/QuickAdd'
+
+const SLOT_ORDER: Slot[] = ['dinner', 'breakfast', 'lunch', 'batch_prep']
+const SLOT_LABELS: Record<Slot, string> = { breakfast: 'Breakfasts', lunch: 'Lunches', dinner: "This week's dinners", batch_prep: 'Batch prep' }
+
+function FreezerStrip({ items }: { items: FreezerItem[] }) {
+  if (items.length === 0) {
+    return <p className="text-sm text-neutral-400">Nothing in the freezer or fridge right now.</p>
+  }
+  return (
+    <div className="flex gap-2.5 overflow-x-auto pb-1">
+      {items.map((c) => (
+        <Link
+          key={c.recipeId}
+          to={`/recipes/${c.slug}`}
+          className="flex w-24 shrink-0 flex-col items-center gap-1.5 rounded-lg border border-neutral-200 p-2 text-center"
+        >
+          <div className="h-14 w-14 shrink-0 overflow-hidden rounded-md bg-neutral-100">
+            {c.heroImageKey && <img src={imageUrl(c.heroImageKey, 'thumb')} alt="" className="h-full w-full object-cover" />}
+          </div>
+          <span className="line-clamp-2 text-xs leading-snug text-neutral-700">{c.title}</span>
+        </Link>
+      ))}
+    </div>
+  )
+}
+
+export function Home({ onUnauthorized }: { onUnauthorized: () => void }) {
+  const [plan, setPlan] = useState<Plan | undefined>(undefined)
+  const [neededCount, setNeededCount] = useState<number | null>(null)
+  const [error, setError] = useState(false)
+  const [expanded, setExpanded] = useState<Record<Slot, boolean>>({ dinner: true, breakfast: false, lunch: false, batch_prep: false })
+  const [quickAddOpen, setQuickAddOpen] = useState(false)
+
+  const load = useCallback(() => {
+    Promise.all([fetchPlan(), fetchGroceryList()])
+      .then(([p, g]) => {
+        setPlan(p)
+        setNeededCount(g.items.filter((i) => i.status === 'needed').length)
+      })
+      .catch((err) => {
+        if (err instanceof UnauthorizedError) onUnauthorized()
+        else setError(true)
+      })
+  }, [onUnauthorized])
+
+  useEffect(() => {
+    load()
+    // §8.4 write-queue race, found live during Phase 2B verification (see
+    // docs/PROGRESS.md): a background reconcile (queue.ts, after the
+    // outbox drains) or another screen's write can update the cache after
+    // THIS page's own `load()` already ran and lost the race. Reads
+    // straight from the cache here (not `load()` again, which would
+    // re-trigger its own write-through and loop forever) so a correction
+    // that lands anywhere reaches every mounted page.
+    return subscribeCacheChanged(async (key) => {
+      if (key === 'plan') {
+        const cached = await getCachedPlan()
+        if (cached) setPlan(cached)
+      }
+      if (key === 'grocery-list') {
+        const cached = await getCachedGroceryList()
+        if (cached) setNeededCount(cached.items.filter((i) => i.status === 'needed').length)
+      }
+    })
+  }, [load])
+
+  if (error) {
+    return <p className="p-6 text-center text-sm text-neutral-500">Couldn't load your plan. Check your connection and reload.</p>
+  }
+  if (plan === undefined) {
+    return <p className="p-6 text-center text-sm text-neutral-400">Loading…</p>
+  }
+
+  const tonight = plan.entries.find((e) => isToday(e.assignedDate))
+  const bySlot = new Map<Slot, PlanEntry[]>()
+  for (const entry of plan.entries) {
+    if (!bySlot.has(entry.slot)) bySlot.set(entry.slot, [])
+    bySlot.get(entry.slot)!.push(entry)
+  }
+
+  return (
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 pt-4 pb-24 sm:px-6">
+      <h1 className="text-xl font-medium text-neutral-800">Home</h1>
+
+      {tonight && (
+        <section className="rounded-xl bg-accent-50 p-4">
+          <p className="text-xs font-medium tracking-wide text-accent-700 uppercase">Tonight</p>
+          <Link to={`/recipes/${tonight.recipeSlug}`} className="mt-1 block text-lg font-medium text-neutral-800 hover:underline">
+            {tonight.recipeTitle}
+          </Link>
+        </section>
+      )}
+
+      <Link
+        to="/grocery"
+        className="flex items-center justify-between rounded-xl border border-neutral-200 bg-neutral-0 p-4 hover:border-neutral-300"
+      >
+        <span className="text-sm font-medium text-neutral-700">Grocery list</span>
+        <span className="text-sm text-neutral-500">
+          {neededCount === null ? '…' : neededCount === 0 ? 'All set' : `${neededCount} item${neededCount === 1 ? '' : 's'} needed`}
+        </span>
+      </Link>
+
+      <section className="flex flex-col gap-2">
+        <h2 className="text-sm font-medium text-neutral-700">Freezer &amp; fridge</h2>
+        <FreezerStrip items={plan.freezer} />
+      </section>
+
+      <section className="flex flex-col gap-3">
+        {SLOT_ORDER.map((slot) => {
+          const entries = bySlot.get(slot) ?? []
+          if (entries.length === 0) return null
+          const isExpanded = expanded[slot]
+          return (
+            <div key={slot} className="flex flex-col gap-2">
+              <button
+                type="button"
+                onClick={() => setExpanded((prev) => ({ ...prev, [slot]: !prev[slot] }))}
+                className="flex w-full items-center justify-between text-left"
+              >
+                <h2 className="text-sm font-medium text-neutral-700">
+                  {SLOT_LABELS[slot]} <span className="text-neutral-400">({entries.length})</span>
+                </h2>
+                <span className="text-neutral-400">{isExpanded ? '−' : '+'}</span>
+              </button>
+              {isExpanded && (
+                <div className="flex flex-col gap-2">
+                  {entries.map((entry) => (
+                    <PlanEntryCard key={entry.id} entry={entry} onChanged={load} showSlot={false} />
+                  ))}
+                </div>
+              )}
+            </div>
+          )
+        })}
+        {plan.entries.length === 0 && (
+          <p className="rounded-xl border border-dashed border-neutral-300 p-5 text-center text-sm text-neutral-500">
+            Nothing planned yet.{' '}
+            <Link to="/recipes" className="text-accent-600 hover:underline">
+              Browse recipes
+            </Link>{' '}
+            to start this week's plan.
+          </p>
+        )}
+      </section>
+
+      <section className="flex gap-2">
+        <button
+          type="button"
+          onClick={() => navigate('/recipes')}
+          className="flex-1 rounded-lg border border-neutral-300 bg-neutral-0 px-3 py-2.5 text-sm font-medium text-neutral-700 hover:border-neutral-400"
+        >
+          Add a meal
+        </button>
+        <button
+          type="button"
+          onClick={() => setQuickAddOpen(true)}
+          className="flex-1 rounded-lg border border-neutral-300 bg-neutral-0 px-3 py-2.5 text-sm font-medium text-neutral-700 hover:border-neutral-400"
+        >
+          Quick-add item
+        </button>
+      </section>
+
+      {quickAddOpen && (
+        <QuickAdd
+          onClose={() => setQuickAddOpen(false)}
+          onAdded={() => {
+            setQuickAddOpen(false)
+            load()
+          }}
+        />
+      )}
+    </div>
+  )
+}

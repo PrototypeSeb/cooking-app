@@ -1,0 +1,258 @@
+/**
+ * §6.5 generation logic (steps 1–7) — pure computation, no D1 here. The
+ * D1-wiring layer (routes/grocery.ts) fetches the rows this needs and
+ * writes the result back; this file only decides *what the list should
+ * contain*, which is what makes it unit-testable without a live database
+ * (same split as recipe-mappers.ts / recipes.ts).
+ *
+ * §6.5 steps covered:
+ *   1. Union the ingredients of every planned meal.
+ *   2. Plus the ingredients of every required component not currently in
+ *      stock — D4, resolved automatically.
+ *   3. Minus items whose pantry_state = in_stock, unless manual_override.
+ *   4. Plus Auto-Trigger staples flagged low/out — shipped as a SEPARATE
+ *      collapsed section (see buildStapleLines below), not interleaved
+ *      into the aisles. 252 ingredients are Auto-Trigger and 251 are
+ *      out_of_stock in the real data; interleaving all 251 would drown
+ *      the ~30 meal-driven lines and directly undermine G2 ("Sebastian
+ *      stops double-checking the list"). §6.6's real trigger — "not
+ *      purchased in 3× its frequency window" — needs purchase history
+ *      that doesn't exist yet; this is the honest stand-in until it does.
+ *   5. Plus anything manually added — handled entirely at the ops layer
+ *      (grocery.add_manual), never touched by this file.
+ *   6. Aggregate quantities — aggregate.ts.
+ *   7. Group by store, then aisle — routing.ts, applied here at
+ *      generation time and stored directly on the row (matches the
+ *      schema's own store/aisle columns).
+ */
+import { aggregateContributions, lineIdentityKey, type Contribution, type GrocerySource } from './aggregate'
+import { resolveAisle, resolveStore } from './routing'
+
+// Slot (breakfast/lunch/dinner/batch_prep) doesn't affect what ingredients
+// a planned meal contributes — every slot's ingredients go on the list
+// equally — so it's deliberately not part of this input shape.
+export interface PlannedEntry {
+  recipeId: number
+  assignedDate: string | null
+}
+
+export interface RecipeIngredientRow {
+  recipeId: number
+  ingredientId: number | null
+  displayText: string | null
+  amount: number | null
+  unit: string | null
+}
+
+/** A recipe_components row with is_required = 1 — the ones D4 resolves. */
+export interface RequiredComponentLink {
+  recipeId: number // the meal that requires it
+  componentRecipeId: number
+}
+
+export interface IngredientMeta {
+  id: number
+  defaultStore: string | null
+  groceryLocation: string[]
+  sourcingType: string | null // 'Auto-Trigger' | 'By Exception' | null
+}
+
+export interface PantryEntry {
+  status: 'in_stock' | 'out_of_stock' | 'low'
+  manualOverride: boolean
+}
+
+export interface GenerateInput {
+  /** meal_plan_entries for this plan — caller excludes status='skipped'; 'cooked' still counts (its ingredients were legitimately needed) but is included on purpose, documented here rather than silently assumed. */
+  entries: PlannedEntry[]
+  recipeIngredientsByRecipe: Map<number, RecipeIngredientRow[]>
+  requiredComponentLinks: RequiredComponentLink[]
+  /** recipe ids of components currently in_stock (component_stock.in_stock = 1) */
+  componentInStock: Set<number>
+  ingredientMeta: Map<number, IngredientMeta>
+  pantry: Map<number, PantryEntry>
+}
+
+export interface GeneratedLine {
+  ingredientId: number | null
+  displayName: string | null
+  amountTotal: number | null
+  unit: string | null
+  source: 'from_meal' | 'from_component' | 'staple'
+  store: string
+  aisle: string
+  sources: GrocerySource[] // empty for staple lines — no single recipe to attribute
+}
+
+/** Step 3: excluded when in_stock and not manually overridden onto the list. */
+function isPantryExcluded(ingredientId: number | null, pantry: Map<number, PantryEntry>): boolean {
+  if (ingredientId === null) return false // display-text-only lines have no pantry row — never excluded (§5.3)
+  const entry = pantry.get(ingredientId)
+  if (!entry) return false
+  return entry.status === 'in_stock' && !entry.manualOverride
+}
+
+function ingredientRowsToContributions(
+  rows: RecipeIngredientRow[],
+  source: 'from_meal' | 'from_component',
+  assignedDate: string | null,
+  pantry: Map<number, PantryEntry>,
+): Contribution[] {
+  return rows
+    .filter((row) => !isPantryExcluded(row.ingredientId, pantry))
+    .map((row) => ({
+      recipeId: row.recipeId,
+      source,
+      ingredientId: row.ingredientId,
+      displayName: row.displayText,
+      amount: row.amount,
+      unit: row.unit,
+      assignedDate,
+    }))
+}
+
+function resolveStoreAisle(ingredientId: number | null, ingredientMeta: Map<number, IngredientMeta>): { store: string; aisle: string } {
+  const meta = ingredientId !== null ? ingredientMeta.get(ingredientId) : undefined
+  return {
+    store: resolveStore(meta?.defaultStore ?? null),
+    aisle: resolveAisle(meta?.groceryLocation ?? []),
+  }
+}
+
+/** Steps 1–3, 6, 7 — the meal- and component-driven lines. */
+export function buildMealDrivenLines(input: GenerateInput): GeneratedLine[] {
+  const contributions: Contribution[] = []
+
+  for (const entry of input.entries) {
+    // Step 1: this meal's own ingredients.
+    const ownRows = input.recipeIngredientsByRecipe.get(entry.recipeId) ?? []
+    contributions.push(...ingredientRowsToContributions(ownRows, 'from_meal', entry.assignedDate, input.pantry))
+
+    // Step 2 / D4: required components not currently in stock. The day
+    // chip is carried through from the PARENT meal's assignedDate (§6.5.1
+    // — "the day chip, carried through") even though attribution is to
+    // the component recipe itself, since the component's own ingredient
+    // list is what actually specifies the quantities.
+    const requiredLinks = input.requiredComponentLinks.filter((link) => link.recipeId === entry.recipeId)
+    for (const link of requiredLinks) {
+      if (input.componentInStock.has(link.componentRecipeId)) continue
+      const componentRows = input.recipeIngredientsByRecipe.get(link.componentRecipeId) ?? []
+      contributions.push(
+        ...ingredientRowsToContributions(componentRows, 'from_component', entry.assignedDate, input.pantry),
+      )
+    }
+  }
+
+  // Step 6: aggregate.
+  const aggregated = aggregateContributions(contributions)
+
+  // Step 7: resolve store/aisle per line.
+  return aggregated.map((line) => ({
+    ingredientId: line.ingredientId,
+    displayName: line.displayName,
+    amountTotal: line.amountTotal,
+    unit: line.unit,
+    source: line.source,
+    ...resolveStoreAisle(line.ingredientId, input.ingredientMeta),
+    sources: line.sources,
+  }))
+}
+
+/**
+ * Step 4 — the collapsed "Staples you may be out of" section. Every
+ * Auto-Trigger ingredient currently out_of_stock or low, independent of
+ * the plan. No per-recipe sources (nothing planned asked for it).
+ */
+export function buildStapleLines(input: GenerateInput): GeneratedLine[] {
+  const lines: GeneratedLine[] = []
+  for (const [ingredientId, entry] of input.pantry) {
+    if (entry.status !== 'out_of_stock' && entry.status !== 'low') continue
+    const meta = input.ingredientMeta.get(ingredientId)
+    if (meta?.sourcingType !== 'Auto-Trigger') continue
+    lines.push({
+      ingredientId,
+      displayName: null,
+      amountTotal: null,
+      unit: null,
+      source: 'staple',
+      ...resolveStoreAisle(ingredientId, input.ingredientMeta),
+      sources: [],
+    })
+  }
+  return lines
+}
+
+export function buildGroceryLines(input: GenerateInput): GeneratedLine[] {
+  return [...buildMealDrivenLines(input), ...buildStapleLines(input)]
+}
+
+// ── Rebuild reconciliation — merge, never clobber ──────────────────────
+
+export interface ExistingGroceryItem {
+  id: number
+  ingredientId: number | null
+  displayName: string | null
+  unit: string | null
+  amountTotal: number | null // needed to disambiguate an 'unparsed' row from a 'unit:none' row — see lineIdentityKey
+  source: 'from_meal' | 'from_component' | 'manual' | 'staple'
+  status: 'needed' | 'bought' | 'skipped'
+}
+
+export interface ReconcileResult {
+  /** New rows to insert, status defaults to 'needed'. */
+  toInsert: GeneratedLine[]
+  /** Existing rows whose amount/unit/store/aisle/sources should refresh — status, resolved_at, resolved_by, skip_reason, substituted_ingredient_id are left untouched by this update. */
+  toUpdate: Array<{ id: number; line: GeneratedLine }>
+  /** Existing 'needed' rows no longer justified by the current plan — safe to delete. */
+  toDeleteIds: number[]
+}
+
+/**
+ * A rebuild must merge into the existing list, never clobber it:
+ *   - `manual` items are entirely outside generation — untouched, always.
+ *   - An item already `bought` or `skipped` keeps that status even if it
+ *     still matches a computed line (refreshed in place) or no longer
+ *     does (left alone rather than deleted) — that decision was already
+ *     made this trip.
+ *   - A `needed` item that no longer matches any computed line is
+ *     removed, so the list keeps honestly reflecting the current plan.
+ */
+// Only 'staple' gets its own identity namespace — from_meal and
+// from_component deliberately share one, since a single ingredient
+// pulled in both directly and via a required component legitimately
+// merges into one line (aggregateContributions already does this via
+// `lineSource`). Staple must never merge with either.
+function keyKind(source: string): 'meal' | 'staple' {
+  return source === 'staple' ? 'staple' : 'meal'
+}
+
+export function reconcileGroceryItems(existing: ExistingGroceryItem[], computed: GeneratedLine[]): ReconcileResult {
+  const managed = existing.filter((item) => item.source !== 'manual')
+  const byKey = new Map(
+    managed.map((item) => [
+      lineIdentityKey(item.ingredientId, item.displayName, item.unit, keyKind(item.source), item.amountTotal !== null),
+      item,
+    ]),
+  )
+
+  const toInsert: GeneratedLine[] = []
+  const toUpdate: Array<{ id: number; line: GeneratedLine }> = []
+  const matchedIds = new Set<number>()
+
+  for (const line of computed) {
+    const key = lineIdentityKey(line.ingredientId, line.displayName, line.unit, keyKind(line.source), line.amountTotal !== null)
+    const match = byKey.get(key)
+    if (match) {
+      matchedIds.add(match.id)
+      toUpdate.push({ id: match.id, line })
+    } else {
+      toInsert.push(line)
+    }
+  }
+
+  const toDeleteIds = managed
+    .filter((item) => !matchedIds.has(item.id) && item.status === 'needed')
+    .map((item) => item.id)
+
+  return { toInsert, toUpdate, toDeleteIds }
+}

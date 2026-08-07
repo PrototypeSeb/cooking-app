@@ -1,8 +1,14 @@
 import { useCallback, useEffect, useState } from 'react'
 import { checkSession } from './lib/api'
 import { PasscodeGate } from './components/PasscodeGate'
+import { TabBar } from './components/TabBar'
+import { InstallBanner } from './components/InstallBanner'
+import { PendingChangesIndicator } from './components/PendingChangesIndicator'
 import { RecipeLibrary } from './pages/RecipeLibrary'
 import { RecipeDetail } from './pages/RecipeDetail'
+import { Home } from './pages/Home'
+import { Plan } from './pages/Plan'
+import { Grocery } from './pages/Grocery'
 import { RouterProvider, useRoute } from './router'
 
 type AuthState = 'checking' | 'authenticated' | 'unauthenticated'
@@ -10,25 +16,44 @@ type AuthState = 'checking' | 'authenticated' | 'unauthenticated'
 function AppRoutes({ onUnauthorized }: { onUnauthorized: () => void }) {
   const route = useRoute()
 
-  // §7.3: iPad/desktop get a two-pane master/detail layout — the library
-  // stays mounted on the left so switching recipes doesn't re-fetch or
-  // re-scroll it. Phone (below `lg`) shows one screen at a time instead;
-  // a split pane on a phone-width screen would leave neither pane usable.
+  // §7.3: iPad/desktop get a two-pane master/detail layout for Recipes —
+  // the library stays mounted on the left so switching recipes doesn't
+  // re-fetch or re-scroll it. Phone (below `lg`) shows one screen at a
+  // time instead. Home/Plan/Grocery are single full-width surfaces at
+  // every breakpoint — the master/detail split is a Recipes-only pattern.
+  if (route.name === 'library' || route.name === 'detail') {
+    return (
+      <div className="lg:flex lg:h-svh lg:overflow-hidden">
+        <div className={`lg:h-svh lg:w-[420px] lg:shrink-0 lg:overflow-y-auto lg:border-r lg:border-neutral-200 ${route.name === 'detail' ? 'hidden lg:block' : ''}`}>
+          <RecipeLibrary onUnauthorized={onUnauthorized} />
+        </div>
+        <div className="lg:h-svh lg:flex-1 lg:overflow-y-auto">
+          {route.name === 'detail' ? (
+            <RecipeDetail slug={route.slug} onUnauthorized={onUnauthorized} />
+          ) : (
+            <div className="hidden items-center justify-center text-sm text-neutral-400 lg:flex lg:h-full">
+              Select a recipe
+            </div>
+          )}
+        </div>
+      </div>
+    )
+  }
+
+  if (route.name === 'plan') return <Plan onUnauthorized={onUnauthorized} />
+  if (route.name === 'grocery') return <Grocery onUnauthorized={onUnauthorized} />
+  return <Home onUnauthorized={onUnauthorized} />
+}
+
+function AppShell({ onUnauthorized }: { onUnauthorized: () => void }) {
+  const route = useRoute()
   return (
-    <div className="lg:flex lg:h-svh lg:overflow-hidden">
-      <div className={`lg:h-svh lg:w-[420px] lg:shrink-0 lg:overflow-y-auto lg:border-r lg:border-neutral-200 ${route.name === 'detail' ? 'hidden lg:block' : ''}`}>
-        <RecipeLibrary onUnauthorized={onUnauthorized} />
-      </div>
-      <div className="lg:h-svh lg:flex-1 lg:overflow-y-auto">
-        {route.name === 'detail' ? (
-          <RecipeDetail slug={route.slug} onUnauthorized={onUnauthorized} />
-        ) : (
-          <div className="hidden items-center justify-center text-sm text-neutral-400 lg:flex lg:h-full">
-            Select a recipe
-          </div>
-        )}
-      </div>
-    </div>
+    <>
+      <InstallBanner />
+      <AppRoutes onUnauthorized={onUnauthorized} />
+      <PendingChangesIndicator />
+      <TabBar current={route.name} />
+    </>
   )
 }
 
@@ -52,7 +77,7 @@ function App() {
   return (
     <div className="min-h-svh bg-neutral-50">
       <RouterProvider>
-        <AppRoutes onUnauthorized={handleUnauthorized} />
+        <AppShell onUnauthorized={handleUnauthorized} />
       </RouterProvider>
     </div>
   )

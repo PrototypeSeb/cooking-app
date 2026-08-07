@@ -1,10 +1,49 @@
 import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
+import { VitePWA } from 'vite-plugin-pwa'
 
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [
+    react(),
+    tailwindcss(),
+    // Phase 2B (§8.4): we author the service worker (src/sw.ts) — this
+    // plugin's job is narrowly the precache manifest (content-hashed build
+    // assets, injected via self.__WB_MANIFEST) and the install/activate/
+    // update lifecycle, which is exactly the part that's dangerous to hand-
+    // roll for a P0 requirement (a versioning bug either strands the app on
+    // a stale bundle or blows the 50MB cache budget with orphaned caches).
+    // `manifest: false` — public/manifest.json (already correct, already
+    // linked from index.html) stays authoritative; this plugin doesn't own
+    // it. `injectRegister: false` — registration is explicit in
+    // src/lib/offline/register-sw.ts via `virtual:pwa-register`, not
+    // auto-injected, so registration timing is easy to reason about
+    // alongside the beforeinstallprompt capture that has to happen just as
+    // early.
+    VitePWA({
+      strategies: 'injectManifest',
+      srcDir: 'src',
+      filename: 'sw.ts',
+      manifest: false,
+      injectRegister: false,
+      injectManifest: {
+        // Full-res/card images and the 232-recipe library are deliberately
+        // NOT precached (§8.4's "not cached" column) — only thumb-variant
+        // images ever enter the cache, and only for planned recipes, via
+        // src/lib/offline/images.ts at runtime. Nothing under /images/ or
+        // /api/ belongs in the build-time precache manifest.
+        globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
+      },
+      devOptions: {
+        // Lets the Browser-pane verification pass exercise the real SW
+        // (not just the production build) — `wrangler dev`/`vite build`
+        // preview is still what deploy uses; this only affects `vite dev`.
+        enabled: true,
+        type: 'module',
+      },
+    }),
+  ],
   test: {
     environment: 'jsdom',
     globals: true,

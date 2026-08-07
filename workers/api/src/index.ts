@@ -16,6 +16,9 @@ import { runNightlyBackup } from './backup'
 import { buildSessionCookie, isHttpsRequest, issueSessionToken, verifyPasscode, verifySessionCookie } from './auth'
 import { getImage } from './routes/images'
 import { getRecipeDetail, listRecipes } from './routes/recipes'
+import { getAllIngredients, getPlan, searchIngredients } from './routes/plans'
+import { getGroceryList, rebuildGroceryList } from './routes/grocery'
+import { applyOps, type OpRequest } from './routes/ops'
 import type { Env } from './types'
 
 export type { Env }
@@ -76,6 +79,38 @@ export default {
       const recipeMatch = pathname.match(/^\/api\/recipes\/([^/]+)$/)
       if (recipeMatch && request.method === 'GET') {
         return getRecipeDetail(env.DB, recipeMatch[1])
+      }
+
+      // Phase 2A: plan, grocery list, and the single idempotent ops
+      // endpoint (docs/PROGRESS.md's Phase 2A note explains the design).
+      if (pathname === '/api/plan' && request.method === 'GET') {
+        return getPlan(env.DB)
+      }
+
+      // Phase 2B (§8.4): the full ingredient master, for offline caching —
+      // checked before the search route below since it's a distinct path,
+      // not a query-param variant of it (searchIngredients has a 3-char
+      // minimum and a 20-row cap, neither of which fit "cache the master").
+      if (pathname === '/api/ingredients/all' && request.method === 'GET') {
+        return getAllIngredients(env.DB)
+      }
+
+      if (pathname === '/api/ingredients' && request.method === 'GET') {
+        return searchIngredients(env.DB, url.searchParams.get('q') ?? '')
+      }
+
+      if (pathname === '/api/grocery-list' && request.method === 'GET') {
+        return getGroceryList(env.DB)
+      }
+
+      if (pathname === '/api/grocery-list/rebuild' && request.method === 'POST') {
+        return rebuildGroceryList(env.DB)
+      }
+
+      if (pathname === '/api/ops' && request.method === 'POST') {
+        const body = await request.json<{ ops?: OpRequest[] }>().catch((): { ops?: OpRequest[] } => ({}))
+        if (!Array.isArray(body.ops)) return new Response('Bad request: expected { ops: [...] }', { status: 400 })
+        return applyOps(env.DB, body.ops)
       }
 
       const imageMatch = pathname.match(/^\/images\/([^/]+)\/([^/]+)$/)

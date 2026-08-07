@@ -4,7 +4,7 @@
     "target": "es2023",
     "lib": ["ES2023", "DOM"],
     "module": "esnext",
-    "types": ["vite/client"],
+    "types": ["vite/client", "vite-plugin-pwa/client"],
     "allowArbitraryExtensions": true,
     "skipLibCheck": true,
 
@@ -22,5 +22,10 @@
     "erasableSyntaxOnly": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["src"]
+  "include": ["src"],
+  // src/sw.ts runs in a ServiceWorkerGlobalScope, not a DOM window — it has
+  // its own project (tsconfig.sw.json, "lib": ["WebWorker"]) since DOM and
+  // WebWorker declare conflicting globals (`self` chief among them) and
+  // can't coexist in one compilation.
+  "exclude": ["src/sw.ts"]
 }
