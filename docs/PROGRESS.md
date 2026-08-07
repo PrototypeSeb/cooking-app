@@ -786,6 +786,23 @@ needs two real phones in real airplane mode — nothing in this session's
 verification substitutes for it. **Phase 2 isn't complete until this
 passes.**
 
+**Addendum (2026-08-07):** the first real-device attempt at this checklist
+failed at step 4 — a cold offline relaunch showed a blank white screen.
+Root cause: this session never actually deployed Phase 2B (flagged as
+pending above, but not flagged loudly enough to stop the test from being
+attempted early) — the live Worker was still serving Phase 1/2A's code,
+which has no service worker at all, so there was nothing to boot the app
+shell from offline. **Fixed by deploying** (`npm run deploy`, version
+`1b6e6f63-b385-4edc-84dd-c7e33e1a9bd9`) — confirmed live via a direct
+request to `/sw.js` (real workbox content, not the SPA-fallback HTML it was
+serving before) and a post-deploy smoke test (`/health` 200, `/` 200,
+`/api/plan` correctly 401s with no session). This was **not** one of the
+four bugs found during local verification — the code was already correct;
+it simply hadn't shipped. The checklist below needs a full restart from
+step 1, since step 2 (one online launch, to register and precache the
+service worker for the first time under this deploy) hasn't happened on
+either real phone yet.
+
 1. **Install first, on both phones.** Add to Home Screen (Safari share
    sheet on iOS; the in-app "Install" button, or the Chrome menu, on
    Android). Confirm both launch chrome-free from the home screen icon, not

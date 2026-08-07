@@ -4,18 +4,24 @@ Mobile-first PWA replacing a Notion meal-planning system for a two-person
 household. Full spec: `docs/PRD.md` — read the relevant section before
 building a feature. Do not re-derive decisions already logged there (§13).
 
-## Current state (2026-08-08)
+## Current state (2026-08-07)
 
-Phases 0–2 are code-complete on `main`. Phase 1 (read-only recipe library)
-and Phase 2A (online plan/grocery/shop) are **live**:
+Phases 0–2 are code-complete on `main` and **deployed live**:
 https://cooking-app-api.smorontablanco.workers.dev (passcode-gated, verified
-on both phones). Phase 2B (offline: service worker, IndexedDB cache, write
-queue, install onboarding) is built and unit/local-simulation-verified but
-**not yet deployed**, and has **not yet passed the real two-phone
-airplane-mode acceptance test** — §8.4's non-negotiable exit criterion for
-Phase 2, which blocks calling Phase 2 actually done. Read docs/PROGRESS.md
-for exactly what each phase shipped/stubbed, and its Phase 2B section for
-the deploy step + the acceptance checklist to run, before starting Phase 3
+on both phones for Phase 1/2A; Phase 2B's service worker confirmed live via
+direct request as of 2026-08-07, not yet confirmed via a real device). Phase
+2B (offline: service worker, IndexedDB cache, write queue, install
+onboarding) has **not yet passed the real two-phone airplane-mode
+acceptance test** — §8.4's non-negotiable exit criterion for Phase 2, which
+blocks calling Phase 2 actually done. **The first real-device attempt at
+this test failed at step 4** (cold offline launch → blank screen) — root
+cause was that Phase 2B simply hadn't been deployed yet at the time, not a
+code defect; it's deployed now (see docs/PROGRESS.md's Phase 2B addendum).
+Re-run the full checklist from step 1 — the app needs one fresh online
+launch first so the newly-deployed service worker actually registers and
+precaches, or step 4 will fail the same way again for an unrelated reason.
+Read docs/PROGRESS.md for exactly what each phase shipped/stubbed before
+starting Phase 3
 — don't re-derive any of this from the code.
 
 ## Stack
