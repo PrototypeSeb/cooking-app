@@ -22,6 +22,7 @@ import { getPickOptions, postPick } from './routes/pick'
 import { getPantry, getSettings } from './routes/pantry'
 import { applyOps, type OpRequest } from './routes/ops'
 import { previewImport, previewPastedText } from './routes/import'
+import { addRecipePhoto, getRecipePhotos } from './routes/photos'
 import { sweepExpiredComponents } from './pantry/expiry'
 import type { Env } from './types'
 
@@ -144,6 +145,18 @@ export default {
       if (pathname === '/api/import/paste' && request.method === 'POST') {
         const body = await request.json<Record<string, unknown>>().catch((): Record<string, unknown> => ({}))
         return previewPastedText(env.DB, body)
+      }
+
+      // Phase 4 (§6.3/§9.5): photo capture. The upload is deliberately not
+      // an op — image bytes don't belong in the offline write queue; see
+      // routes/photos.ts. Promoting one to hero IS an op.
+      const photoMatch = pathname.match(/^\/api\/recipes\/([^/]+)\/photos$/)
+      if (photoMatch && request.method === 'POST') {
+        const body = await request.json<Record<string, unknown>>().catch((): Record<string, unknown> => ({}))
+        return addRecipePhoto(env.DB, env.IMAGES, decodeURIComponent(photoMatch[1]), body)
+      }
+      if (photoMatch && request.method === 'GET') {
+        return getRecipePhotos(env.DB, decodeURIComponent(photoMatch[1]))
       }
 
       if (pathname === '/api/ops' && request.method === 'POST') {

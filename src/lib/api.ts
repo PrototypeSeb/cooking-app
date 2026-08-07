@@ -422,6 +422,7 @@ export type OpType =
   | 'recipe.create'
   | 'recipe.clone'
   | 'recipe.update'
+  | 'recipe.set_hero_image'
 
 export async function submitOp(type: OpType, payload: Record<string, unknown>): Promise<boolean> {
   return enqueueOp(type, payload)
@@ -704,4 +705,47 @@ export async function importFromText(input: {
   sourceUrl?: string | null
 }): Promise<ImportPreview> {
   return postPreview('/api/import/paste', input as unknown as Record<string, unknown>)
+}
+
+// ── Phase 4: photo capture (§6.3, §9.5) ─────────────────────────────────
+
+export interface RecipePhoto {
+  id: number
+  r2Key: string
+  isHero: boolean
+  source: string
+  capturedAt: string | null
+}
+
+/**
+ * The one Phase 4 call that is NOT an op, and the second in the whole app
+ * (after grocery-list/rebuild). Image bytes don't belong in the offline
+ * outbox — see workers/api/src/routes/photos.ts for the reasoning. Promoting
+ * a photo to hero IS an op (`recipe.set_hero_image`), because that part is
+ * small and conflict-prone.
+ *
+ * Uploading three variants of a photo over kitchen wifi is not a 4s
+ * operation, so this carries its own bound like the import and rebuild calls
+ * do.
+ */
+export const PHOTO_UPLOAD_TIMEOUT_MS = 30_000
+
+export async function uploadRecipePhoto(slug: string, variants: { thumb: string; card: string; full: string }): Promise<RecipePhoto | null> {
+  const res = await apiFetch(
+    `/api/recipes/${encodeURIComponent(slug)}/photos`,
+    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(variants) },
+    PHOTO_UPLOAD_TIMEOUT_MS,
+  )
+  if (!res.ok) {
+    const parsed = (await res.json().catch(() => ({}))) as { error?: string }
+    throw new Error(parsed.error ?? "Couldn't save that photo.")
+  }
+  return res.json()
+}
+
+export async function fetchRecipePhotos(slug: string): Promise<RecipePhoto[]> {
+  const res = await apiFetch(`/api/recipes/${encodeURIComponent(slug)}/photos`)
+  if (!res.ok) throw new Error(`Failed to load photos: ${res.status}`)
+  const body = (await res.json()) as { photos: RecipePhoto[] }
+  return body.photos
 }

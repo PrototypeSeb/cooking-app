@@ -1633,3 +1633,96 @@ it had.
 - No visual/design pass on this screen, consistent with every screen since
   Phase 1. It follows `DESIGN.md`'s existing tokens but has not been reviewed
   at pixel level.
+
+### Workstream 3 — Cook Mode and photo capture (§6.3)
+
+The two features cut from Workstream 2, built to close out Phase 4's roadmap
+row. §6.3 is now complete except "edit", which has a `recipe.update` handler
+and no UI.
+
+**Cook Mode** (`src/components/CookMode.tsx`) — full-screen overlay, one step
+at a time at `text-3xl`/`text-4xl`, "Step N of M", large tap targets, arrow
+keys and Escape. Shows a step's duration and passivity as one line ("20 min ·
+hands off") when known and nothing when not — most steps have no duration and
+a placeholder would be noise. **No timer and no timeline**: that is Phase 7
+(§6.12b), and the four fields it will need are already in the data.
+
+The screen-wake-lock detail worth keeping: a wake lock is **released
+automatically whenever the page is hidden and never comes back on its own**,
+so a `visibilitychange` listener re-requests it. Without that the feature
+quietly stops working the first time the cook checks a message — which is
+precisely when they'd notice. Every call is guarded (`'wakeLock' in
+navigator`) and wrapped in try/catch, since the API is absent in some browsers
+and can reject even where present; a missing lock degrades silently rather
+than breaking the screen.
+
+**Photo capture** (`workers/api/src/routes/photos.ts`, `src/lib/photo.ts`,
+`src/components/PhotoStrip.tsx`) — camera or roll → three webp variants
+resized client-side → R2 → an `images` row. §9.5's answer to the 146 recipes
+sitting on a typographic placeholder, and R2's stated real fix.
+
+- **Resizing is client-side** because Workers have no image processing without
+  the paid Images product, and the whole §8.2 cost argument is free tiers.
+  The browser's canvas already does it, and the 4 MB that never leaves the
+  phone is 4 MB not pushed over kitchen wifi.
+- **The 40 KB thumb cap is load-bearing, not cosmetic.** R11/§8.4 cache
+  thumbnails for offline shopping against Safari's ~50 MB ceiling; a fat user
+  photo eats the budget the grocery list depends on at the store. The client
+  steps quality down to fit (same ladder as `scripts/images.ts`) **and the
+  server enforces it independently**, because the client is the more likely
+  thing to change.
+- **Key scheme `recipes/user-<uuid>/{variant}.webp`**, with `images.r2_key`
+  holding just the prefix — identical in shape to what `scripts/images.ts`
+  writes for Notion covers, so `routes/images.ts` serves user photos with **no
+  change at all**. Keyed on a fresh uuid deliberately: recipe ids are not
+  stable across `db:load` reruns (every phase since 1 has had to respect
+  this), and imported recipes have no Notion page id.
+- **R2 is written before D1**, on purpose. The wrong order leaves a row
+  pointing at bytes that don't exist, which renders as a permanently broken
+  image; this order can only leave an orphaned object, which is invisible and
+  costs a fraction of a cent.
+- §9.5 point 5 ("photos taken in-app always outrank stock and AI") is
+  automatic: the first real photograph on a recipe whose cover is AI, stock,
+  a placeholder, or absent is promoted to hero without a second tap.
+
+**The upload is the app's second non-op mutation** (after
+`grocery-list/rebuild`), and for a stated reason rather than convenience:
+image bytes in the offline outbox would mean a few hundred KB of base64
+replayed inside one batched POST, putting §8.4's write queue at risk to save a
+round trip on an action that needs R2 and is therefore online anyway.
+Promoting a photo to hero **is** an op (`recipe.set_hero_image`) — small,
+conflict-prone, exactly what the op log is for, and both its statements are
+scoped to the recipe that owns the image so a payload naming another
+recipe's image corrupts nothing.
+
+#### Verified live
+
+- Photo: generated a real webp with `sharp`, POSTed it, and confirmed the
+  `images` row (`source='user_photo'`, `is_hero=1`), all three variants
+  serving as `image/webp` through the **unchanged** images route, the gallery
+  endpoint returning it, and the recipe page rendering it as the hero (1280px
+  `/full` and 320px `/thumb` both loaded in the browser).
+- **The 40 KB cap was tested by exceeding it**, not just by reading the code:
+  a deliberately incompressible 394 KB thumb was rejected 413 with a plain
+  message, and left no orphan row behind.
+- Cook Mode: opened on an 8-step recipe, ArrowRight advanced 1→2→3,
+  ArrowLeft reversed 3→2→1, it clamped at step 1, and Escape closed it.
+  `'wakeLock' in navigator` was true in the verifying browser, so the real
+  acquisition path ran rather than only the degradation branch.
+- The "Cook" button is hidden when a recipe has no steps — 173 of 232 are in
+  that state, and a button opening an empty full-screen reader is worse than
+  no button.
+
+#### Still open after Phase 4
+
+- **`recipe.update` has a handler and no UI**, so a saved recipe can't be
+  edited yet. Its `COALESCE(?, column)` shape also means an explicit null
+  can't currently clear a field (e.g. emptying `notes`) — worth settling when
+  the edit screen is designed rather than guessing now.
+- **"Mark cooked" from the recipe detail** (§6.3's action list) still only
+  exists via the Plan screen's entry status.
+- Step text carries raw markdown from Phase 1's cookbook parsing (`**For the
+  Beef:**`), visible in both the step list and Cook Mode. Pre-existing data,
+  not introduced here, but Cook Mode's large type makes it much more obvious.
+- No visual/design pass, unchanged since Phase 1 and now across eleven
+  surfaces.

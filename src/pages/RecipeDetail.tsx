@@ -5,6 +5,8 @@ import { Link, navigate } from '../router'
 import { uniqueSlug } from '../lib/slug'
 import { RecipePlaceholderArt } from '../components/RecipePlaceholderArt'
 import { AddToPlanSheet } from '../components/AddToPlanSheet'
+import { PhotoStrip } from '../components/PhotoStrip'
+import { CookMode } from '../components/CookMode'
 
 function groupIngredients(ingredients: RecipeIngredientView[]): Array<[string | null, RecipeIngredientView[]]> {
   const groups = new Map<string | null, RecipeIngredientView[]>()
@@ -71,6 +73,7 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
   const [addedConfirmation, setAddedConfirmation] = useState(false)
   const [cloning, setCloning] = useState(false)
   const [cloneError, setCloneError] = useState<string | null>(null)
+  const [cookModeOpen, setCookModeOpen] = useState(false)
 
   /**
    * §6.8's clone & vary. Goes through the ordinary op log like every other
@@ -91,6 +94,17 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
     setCloning(false)
     if (ok) navigate(`/recipes/${slugForCopy}`)
     else setCloneError("Couldn't copy that one.")
+  }
+
+  /**
+   * Re-reads the recipe after a photo action. `fetchRecipeDetail` writes
+   * through to the offline cache, so the hero change reaches the cached copy
+   * too rather than only this component's state.
+   */
+  function reloadAfterPhotoChange() {
+    void fetchRecipeDetail(slug).then((r) => {
+      if (r) setRecipe(r)
+    })
   }
 
   useEffect(() => {
@@ -201,6 +215,18 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
           >
             Add to plan
           </button>
+          {/* §6.3's Cook Mode. Only offered when there are actually steps to
+              walk through — 173 of 232 recipes have none, and a button that
+              opens an empty full-screen reader is worse than no button. */}
+          {recipe.steps.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setCookModeOpen(true)}
+              className="rounded-lg border border-neutral-300 px-4 py-2 text-sm font-medium text-neutral-700 hover:border-accent-400 hover:text-accent-700"
+            >
+              Cook
+            </button>
+          )}
           {/* §6.8's clone & vary. `parent_recipe_id` preserves the lineage so
               variations stay discoverable from the original. */}
           <button
@@ -214,6 +240,8 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
           {addedConfirmation && <span className="text-sm text-accent-700">Added ✓</span>}
           {cloneError && <span className="text-sm text-neutral-600">{cloneError}</span>}
         </div>
+
+        <PhotoStrip slug={slug} onHeroChanged={reloadAfterPhotoChange} />
 
         {recipe.components.length > 0 && (
           <section className="flex flex-col gap-2">
@@ -302,6 +330,8 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
           </>
         )}
       </div>
+
+      {cookModeOpen && <CookMode title={recipe.title} steps={recipe.steps} onClose={() => setCookModeOpen(false)} />}
 
       {addToPlanOpen && (
         <AddToPlanSheet

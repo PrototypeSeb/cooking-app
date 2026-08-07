@@ -1,0 +1,152 @@
+/**
+ * POST /api/recipes/:slug/photos — §6.3's "Add photo from phone camera or
+ * roll", and §9.5's real fix for a library where 146 of 232 recipes sit on a
+ * typographic placeholder.
+ *
+ * ## Why this isn't an op
+ *
+ * Every mutation in this app goes through `POST /api/ops`, and that rule has
+ * exactly one prior exception (`grocery-list/rebuild`, documented in
+ * routes/grocery.ts). This is the second, for a concrete reason rather than
+ * convenience: an op payload is JSON in a batched array, and image bytes are
+ * neither small nor JSON-shaped. Queueing a few hundred KB of base64 per
+ * photo into the offline outbox — which is replayed as one batched POST —
+ * would put the §8.4 write queue's reliability at risk to save a round trip
+ * on an action that is inherently online anyway (it needs R2).
+ *
+ * The *metadata* consequence of a photo — which one is the hero — IS an op
+ * (`recipe.set_hero_image`), because that's small, conflict-prone and
+ * exactly what the op log is for.
+ *
+ * ## Sizing
+ *
+ * The client resizes before uploading (src/lib/photo.ts): three webp variants
+ * matching the existing pipeline's thumb/card/full, with **thumb held under
+ * 40 KB**. That cap is not cosmetic — R11/§8.4 cache thumbnails for offline
+ * shopping against Safari's ~50 MB ceiling, and a fat user photo would eat
+ * the budget that the grocery list depends on. Enforced here too rather than
+ * trusted from the client, since the client is the thing most likely to
+ * change.
+ *
+ * ## Key scheme
+ *
+ * `recipes/user-<uuid>/{variant}.webp`, with `images.r2_key` holding just the
+ * `recipes/user-<uuid>` prefix — identical in shape to what scripts/images.ts
+ * writes for Notion covers, so `routes/images.ts` serves it with no change at
+ * all. Deliberately keyed on a fresh uuid rather than the recipe id, which is
+ * NOT stable across `db:load` reruns (a lesson every phase since 1 has had to
+ * respect), and not on a Notion page id, which imported recipes don't have.
+ */
+
+const VARIANTS = ['thumb', 'card', 'full'] as const
+type Variant = (typeof VARIANTS)[number]
+
+/** R11/§8.4: offline thumbs are capped at 40 KB. Also enforced client-side. */
+const MAX_THUMB_BYTES = 40 * 1024
+/** A 1280px webp well over this is not a photo, it's a mistake or an attack. */
+const MAX_FULL_BYTES = 2 * 1024 * 1024
+
+function decodeBase64(input: string): Uint8Array {
+  // Accepts either a bare base64 string or a full `data:image/webp;base64,…`
+  // URL, since `canvas.toDataURL()` produces the latter and stripping it in
+  // two places invites the two places to disagree.
+  const comma = input.indexOf(',')
+  const raw = input.startsWith('data:') && comma !== -1 ? input.slice(comma + 1) : input
+  const binary = atob(raw)
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
+  return bytes
+}
+
+export async function addRecipePhoto(db: D1Database, bucket: R2Bucket, slug: string, body: Record<string, unknown>): Promise<Response> {
+  const recipe = await db.prepare(`SELECT id FROM recipes WHERE slug = ?;`).bind(slug).first<{ id: number }>()
+  if (!recipe) return new Response('Recipe not found', { status: 404 })
+
+  const decoded: Record<Variant, Uint8Array> = {} as Record<Variant, Uint8Array>
+  for (const variant of VARIANTS) {
+    const value = body[variant]
+    if (typeof value !== 'string' || value.length === 0) {
+      return Response.json({ error: `Missing image data for "${variant}".` }, { status: 400 })
+    }
+    try {
+      decoded[variant] = decodeBase64(value)
+    } catch {
+      return Response.json({ error: `Couldn't read the ${variant} image.` }, { status: 400 })
+    }
+  }
+
+  if (decoded.thumb.byteLength > MAX_THUMB_BYTES) {
+    return Response.json(
+      { error: `Thumbnail too large (${Math.round(decoded.thumb.byteLength / 1024)} KB). Offline shopping caps these at 40 KB.` },
+      { status: 413 },
+    )
+  }
+  if (decoded.full.byteLength > MAX_FULL_BYTES) {
+    return Response.json({ error: 'That photo is too large.' }, { status: 413 })
+  }
+
+  const prefix = `recipes/user-${crypto.randomUUID()}`
+  // R2 first, D1 second. Getting this order wrong leaves a row pointing at
+  // bytes that don't exist, which renders as a permanently broken image; the
+  // reverse leaves an orphaned object, which is invisible and costs a
+  // fraction of a cent.
+  await Promise.all(VARIANTS.map((v) => bucket.put(`${prefix}/${v}.webp`, decoded[v], { httpMetadata: { contentType: 'image/webp' } })))
+
+  const capturedBy = typeof body.capturedBy === 'number' ? body.capturedBy : null
+  const now = new Date().toISOString()
+
+  // §9.5 point 5: "Photos taken in-app always outrank stock and AI." A recipe
+  // whose only cover is an AI or stock image gets its first real photograph
+  // promoted to hero automatically — the honest default, and it saves a tap
+  // on the one action that most improves the library.
+  const currentHero = await db
+    .prepare(`SELECT id, source FROM images WHERE recipe_id = ? AND is_hero = 1 LIMIT 1;`)
+    .bind(recipe.id)
+    .first<{ id: number; source: string }>()
+  const shouldPromote = currentHero === null || currentHero.source === 'ai' || currentHero.source === 'stock' || currentHero.source === 'placeholder'
+
+  const statements: D1PreparedStatement[] = []
+  if (shouldPromote && currentHero !== null) {
+    statements.push(db.prepare(`UPDATE images SET is_hero = 0 WHERE recipe_id = ?;`).bind(recipe.id))
+  }
+  statements.push(
+    db
+      .prepare(
+        `INSERT INTO images (recipe_id, r2_key, is_hero, source, captured_by, captured_at)
+         VALUES (?, ?, ?, 'user_photo', ?, ?);`,
+      )
+      .bind(recipe.id, prefix, shouldPromote ? 1 : 0, capturedBy, now),
+  )
+  await db.batch(statements)
+
+  return Response.json({ r2Key: prefix, isHero: shouldPromote })
+}
+
+interface PhotoRow {
+  id: number
+  r2_key: string
+  is_hero: number
+  source: string
+  captured_at: string | null
+}
+
+/** §6.3: "tap → gallery of all photos for that dish". */
+export async function getRecipePhotos(db: D1Database, slug: string): Promise<Response> {
+  const recipe = await db.prepare(`SELECT id FROM recipes WHERE slug = ?;`).bind(slug).first<{ id: number }>()
+  if (!recipe) return new Response('Recipe not found', { status: 404 })
+
+  const res = await db
+    .prepare(`SELECT id, r2_key, is_hero, source, captured_at FROM images WHERE recipe_id = ? ORDER BY is_hero DESC, id DESC;`)
+    .bind(recipe.id)
+    .all<PhotoRow>()
+
+  return Response.json({
+    photos: res.results.map((r) => ({
+      id: r.id,
+      r2Key: r.r2_key,
+      isHero: r.is_hero === 1,
+      source: r.source,
+      capturedAt: r.captured_at,
+    })),
+  })
+}

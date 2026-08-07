@@ -435,6 +435,30 @@ const recipeUpdate: Handler = async (db, payload, clientTs) => {
   return buildRecipeUpdateStatements(db, payload as unknown as RecipeUpdatePayload, clientTs)
 }
 
+/**
+ * §6.3/§9.5: "any photo can be promoted to hero."
+ *
+ * The photo UPLOAD is not an op (image bytes don't belong in the offline
+ * outbox — see routes/photos.ts), but this is: it's a small, conflict-prone
+ * metadata change, which is exactly what the op log exists for. Two phones
+ * promoting different photos is a real possibility and last-write-wins is the
+ * right answer.
+ *
+ * Both statements are scoped to the recipe that actually owns the image, so a
+ * payload naming an image from another recipe clears nothing and promotes
+ * nothing rather than corrupting a second recipe's hero.
+ */
+const recipeSetHeroImage: Handler = async (db, payload) => {
+  const { imageId } = payload as { imageId: number }
+  if (!Number.isFinite(imageId)) throw new Error('imageId is required')
+  return [
+    db
+      .prepare(`UPDATE images SET is_hero = 0 WHERE recipe_id = (SELECT recipe_id FROM images WHERE id = ?);`)
+      .bind(imageId),
+    db.prepare(`UPDATE images SET is_hero = 1 WHERE id = ?;`).bind(imageId),
+  ]
+}
+
 // ── dispatch ────────────────────────────────────────────────────────────
 
 const HANDLERS: Record<string, Handler> = {
@@ -456,6 +480,7 @@ const HANDLERS: Record<string, Handler> = {
   'recipe.create': recipeCreate,
   'recipe.clone': recipeClone,
   'recipe.update': recipeUpdate,
+  'recipe.set_hero_image': recipeSetHeroImage,
 }
 
 function isDuplicateOpError(err: unknown): boolean {
