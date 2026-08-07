@@ -64,6 +64,14 @@ self.addEventListener('activate', (event) => {
 
 const THUMBS_CACHE = 'thumbs-v1'
 const THUMB_PATH = /^\/images\/[^/]+\/thumb$/
+// Real-device finding (see docs/PROGRESS.md's Phase 2B addenda): a bare
+// `fetch()` here can hang far longer than a plain "offline" should, tying
+// up the browser's per-origin connection pool and slowing down every other
+// in-flight request — this is the service-worker-side twin of the same fix
+// in src/lib/offline/network-status.ts's `fetchWithTimeout`, inlined
+// rather than imported since this file is intentionally isolated (its own
+// WebWorker-only tsconfig — see tsconfig.sw.json).
+const NETWORK_TIMEOUT_MS = 4000
 
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url)
@@ -71,13 +79,17 @@ self.addEventListener('fetch', (event) => {
 
   event.respondWith(
     (async () => {
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), NETWORK_TIMEOUT_MS)
       try {
-        return await fetch(event.request)
+        return await fetch(event.request, { signal: controller.signal })
       } catch {
         const cache = await caches.open(THUMBS_CACHE)
         const cached = await cache.match(event.request)
         if (cached) return cached
         throw new Error('Offline and this thumbnail was never warmed into the cache.')
+      } finally {
+        clearTimeout(timer)
       }
     })(),
   )

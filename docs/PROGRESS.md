@@ -849,6 +849,50 @@ to `/api/recipes` are even attempted while offline. Deployed
 step 1** on the real phones — this was caught on attempt 2, not proven
 fixed on real hardware yet.
 
+**Addendum 3 (2026-08-07, same day):** the checklist finally passed on real
+hardware — the actual §8.4 exit criterion is met. One caveat reported:
+"loaded very slowly," and specifically **persistent** across the whole
+trip, not just a one-time cold-start cost. That pointed at something more
+fundamental than Addendum 2's fix: `navigator.onLine` is a
+well-documented-unreliable API on iOS Safari specifically (can report
+`true` regardless of actual connectivity), and while `apiFetch` checked it
+first, several *other* raw `fetch()` calls in the offline path had no
+bounded timeout at all — the write queue's flush (`queue.ts`'s
+`postOpsDirect`/`doFlush`), the service worker's thumb-image fallback
+(`sw.ts`), and a pre-existing one in `AddToPlanSheet.tsx` untouched since
+2A. If `navigator.onLine` was lying, any of these could hang for a very
+long time (no timeout = no upper bound), tying up the browser's limited
+per-origin connection pool and queueing up every *other* request behind
+them — a coherent explanation for "every tap felt slow, the whole trip,"
+not just the Recipes screen from Addendum 2.
+
+**Fix:** centralized a `fetchWithTimeout` helper
+(`src/lib/offline/network-status.ts`, 4s bound) and routed every remaining
+raw `fetch()` call in the offline-relevant path through it —
+`apiFetch`/`checkSession`/`submitPasscode` (`api.ts`), the write queue's
+two POSTs (`queue.ts`), thumb warming (`images.ts`), and the service
+worker's image fallback (`sw.ts`, a self-contained inline copy — that file
+is intentionally isolated with its own `WebWorker`-only tsconfig, so it
+doesn't import the DOM-typed `lib/offline` tree). `navigator.onLine` is
+now correctly treated as a fast-path optimization only, never the sole
+safety net.
+
+Verified live: forced `navigator.onLine = true` while the local server was
+genuinely stopped (the exact "lying" scenario) and confirmed a write still
+completes correctly — durably queued, optimistic UI intact — with no
+unbounded hang. Precise latency wasn't independently measurable in this
+environment (the Browser pane's click-compositing limitation plus this
+session's own tool round-trip overhead make timing unreliable here), so
+the *speed* improvement itself is unverified beyond code review + the
+timeout bound being structurally in place — only real-device use will
+actually confirm it feels fast. Deployed and pushed.
+
+**Phase 2's real exit criterion is now met** (§8.4's acceptance test
+passed on real hardware) — but the "slow" report means it's worth
+confirming the trip *feels* fast on a re-run, not just that it doesn't
+lose data. If it's still noticeably slow, that's a real follow-up, not a
+formality.
+
 1. **Install first, on both phones.** Add to Home Screen (Safari share
    sheet on iOS; the in-app "Install" button, or the Chrome menu, on
    Android). Confirm both launch chrome-free from the home screen icon, not

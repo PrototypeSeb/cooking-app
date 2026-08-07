@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { submitOp, type RecipeComponentView, type Slot } from '../lib/api'
+import { fetchRecipes, submitOp, type RecipeComponentView, type Slot } from '../lib/api'
 import { currentWeekDates, dayChipLabel } from '../lib/format'
 
 const SLOTS: Array<{ value: Slot; label: string }> = [
@@ -164,9 +164,16 @@ export function AddToPlanSheet({
 // The recipe detail payload only carries the component's slug — resolve
 // its numeric id via the already-cached /api/recipes list rather than
 // adding a slug-based op variant just for this one follow-up action.
+// Goes through fetchRecipes() (not a raw fetch) so this gets the same
+// offline-fast-fail/bounded-timeout handling as everything else — a bare
+// fetch() here had no timeout at all, a real-device finding elsewhere in
+// this phase (see docs/PROGRESS.md's Phase 2B addenda) that applies
+// equally to any other raw fetch() left in the app.
 async function resolveComponentRecipeId(slug: string): Promise<number | null> {
-  const res = await fetch('/api/recipes')
-  if (!res.ok) return null
-  const recipes = (await res.json()) as Array<{ id: number; slug: string }>
-  return recipes.find((r) => r.slug === slug)?.id ?? null
+  try {
+    const recipes = await fetchRecipes()
+    return recipes.find((r) => r.slug === slug)?.id ?? null
+  } catch {
+    return null
+  }
 }

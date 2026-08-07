@@ -27,7 +27,7 @@
 import { idbDelete, idbGetAll, idbPut, STORE_OUTBOX } from './idb'
 import { applyGroceryOpOptimistically, applyPlanOpOptimistically, type QueuedOpLike } from './optimistic'
 import { getCachedGroceryList, getCachedIngredientMaster, getCachedPlan, setCachedGroceryList, setCachedPlan } from './cache'
-import { isOnline, subscribeOnline } from './network-status'
+import { fetchWithTimeout, isOnline, subscribeOnline } from './network-status'
 import type { OpType } from '../api'
 
 export interface OutboxOp extends QueuedOpLike {
@@ -100,7 +100,7 @@ async function patchCacheOptimistically(op: QueuedOpLike): Promise<void> {
 /** `pantry.set_status`'s bypass path — direct, online-only, not durable. */
 async function postOpsDirect(ops: QueuedOpLike[]): Promise<boolean> {
   try {
-    const res = await fetch('/api/ops', {
+    const res = await fetchWithTimeout('/api/ops', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ops }),
@@ -167,15 +167,18 @@ async function doFlush(): Promise<void> {
 
   let res: Response
   try {
-    res = await fetch('/api/ops', {
+    res = await fetchWithTimeout('/api/ops', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ops: pending.map(({ opId, type, payload, clientTs }) => ({ opId, type, payload, clientTs })) }),
     })
   } catch {
-    // No network (or a genuine connection failure) — everything stays
-    // pending, retried on the next `online` event or backstop tick. This is
-    // the common case during the actual airplane-mode window.
+    // No network, a genuine connection failure, or the bounded timeout
+    // aborting a hung request (see network-status.ts's header — this is
+    // what actually bounds the offline case, not `navigator.onLine`,
+    // which real-device testing found unreliable) — everything stays
+    // pending, retried on the next `online` event or backstop tick. This
+    // is the common case during the actual airplane-mode window.
     return
   }
 

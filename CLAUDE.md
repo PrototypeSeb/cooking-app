@@ -6,25 +6,25 @@ building a feature. Do not re-derive decisions already logged there (§13).
 
 ## Current state (2026-08-07)
 
-Phases 0–2 are code-complete on `main` and **deployed live**:
-https://cooking-app-api.smorontablanco.workers.dev (passcode-gated, verified
-on both phones for Phase 1/2A). Phase 2B (offline: service worker,
-IndexedDB cache, write queue, install onboarding) has **not yet passed the
-real two-phone airplane-mode acceptance test** — §8.4's non-negotiable exit
-criterion for Phase 2, which blocks calling Phase 2 actually done. **Two
-real-device attempts so far, both fixed:** attempt 1 failed at step 4 (cold
-offline launch → blank screen) because Phase 2B hadn't actually been
-deployed yet, not a code defect. Attempt 2, after deploying, found a real
-bug — tapping the Recipes tab offline hung indefinitely instead of failing
-fast, and with no error boundary anywhere in the app that read as "every
-tab is blank." Both fixed and deployed (see docs/PROGRESS.md's Phase 2B
-addenda for the full account), but **neither fix has been proven on real
-hardware yet** — only via forcing `navigator.onLine` in the Browser pane,
-since devtools network throttling isn't exposed in this environment.
-**Re-run the full checklist from step 1** before trusting it.
+Phases 0–2 are code-complete on `main`, **deployed live**, and **Phase 2's
+real exit criterion is met**: https://cooking-app-api.smorontablanco.workers.dev
+(passcode-gated, verified on both phones), including §8.4's non-negotiable
+two-phone airplane-mode acceptance test, which passed on real hardware on
+the third attempt. The first two attempts each found a real gap — see
+docs/PROGRESS.md's Phase 2B addenda for the full account: attempt 1 failed
+because Phase 2B simply hadn't been deployed yet; attempt 2 found a real
+bug (an unbounded fetch hanging instead of failing fast, compounded by no
+error boundary anywhere in the app); attempt 3's "loaded very slowly"
+report led to finding several *other* unbounded `fetch()` calls in the
+offline path (the write queue, the service worker's image fallback, one
+pre-existing in `AddToPlanSheet.tsx`) that a lying `navigator.onLine`
+(a documented iOS Safari quirk) could hang indefinitely on, each fixed with
+a shared bounded-timeout helper. That last fix is deployed but its actual
+speed improvement is **unverified** beyond code review — this environment
+can't reliably measure real click-to-response latency, so if Phase 3 or a
+future session hears "still feels slow," treat it as open, not closed.
 Read docs/PROGRESS.md for exactly what each phase shipped/stubbed before
-starting Phase 3
-— don't re-derive any of this from the code.
+starting Phase 3 — don't re-derive any of this from the code.
 
 ## Stack
 - React + TypeScript + Vite, installable PWA

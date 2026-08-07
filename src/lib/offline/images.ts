@@ -11,6 +11,8 @@
  * down — the scope (only planned recipes) is enforced entirely by what
  * `warmThumbCache` is called with, from `fetchPlan`'s success path.
  */
+import { fetchWithTimeout } from './network-status'
+
 const THUMBS_CACHE = 'thumbs-v1'
 
 function resolve(url: string): string {
@@ -25,7 +27,7 @@ export async function warmThumbCache(urls: readonly string[]): Promise<void> {
     urls.map(async (url) => {
       try {
         if (await cache.match(url)) return
-        const res = await fetch(url)
+        const res = await fetchWithTimeout(url)
         if (res.ok) await cache.put(url, res)
       } catch {
         // Offline, or the fetch failed for some other reason — fine, this is opportunistic warming, not a required step.

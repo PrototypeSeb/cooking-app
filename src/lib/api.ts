@@ -13,7 +13,7 @@
 import { getCachedGroceryList, getCachedIngredientMaster, getCachedPlan, getCachedRecipe, hasCachedSessionData, pruneRecipeCache, setCachedGroceryList, setCachedIngredientMaster, setCachedPlan, setCachedRecipe } from './offline/cache'
 import { pruneThumbCache, warmThumbCache } from './offline/images'
 import { enqueueOp, setReconciler } from './offline/queue'
-import { isOnline } from './offline/network-status'
+import { fetchWithTimeout, isOnline } from './offline/network-status'
 
 export interface RecipeSummary {
   id: number
@@ -78,7 +78,7 @@ export class UnauthorizedError extends Error {
 }
 
 /**
- * Real-device finding (see docs/PROGRESS.md's Phase 2B addendum): tapping
+ * Real-device finding (see docs/PROGRESS.md's Phase 2B addenda): tapping
  * into the Recipes tab in real airplane mode left it stuck on a barely-
  * visible "Loading recipes…" for a long time — read as "blank" — because
  * `fetch()`'s actual rejection latency under real airplane-mode network-
@@ -86,12 +86,17 @@ export class UnauthorizedError extends Error {
  * this project's local verification used as its offline stand-in.
  * `fetchRecipes` has no offline fallback at all, by design (§8.4: "not
  * cached: the full 193-recipe library") — but it still needs to fail
- * *fast* and *clearly* rather than hang indefinitely. Every call through
- * `apiFetch` now does the same: check `navigator.onLine` first (reliable
- * for literal airplane mode, which is the scenario that actually broke)
- * and bail immediately without attempting the network at all, and bound
- * any attempt that does go out to 8s so a merely-slow connection can't
- * hang a screen forever either. Callers with a cache fallback
+ * *fast* and *clearly* rather than hang indefinitely.
+ *
+ * Every call through `apiFetch` checks `navigator.onLine` first and bails
+ * immediately without attempting the network at all *when that's
+ * accurate* — but a second real-device round found `navigator.onLine`
+ * itself unreliable (a documented iOS Safari quirk: it can report `true`
+ * regardless of actual connectivity), which meant every single action felt
+ * slow for the whole trip, not just once. `fetchWithTimeout`
+ * (offline/network-status.ts) is the actual safety net — every attempt
+ * that does go out is bounded, so a lying `navigator.onLine` costs at most
+ * one timeout, never an indefinite hang. Callers with a cache fallback
  * (fetchPlan/fetchGroceryList/fetchIngredientMaster/fetchRecipeDetail)
  * benefit the same way — they now fail into their cache fallback faster,
  * not just ones (like fetchRecipes) that have none.
@@ -103,19 +108,11 @@ export class OfflineError extends Error {
   }
 }
 
-const FETCH_TIMEOUT_MS = 8000
-
 async function apiFetch(input: string, init?: RequestInit): Promise<Response> {
   if (!isOnline()) throw new OfflineError()
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS)
-  try {
-    const res = await fetch(input, { ...init, signal: controller.signal })
-    if (res.status === 401) throw new UnauthorizedError()
-    return res
-  } finally {
-    clearTimeout(timer)
-  }
+  const res = await fetchWithTimeout(input, init)
+  if (res.status === 401) throw new UnauthorizedError()
+  return res
 }
 
 /**
@@ -131,7 +128,7 @@ async function apiFetch(input: string, init?: RequestInit): Promise<Response> {
 export async function checkSession(): Promise<boolean> {
   if (!isOnline()) return hasCachedSessionData()
   try {
-    const res = await fetch('/api/session')
+    const res = await fetchWithTimeout('/api/session')
     if (!res.ok) return false
     const body = (await res.json()) as { authenticated: boolean }
     return body.authenticated
@@ -140,13 +137,26 @@ export async function checkSession(): Promise<boolean> {
   }
 }
 
+/**
+ * Rendered before RouterProvider/the error boundary in App.tsx even
+ * exists, so this can't rely on anything catching an uncaught rejection —
+ * a genuine network failure here is treated the same as a wrong passcode
+ * (returns false) rather than crashing the one screen with no boundary
+ * behind it. Entering a passcode has no meaningful offline path either
+ * way (issuing a session needs the server), so this is purely about not
+ * hanging or crashing, not about an offline fallback.
+ */
 export async function submitPasscode(passcode: string): Promise<boolean> {
-  const res = await fetch('/api/session', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ passcode }),
-  })
-  return res.ok
+  try {
+    const res = await fetchWithTimeout('/api/session', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ passcode }),
+    })
+    return res.ok
+  } catch {
+    return false
+  }
 }
 
 export async function fetchRecipes(): Promise<RecipeSummary[]> {

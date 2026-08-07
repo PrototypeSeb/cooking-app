@@ -4,6 +4,21 @@
  * `online` event is known-flaky, which is why queue.ts also runs a short
  * interval retry as a backstop, not relying on this alone) and by
  * InstallBanner/PendingChangesIndicator for display.
+ *
+ * Real-device finding (see docs/PROGRESS.md's Phase 2B addenda):
+ * `navigator.onLine` is a well-documented-unreliable API on iOS Safari
+ * specifically — it can report `true` regardless of actual connectivity.
+ * `isOnline()` below is still worth checking first (free, correct in the
+ * common case), but nothing offline-related may trust it as the *only*
+ * safety net. `fetchWithTimeout` is that net: every raw `fetch()` call
+ * anywhere in the offline path (api.ts's `apiFetch`, queue.ts's flush,
+ * images.ts's thumb warming, sw.ts's image fallback) goes through this
+ * instead of a bare `fetch()`, so a lying `navigator.onLine` can cost at
+ * most one bounded timeout, never an indefinite hang. Found necessary
+ * live: `apiFetch` alone had this originally, and everything else calling
+ * a bare `fetch()` could hang long enough to exhaust the browser's
+ * per-origin connection pool, queueing up every *other* request behind it
+ * — which is what "every tap felt slow, the whole trip" actually was.
  */
 type Listener = (online: boolean) => void
 
@@ -11,6 +26,18 @@ const listeners = new Set<Listener>()
 
 export function isOnline(): boolean {
   return typeof navigator === 'undefined' ? true : navigator.onLine
+}
+
+export const NETWORK_TIMEOUT_MS = 4000
+
+export async function fetchWithTimeout(input: RequestInfo | URL, init: RequestInit = {}, timeoutMs = NETWORK_TIMEOUT_MS): Promise<Response> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    return await fetch(input, { ...init, signal: controller.signal })
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 export function subscribeOnline(cb: Listener): () => void {
