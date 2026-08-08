@@ -74,6 +74,7 @@ describe('mapRecipeIngredient', () => {
       display_order: 0,
     })
     expect(result.name).toBe('Garlic')
+    expect(result.ingredientId).toBe(1) // §6.9: what makes this line tappable in the ingredient detail popup
   })
 
   it('falls back to display_text when there is no matched ingredient', () => {
@@ -90,6 +91,9 @@ describe('mapRecipeIngredient', () => {
     })
     expect(result.name).toBe('Toasted sesame seeds, for garnish')
     expect(result.amount).toBeNull()
+    // No matched master row — must stay untappable rather than opening a
+    // detail popup for an ingredient that doesn't exist.
+    expect(result.ingredientId).toBeNull()
   })
 })
 

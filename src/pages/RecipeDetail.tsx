@@ -7,6 +7,7 @@ import { RecipePlaceholderArt } from '../components/RecipePlaceholderArt'
 import { AddToPlanSheet } from '../components/AddToPlanSheet'
 import { PhotoStrip } from '../components/PhotoStrip'
 import { CookMode } from '../components/CookMode'
+import { IngredientDetailModal } from '../components/IngredientDetailModal'
 
 function groupIngredients(ingredients: RecipeIngredientView[]): Array<[string | null, RecipeIngredientView[]]> {
   const groups = new Map<string | null, RecipeIngredientView[]>()
@@ -24,10 +25,13 @@ function IngredientLine({
   ingredient,
   recipeServings,
   targetServings,
+  onSelect,
 }: {
   ingredient: RecipeIngredientView
   recipeServings: number
   targetServings: number
+  /** §6.9: only called for lines with a matched master row — see `ingredient.ingredientId`. */
+  onSelect: (ingredientId: number) => void
 }) {
   const amount = ingredient.amount !== null ? scaleAmount(ingredient.amount, recipeServings, targetServings) : null
   return (
@@ -36,7 +40,16 @@ function IngredientLine({
         {amount !== null ? `${formatAmount(amount)}${ingredient.unit ? ` ${ingredient.unit}` : ''}` : ''}
       </span>
       <span>
-        {ingredient.name}
+        {ingredient.ingredientId !== null ? (
+          <button type="button" onClick={() => onSelect(ingredient.ingredientId!)} className="text-left hover:underline">
+            {ingredient.name}
+          </button>
+        ) : (
+          // A display-text-only line (the importer's escape hatch) has no
+          // master row for §6.9's popup to show — stays plain text rather
+          // than a button that would open nothing.
+          ingredient.name
+        )}
         {ingredient.prepNote && <span className="text-neutral-500">, {ingredient.prepNote}</span>}
         {ingredient.isOptional && <span className="text-neutral-400 italic"> (optional)</span>}
       </span>
@@ -74,6 +87,7 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
   const [cloning, setCloning] = useState(false)
   const [cloneError, setCloneError] = useState<string | null>(null)
   const [cookModeOpen, setCookModeOpen] = useState(false)
+  const [ingredientModalId, setIngredientModalId] = useState<number | null>(null)
 
   /**
    * §6.8's clone & vary. Goes through the ordinary op log like every other
@@ -157,8 +171,19 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
       <div className="aspect-4/3 w-full overflow-hidden bg-neutral-100 sm:rounded-b-2xl">
         {recipe.heroImageKey ? (
           <img
-            src={imageUrl(recipe.heroImageKey, 'full')}
+            // §8.4a: this box tops out at `max-w-2xl` (672px) even on
+            // desktop/iPad — `full` (1280px, measured p50 ~132KB, p90
+            // ~194KB across the real library) was fetched unconditionally,
+            // including on a phone where the box is under 430px. `card`
+            // (640px, ~69KB) covers the phone case at up to 2x DPR;
+            // `srcSet` lets a wider/higher-DPR viewport still ask for
+            // `full` rather than upscaling, so iPad/desktop don't lose
+            // sharpness for the phone-focused default.
+            src={imageUrl(recipe.heroImageKey, 'card')}
+            srcSet={`${imageUrl(recipe.heroImageKey, 'card')} 640w, ${imageUrl(recipe.heroImageKey, 'full')} 1280w`}
+            sizes="(min-width: 672px) 672px, 100vw"
             alt=""
+            decoding="async"
             className="h-full w-full object-cover"
           />
         ) : (
@@ -297,7 +322,7 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
                     {group && <p className="pb-1 text-xs font-medium tracking-wide text-neutral-500 uppercase">{group}</p>}
                     <ul>
                       {items.map((ing, i) => (
-                        <IngredientLine key={i} ingredient={ing} recipeServings={recipe.servings} targetServings={servings} />
+                        <IngredientLine key={i} ingredient={ing} recipeServings={recipe.servings} targetServings={servings} onSelect={setIngredientModalId} />
                       ))}
                     </ul>
                   </div>
@@ -332,6 +357,8 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
       </div>
 
       {cookModeOpen && <CookMode title={recipe.title} steps={recipe.steps} onClose={() => setCookModeOpen(false)} />}
+
+      {ingredientModalId !== null && <IngredientDetailModal ingredientId={ingredientModalId} onClose={() => setIngredientModalId(null)} />}
 
       {addToPlanOpen && (
         <AddToPlanSheet

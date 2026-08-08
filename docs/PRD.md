@@ -607,6 +607,16 @@ Apple caps script-writable storage (service worker caches, IndexedDB) at **7 day
 
 **Acceptance test, non-negotiable:** put both phones in airplane mode, complete a full mock shopping trip across two stores including skips and substitutions, restore signal, and confirm the server state matches exactly. This test blocks launch.
 
+**This test has passed** on real hardware, on the third attempt (docs/PROGRESS.md's Phase 2B addenda document what the first two attempts found and fixed). Per D-26, it is retained as a **required regression** — the write queue, cache, and offline-fallback machinery that made it pass must not regress — but it is no longer the active bar new offline-adjacent work is measured against. See §8.4a.
+
+### 8.4a Weak network — the active bar for new work
+
+Zero connectivity is real but rare for this household (decent signal at the grocery store); a slow, congested, or lossy connection at the store is the common case, and it is not what §8.4's airplane-mode test exercises. D-26 sets the priority for new offline-adjacent work accordingly: **fast and light on a bad connection, not further hardening the zero-connectivity case.**
+
+**Benchmark, from a cold home-screen launch on a slow/lossy connection:** the grocery list is readable in under 1 second; checking an item off never shows a spinner; switching Home ↔ Grocery ↔ Plan never shows a loading state for more than a beat; nothing fails outright that a patient wait would have succeeded at.
+
+This does not relax §8.4's data-loss guarantees or shrink what's cached — it changes what new engineering effort defaults to prioritizing when the two compete.
+
 ### 8.5 Backup
 
 Nightly automated export of the full database to JSON, retained in R2. **A restore must be tested before Notion is retired.** This is the price of having no vendor to call.
@@ -765,6 +775,7 @@ Three ways to keep it honest:
 | D-23 | Session auth is an HMAC-over-a-fixed-claim cookie keyed by `APP_PASSCODE`, no session table | Claude | Rotating the passcode invalidates every existing session for free |
 | D-24 | §9.2 AI enrichment deferred past Phase 1; the read-only library ships against the §9.3 transform alone, with an honest "no recipe written yet" state for the ~173 still-blank recipes | Sebastian, after Claude flagged the tradeoff | An empty state is a permanent UI requirement either way (§7.1 principle 5); generating 140 recipes' worth of content would have consumed the whole phase for nothing browsable |
 | D-25 | Visual direction: Restrained/Operate, brief-pinned to Cook Well (§7.4) rather than run through a full concept exploration — deep sage accent, system font stack, light mode only | Sebastian | Confirmed in one round since the brief already named a reference; see `DESIGN.md` |
+| D-26 | §8.4's airplane-mode test stays a required regression (queue/cache machinery is proven and stays as-is), but weak-network performance — not further zero-connectivity hardening — is the priority for new offline-adjacent work (§8.4a) | Sebastian | Notion, what this replaces, always required a connection; the household has usable signal at the store; the offline layer already exists and is cheap to keep as a safety net |
 
 **Still open:**
 

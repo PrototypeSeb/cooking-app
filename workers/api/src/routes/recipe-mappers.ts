@@ -105,6 +105,13 @@ export interface RecipeIngredientView {
   prepNote: string | null
   group: string | null
   isOptional: boolean
+  /**
+   * §6.9's ingredient detail popup — null for a display-text-only line
+   * with no matched master row (the importer's escape hatch). Threaded
+   * through so the client can make only genuinely-matched lines tappable,
+   * rather than opening a modal for an ingredient that doesn't exist.
+   */
+  ingredientId: number | null
 }
 
 export function mapRecipeIngredient(row: RecipeIngredientRow): RecipeIngredientView {
@@ -118,6 +125,7 @@ export function mapRecipeIngredient(row: RecipeIngredientRow): RecipeIngredientV
     prepNote: row.prep_note,
     group: row.ingredient_group,
     isOptional: row.is_optional === 1,
+    ingredientId: row.ingredient_id,
   }
 }
 

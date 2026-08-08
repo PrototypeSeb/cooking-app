@@ -13,8 +13,14 @@ import type { GroceryItem } from '../lib/api'
  * carries one — `substitutes[]` is empty for all 389 ingredients today
  * (R12); this block starts lighting up on its own as §6.5.2's
  * skip-substituting action logs real swaps, with no further UI work.
+ *
+ * §6.9 follow-up: the "About X" row at the bottom opens the ingredient
+ * detail popup (IngredientDetailModal) — natural reading order is *why is
+ * this here* (this sheet) then *what is this* (that modal). Only rendered
+ * when the item resolved to a real master row (`ingredientId`) — a manual
+ * or unmatched line has nothing to open.
  */
-export function WhySheet({ item, onClose }: { item: GroceryItem; onClose: () => void }) {
+export function WhySheet({ item, onClose, onShowIngredient }: { item: GroceryItem; onClose: () => void; onShowIngredient?: () => void }) {
   return (
     <div className="fixed inset-0 z-30 flex flex-col justify-end bg-neutral-900/40 sm:items-center sm:justify-center" onClick={onClose}>
       <div
@@ -63,6 +69,13 @@ export function WhySheet({ item, onClose }: { item: GroceryItem; onClose: () => 
             <p className="text-sm text-neutral-400">No planned recipes to show.</p>
           )}
         </div>
+        {onShowIngredient && (
+          <div className="border-t border-neutral-100 p-4 pt-3">
+            <button type="button" onClick={onShowIngredient} className="text-sm font-medium text-accent-600 hover:underline">
+              About {item.name}
+            </button>
+          </div>
+        )}
       </div>
     </div>
   )

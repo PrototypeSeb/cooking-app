@@ -4,6 +4,7 @@ import { getCachedPlan, subscribeCacheChanged } from '../lib/offline/cache'
 import { currentWeekDates, dayChipLabel } from '../lib/format'
 import { Link } from '../router'
 import { RecipePickerSheet } from '../components/RecipePickerSheet'
+import { SkeletonRow, SkeletonText } from '../components/Skeleton'
 
 const SLOTS: Array<{ value: Slot; label: string }> = [
   { value: 'breakfast', label: 'Breakfast' },
@@ -115,7 +116,21 @@ export function Plan({ onUnauthorized }: { onUnauthorized: () => void }) {
     return <p className="p-6 text-center text-sm text-neutral-500">Couldn't load your plan. Check your connection and reload.</p>
   }
   if (plan === undefined) {
-    return <p className="p-6 text-center text-sm text-neutral-400">Loading…</p>
+    // §8.4a: fetchPlan is cache-first now (api.ts) — this is the genuine
+    // cold-start case. Shaped like the day-chip + slot layout rather than a
+    // spinner (Addendum 2: a barely-visible "Loading…" read as "broken").
+    return (
+      <div className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-4 pt-4 pb-24 sm:px-6" aria-busy="true" aria-label="Loading your plan">
+        <SkeletonText className="h-6 w-24" />
+        {[0, 1, 2].map((slot) => (
+          <div key={slot} className="flex flex-col gap-1">
+            <SkeletonText className="h-4 w-32" />
+            <SkeletonRow />
+            <SkeletonRow />
+          </div>
+        ))}
+      </div>
+    )
   }
 
   const bySlot = new Map<Slot, PlanEntry[]>()

@@ -20,6 +20,8 @@
  * per-origin connection pool, queueing up every *other* request behind it
  * — which is what "every tap felt slow, the whole trip" actually was.
  */
+import { recordTiming } from '../timing'
+
 type Listener = (online: boolean) => void
 
 const listeners = new Set<Listener>()
@@ -30,11 +32,31 @@ export function isOnline(): boolean {
 
 export const NETWORK_TIMEOUT_MS = 4000
 
+function requestLabel(input: RequestInfo | URL): string {
+  try {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+    return new URL(url, typeof location === 'undefined' ? 'http://localhost' : location.href).pathname
+  } catch {
+    return String(input)
+  }
+}
+
 export async function fetchWithTimeout(input: RequestInfo | URL, init: RequestInit = {}, timeoutMs = NETWORK_TIMEOUT_MS): Promise<Response> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
+  // §8.4a: every real network attempt this app makes goes through here —
+  // see timing.ts's header for why this is the one instrumentation point
+  // that covers apiFetch, the write queue's flush, and thumb warming alike.
+  const label = requestLabel(input)
+  const start = typeof performance === 'undefined' ? Date.now() : performance.now()
+  const elapsed = () => Math.round((typeof performance === 'undefined' ? Date.now() : performance.now()) - start)
   try {
-    return await fetch(input, { ...init, signal: controller.signal })
+    const res = await fetch(input, { ...init, signal: controller.signal })
+    recordTiming({ label, kind: 'network', durationMs: elapsed(), ok: res.ok, at: new Date().toISOString() })
+    return res
+  } catch (err) {
+    recordTiming({ label, kind: 'network', durationMs: elapsed(), ok: false, at: new Date().toISOString() })
+    throw err
   } finally {
     clearTimeout(timer)
   }

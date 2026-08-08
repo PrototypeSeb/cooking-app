@@ -11,7 +11,16 @@ export function RecipeCard({ recipe }: { recipe: RecipeSummary }) {
       <div className="aspect-4/3 w-full overflow-hidden bg-neutral-100">
         {recipe.heroImageKey ? (
           <img
-            src={imageUrl(recipe.heroImageKey, 'card')}
+            // §8.4a: this tile renders at well under 200px on a phone — the
+            // 640px `card` variant (measured p50 ~69KB across the real
+            // library) was ~3.6x the bytes the 320px `thumb` variant
+            // (~19KB) needs there. `srcSet`/`sizes` let a wider viewport
+            // (tablet/desktop grid columns) still ask for `card` rather
+            // than upscaling a 320px image, so this isn't a quality
+            // trade-off, just not fetching more than the layout can show.
+            src={imageUrl(recipe.heroImageKey, 'thumb')}
+            srcSet={`${imageUrl(recipe.heroImageKey, 'thumb')} 320w, ${imageUrl(recipe.heroImageKey, 'card')} 640w`}
+            sizes="(min-width: 1024px) 180px, (min-width: 640px) 220px, 45vw"
             alt=""
             loading="lazy"
             decoding="async"

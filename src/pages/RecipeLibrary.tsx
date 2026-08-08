@@ -13,6 +13,7 @@ import {
 } from '../lib/recipe-filters'
 import { RecipeCard } from '../components/RecipeCard'
 import { FilterSheet } from '../components/FilterSheet'
+import { SkeletonCard } from '../components/Skeleton'
 
 const SORT_LABELS: Record<SortOption, string> = {
   recent: 'Recently added',
@@ -37,6 +38,7 @@ function countActiveFilters(f: RecipeFilters): number {
 export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [recipes, setRecipes] = useState<RecipeSummary[] | null>(null)
   const [error, setError] = useState<'offline' | 'other' | false>(false)
+  const [slow, setSlow] = useState(false)
   const [filters, setFilters] = useState<RecipeFilters>(DEFAULT_FILTERS)
   const [sortBy, setSortBy] = useState<SortOption>('recent')
   const [sheetOpen, setSheetOpen] = useState(false)
@@ -53,6 +55,17 @@ export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }
         else setError('other')
       })
   }, [onUnauthorized])
+
+  // §8.4a: this read has no cache to fail fast into (fetchRecipes now waits
+  // up to SLOW_READ_TIMEOUT_MS, 12s, rather than the old 4s), so a slow-but-
+  // working connection can leave the skeleton up for a while. Past the point
+  // where the old bound would have given up, say so rather than leaving the
+  // skeleton looking identical at 1s and at 10s.
+  useEffect(() => {
+    if (recipes !== null || error) return
+    const timer = setTimeout(() => setSlow(true), 4000)
+    return () => clearTimeout(timer)
+  }, [recipes, error])
 
   const filterOptions = useMemo(
     () =>
@@ -148,7 +161,20 @@ export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }
       )}
 
       {!error && recipes === null && (
-        <p className="py-12 text-center text-sm text-neutral-400">Loading recipes…</p>
+        // §8.4a: this page has no offline cache by design (§8.4: "not
+        // cached: the full library"), so it hits this state on every visit
+        // — exactly the screen Addendum 2's "barely-visible Loading… reads
+        // as blank" finding was about. Grid-shaped, not a spinner.
+        <>
+          {slow && (
+            <p className="pb-2 text-center text-xs text-neutral-400">Still loading — this can take a moment on a slow connection.</p>
+          )}
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5" aria-busy="true" aria-label="Loading recipes">
+            {Array.from({ length: 10 }, (_, i) => (
+              <SkeletonCard key={i} />
+            ))}
+          </div>
+        </>
       )}
 
       {!error && recipes !== null && results.length === 0 && (

@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+// Pure function, no shared module state — safe to import statically
+// alongside the dynamic-import-per-test pattern the rest of this file uses.
+import { opsFlushTimeoutMs } from './queue'
 
 // Every test gets a fresh module registry AND a fresh, uniquely-named fake-
 // indexeddb database — queue.ts intentionally keeps module-level state (the
@@ -208,5 +211,21 @@ describe('startup catch-up', () => {
     await vi.waitFor(async () => {
       expect((await queue.getQueueStatus()).pendingCount).toBe(0)
     })
+  })
+})
+
+describe('opsFlushTimeoutMs', () => {
+  it('is the 4s default plus 500ms per op, even for a single op', () => {
+    expect(opsFlushTimeoutMs(0)).toBe(4000)
+    expect(opsFlushTimeoutMs(1)).toBe(4500)
+  })
+
+  it('scales up 500ms per queued op', () => {
+    expect(opsFlushTimeoutMs(10)).toBe(4000 + 10 * 500)
+  })
+
+  it('caps at 20s regardless of how large the batch gets', () => {
+    expect(opsFlushTimeoutMs(100)).toBe(20_000)
+    expect(opsFlushTimeoutMs(100_000)).toBe(20_000)
   })
 })

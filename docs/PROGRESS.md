@@ -1882,3 +1882,223 @@ universally (not just to the new words):
   closed generally.
 
 26 new tests (46 total in units.test.ts), 671 passing overall.
+
+## Phase 4 follow-up — Cook Mode fit, photo capture fix, weak-network priority, ingredient detail popup (2026-08-08)
+
+Four items from one planning pass (Opus planned, Sonnet built), in priority
+order. Not a roadmap phase — a follow-up session on top of the already-
+deployed Phase 4. 721 tests passing (up from 671), both `tsc --noEmit`
+passes clean, and a live Browser-pane pass against a real local D1/R2
+(`wrangler dev`, existing local data — 232 recipes, 389 ingredients)
+verified the observable pieces this environment can actually check.
+
+### 1. Cook Mode — measured against the real step-length distribution
+
+Parsed the real step text (267 steps, 59 recipes with steps — matches the
+"173 of 232 have none" figure exactly) rather than eyeballing examples:
+median step 156 chars, p90 319, max 553. At the old fixed `text-3xl`/
+`text-4xl` sizing, roughly 1 step in 5 overflowed on a 15 Pro and closer to
+1 in 2 on a smaller phone.
+
+Fix, in `src/components/CookMode.tsx`:
+- **Reclaimed chrome**: dropped the decorative 48px step-number circle
+  (redundant with "Step N of M" already in the header) and folded the
+  meta line (duration/passive/station) into the header instead of below
+  the text.
+- **Measure-and-fit sizing**: `chooseFontSize` walks a 22px-48px ladder
+  (raised from the originally-planned 40px ceiling once Sebastian named
+  the iPad/Windows PC as real targets — measurement-based sizing scales up
+  automatically on more room, so this was a one-line change) against the
+  box's real rendered height. Both `chooseFontSize` and `computeChunks`
+  take a measurement callback rather than touching the DOM themselves, so
+  the fit algorithms are unit-tested in jsdom (which has no real layout)
+  with fake height functions — same pattern as photo.ts's stubbed-canvas
+  tests below.
+- **Sentence-boundary chunking** (`computeChunks`/`splitSentences`) as the
+  fallback for the rare step that still doesn't fit at the floor — verified
+  safe because every step over 320 chars in the real library has 2 or
+  more sentences. Back navigation lands on the previous step's last chunk
+  (`landOnLastChunkRef`), symmetric with how Next walked forward.
+- **Real safe-area bug found while building this**: Cook Mode's header had
+  no `env(safe-area-inset-top)` — `position: fixed` (`fixed inset-0`)
+  isn't reached by `body`'s padding (see the first real-device pass's
+  notch fix below in this file), so "Step 3 of 9" sat under the Dynamic
+  Island. Fixed with the same `calc(1.25rem + env(...))` pattern the
+  footer already used.
+- Stray `**`/`~~` markdown artifacts (flagged as a "still open" item in
+  the original Phase 4 session) now stripped at render time
+  (`stripStepMarkdown`).
+
+Live-verified against a real recipe (4 steps): zero overflow at any step,
+chosen sizes 46/34/48/48px — auto-fit is "short steps get bigger, long
+steps get smaller," not a uniform shrink. 19 tests in `CookMode.test.tsx`.
+
+### 2. Photo capture — root cause was silent PNG fallback, not the cap
+
+Diagnosed, not guessed: `canvas.toDataURL('image/webp', quality)` silently
+returns lossless PNG (ignoring `quality` entirely) on a browser whose
+canvas can't encode webp — every rung of the old quality ladder produced
+byte-identical, far-too-big PNG. Confirmed the 40KB cap itself is fine by
+measuring all 86 real processed cover images (max 32.9KB at 320px,
+`scripts/images.ts`'s identical pipeline) — the encoder was the bug, not
+the budget.
+
+Fix, in `src/lib/photo.ts`: detect the real format once (`supportedFormat`,
+a 1x1 canvas probe), fall back to jpeg (universally supported, honours
+quality, compresses photos far better than lossless PNG). Extended the
+quality ladder, added a width step-down (320 to 288 to 256) for the thumb
+specifically, gave `card`/`full` soft client-side budgets, and made the
+thumb path throw a clear, actionable error rather than silently uploading
+something that will 413. Server side (`routes/photos.ts`, `routes/
+images.ts`): reads the real format off each variant's `data:image/...`
+prefix instead of assuming webp, stores it as R2 metadata, and serves the
+honest `Content-Type` — fixes a latent mislabeling bug too, not just the
+cap rejection. 6 client tests (stubbed canvas), 6 server tests.
+
+### 3. Offline vs. weak network — reframed, not weakened
+
+Read the full Phase 2B history first. Nothing in the offline layer (outbox,
+optimistic patches, thumb/recipe cache, `subscribeCacheChanged`) was
+removed or weakened — Sebastian's explicit instruction, and the plan this
+session followed.
+
+**Decision logged as D-26** (`docs/PRD.md` §13, plus new §8.4a): the §8.4
+airplane-mode test stays a required regression, but is no longer the
+active bar for new work — weak-network performance is. `CLAUDE.md`'s
+non-negotiables section updated to match; its "Current state" block was
+also stale (still said Phase 3 wasn't deployed and didn't mention Phase 4
+at all) and got refreshed in the same pass.
+
+Concrete engineering changes, in priority order:
+- **`fetchPlan`/`fetchGroceryList` are stale-while-revalidate**, not
+  network-first (`staleWhileRevalidate` in `src/lib/api.ts`) — the store
+  screen used to wait on a full round trip even with a perfect copy
+  already in IndexedDB. Reuses `subscribeCacheChanged` (built in Phase 2B
+  for the optimistic-patch race) to push the fresh copy in once the
+  background refresh lands. A background 401 can't reject anything
+  anyone's awaiting, so it's routed through a new `subscribeUnauthorized`
+  channel instead (wired once in `App.tsx`) rather than silently lost.
+  The reconciler that fires after the write queue drains (`queue.ts`'s
+  "signal restored" moment) deliberately calls the network-forcing
+  `refreshPlan`/`refreshGroceryList` directly, not the public cache-first
+  functions — using the public ones there would have silently defeated
+  the one real fetch that moment exists to force.
+- **Thumbnails are cache-first in the service worker** (`src/sw.ts`) —
+  content-addressed and immutable, so checking the network first before
+  falling back only cost latency for zero correctness benefit.
+- **Right-sized images**: `RecipeCard` now requests `thumb` (320px, ~19KB)
+  instead of `card` (640px, ~69KB) for a tile that renders under 200px;
+  `RecipeDetail`'s hero uses `srcSet`/`sizes` (`card` default, `full` for
+  wide/high-DPR viewports) instead of unconditionally fetching `full`
+  (1280px) even on a phone. Verified live: `RecipeCard` network requests
+  now hit `/thumb`, confirmed via the Browser pane.
+- **Plan-related prefetch is deferred to idle and throttled**
+  (`mapWithConcurrency`, `runWhenIdle` in `api.ts`) — it used to fan out
+  up to ~23 simultaneous requests immediately on plan load, competing
+  with the foreground fetch for the browser's connection pool. On a
+  self-reported slow/data-saving connection it also fetches fewer new
+  recipes this pass — but pruning always targets the full plan
+  regardless, never just the throttled subset, since narrowing both would
+  silently evict an already-cached recipe a previous faster session had
+  warmed.
+- **Split timeout policy**: cache-backed reads keep the 4s default;
+  `fetchRecipes`/`fetchPantry`/`fetchPickOptions`/`requestPick`/
+  `fetchSettings` — reads with no offline fallback at all — now get 12s
+  (`SLOW_READ_TIMEOUT_MS`), since for those the old bound didn't "fail
+  fast into a fallback," it just failed a connection that was genuinely
+  working. `RecipeLibrary` shows a "still loading, slow connection" hint
+  past 4s rather than leaving an identical-looking skeleton up at 1s and
+  at 10s.
+- **`doFlush`'s 4s bound now scales with batch size**
+  (`opsFlushTimeoutMs`, `queue.ts`) — flagged explicitly open in an
+  earlier session. `4000 + 500ms x pending-op-count`, capped at 20s, so a
+  small flush (the common case, and what the airplane-mode regression's
+  retry cadence depends on) still fails fast while a large post-offline-
+  trip batch gets room to actually land on remote D1.
+- **Skeleton loading states** (`src/components/Skeleton.tsx`) replace
+  barely-visible "Loading..." text on Home/Grocery/Plan/RecipeLibrary —
+  the exact failure shape Addendum 2 (first real-device pass) diagnosed
+  as reading like "the app is broken."
+- **In-app timing readout** (`src/lib/timing.ts`, surfaced in
+  `Settings.tsx`'s new "Connection speed" panel) — the last 20 real
+  requests, cache vs. network, with duration and pass/fail. This is
+  Sebastian's chosen answer to "how do we measure" (over a Mac + Safari
+  remote inspector): every prior verdict on real-world speed in this
+  project came from manual phone testing, because this environment cannot
+  measure real click-to-response latency. Verified live: the panel showed
+  real durations (`/api/settings` 22ms, `/api/recipes` 2ms, `/api/session`
+  316ms) with no console errors.
+
+**Deliberately deferred, not forgotten**: `/api/recipes`'s payload size
+(the `ingredientSearchBlob` field) was never actually measured, and an
+ETag/304 path for it was flagged in planning as worth doing but was cut
+from this session's scope to avoid under-baking a caching-correctness
+feature under time pressure. Worth its own pass.
+
+### 4. Ingredient detail popup (§6.9), read-only
+
+New endpoint `GET /api/ingredients/:id` (`workers/api/src/routes/plans.ts`),
+registered in `index.ts` after the existing `/api/ingredients/all` check —
+a routing-order trap flagged explicitly in planning, guarded further by
+the route's own regex only matching numeric ids. One round trip (three
+queries in parallel): the ingredient plus `pantry_state` left join,
+resolved substitutes (name + pantry status), and a real
+`recipe_ingredients` to `recipes` "used in" join with `GROUP BY r.id` —
+that table has no uniqueness on `(recipe_id, ingredient_id)` (divided use,
+marinade plus garnish), so a naive join would double-count. `sourcing_type`/
+`manual_override` are never selected at all — §6.6 states outright they're
+settings-only, and this endpoint is reachable from the grocery list. 7
+route tests (`plans.test.ts`) cover the response shape, the hide-the-
+machinery contract, 404s, and the empty-substitutes short-circuit — real
+join/`GROUP BY` correctness isn't provable with an in-memory fake that
+doesn't execute real SQL (same boundary already drawn around every other
+join-heavy route handler in this codebase; verified live instead, see
+below).
+
+Client: `IngredientDetailModal.tsx` — bottom sheet on phone, centered from
+`sm:` up (matches every other overlay in the app; Sebastian confirmed this
+over the originally-sketched centered-always spec). Reachable from the
+grocery list (`WhySheet`'s new "About X" row, and a same-name cluster's
+heading in `Grocery.tsx`, both gated on a non-null `ingredientId`) and from
+a recipe's ingredient list (`RecipeDetail.tsx`; required threading
+`ingredientId` through `RecipeIngredientView`/`mapRecipeIngredient`
+end-to-end, since the SQL already selected it but the mapper dropped it —
+only matched lines become buttons, a display-text-only line stays plain
+text). Offline: falls back to whatever the ingredient master cache already
+has (name/store/aisle/substitute names resolved from the same cached
+array) with an honest "the rest needs a connection" line — deliberately
+NOT fattening `/api/ingredients/all` to carry every field, since that
+payload is refetched on every plan load and item 3 above is trying to
+shrink it, not grow it. 6 component tests.
+
+**Two real-data findings from live verification, not assumed**:
+- `cooking_roles`'s salt/fat/acid value is stored as `Salt Fat Acid -
+  Essential` — the 0001 schema file's own comment spells it
+  `Salt-Fat-Acid Essential`, which doesn't match the live, transform-seeded
+  data. The relabeling map was keyed off the doc and silently fell
+  through to the raw string until caught via a real Browser-pane pass
+  (fetching all 389 ingredient-detail rows to collect the actual live
+  enum values) and fixed. The schema comment is now known-stale for this
+  one value; worth a correction there in its own pass.
+- "Stick Butter" (the exact ingredient the previous grocery-clustering
+  session deliberately kept `stick`/`block` OUT of the unit vocabulary
+  for) renders as a real, correctly-matched, tappable ingredient line on a
+  real recipe (`arepitas-de-yuca-cassava-fritters`) — live confirmation
+  that decision is still paying off.
+
+### Still open after this session
+
+- `/api/recipes` payload size/ETag — deferred, see above.
+- The stale-while-revalidate change (item 3) touches the one code path
+  the §8.4 airplane-mode acceptance test depends on for correctness. It's
+  reasoned through carefully (the reconciler bypasses it on purpose) and
+  unit-tested, but per the original plan's own risk note, a real two-phone
+  airplane-mode re-run would be the honest close-out — not done this
+  session, this environment can't do it.
+- Cook Mode's wake lock and safe-area fixes are unverified on a real
+  device beyond code review, same category as every prior safe-area/
+  wake-lock finding in this project.
+- `IngredientDetailModal` has no focus trap (Tab doesn't cycle within it) —
+  matches every other overlay in this app except CookMode, which is the
+  only one that ever implemented one; noted as a deliberate scope cut
+  rather than an oversight.

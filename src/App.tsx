@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { checkSession } from './lib/api'
+import { checkSession, subscribeUnauthorized } from './lib/api'
 import { PasscodeGate } from './components/PasscodeGate'
 import { TabBar } from './components/TabBar'
 import { InstallBanner } from './components/InstallBanner'
@@ -81,6 +81,12 @@ function App() {
   }, [])
 
   const handleUnauthorized = useCallback(() => setAuthState('unauthenticated'), [])
+
+  // §8.4a: fetchPlan/fetchGroceryList's stale-while-revalidate background
+  // refresh (api.ts) can discover an expired session with nothing awaiting
+  // its result — `subscribeUnauthorized` is the one channel that still
+  // routes that back to the same logout path a foreground 401 already used.
+  useEffect(() => subscribeUnauthorized(handleUnauthorized), [handleUnauthorized])
 
   if (authState === 'checking') {
     return <main className="flex min-h-svh items-center justify-center bg-neutral-50" />

@@ -8,7 +8,54 @@ import {
   type AppSettings,
   type RecipeSummary,
 } from '../lib/api'
+import { getTimings, subscribeTimings, type TimingEntry } from '../lib/timing'
 import { Link } from '../router'
+
+/**
+ * §8.4a: there's no way to measure real click-to-response latency from this
+ * environment — every verdict on "is it fast" so far has come from
+ * Sebastian testing on his own phone. This is the cheap alternative to a
+ * Mac + Safari's remote inspector: the last 20 real requests, in-app,
+ * updating live via `subscribeTimings` (timing.ts) as they happen elsewhere
+ * in the app. A `cache` row near 0ms is the cache-first change (api.ts)
+ * actually doing its job; a `network` row is what the connection itself
+ * took, cache or no cache.
+ */
+function ConnectionTimings() {
+  const [timings, setTimings] = useState<readonly TimingEntry[]>(() => getTimings())
+
+  useEffect(() => subscribeTimings(setTimings), [])
+
+  return (
+    <section className="flex flex-col gap-3 rounded-xl border border-neutral-200 bg-neutral-0 p-4">
+      <h2 className="text-sm font-medium text-neutral-800">Connection speed</h2>
+      <p className="text-xs text-neutral-500">
+        The last {timings.length === 0 ? '' : timings.length + ' of '}20 requests this app has made, most recent first. "cache" means it
+        came from what's already on your phone — it should read near 0ms.
+      </p>
+      {timings.length === 0 ? (
+        <p className="text-sm text-neutral-400">Nothing recorded yet this session.</p>
+      ) : (
+        <ul className="flex flex-col gap-1 font-mono text-xs">
+          {timings.map((t, i) => (
+            <li key={i} className="flex items-center gap-2 text-neutral-600">
+              <span
+                className={`w-14 shrink-0 rounded px-1.5 py-0.5 text-center font-sans font-medium ${
+                  t.kind === 'cache' ? 'bg-accent-100 text-accent-700' : 'bg-neutral-100 text-neutral-600'
+                }`}
+              >
+                {t.kind}
+              </span>
+              <span className={`w-16 shrink-0 text-right tabular-nums ${!t.ok ? 'text-red-600' : ''}`}>{t.durationMs}ms</span>
+              <span className="truncate">{t.label}</span>
+              {!t.ok && <span className="shrink-0 text-red-600">failed</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}
 
 /**
  * §6.4.1's two settings requirements, in one place: the standing breakfast
@@ -169,6 +216,8 @@ export function Settings({ onUnauthorized }: { onUnauthorized: () => void }) {
           </span>
         </label>
       </section>
+
+      <ConnectionTimings />
     </div>
   )
 }

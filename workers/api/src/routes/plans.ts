@@ -190,3 +190,112 @@ export async function getAllIngredients(db: D1Database): Promise<Response> {
     })),
   )
 }
+
+interface IngredientDetailRow {
+  id: number
+  name: string
+  ingredient_type: string | null
+  grocery_location: string
+  default_store: string | null
+  is_specialty: number
+  cooking_roles: string
+  usage_frequency: string | null
+  contains_allergens: string
+  substitutes: string
+  pantry_status: string | null
+  last_purchased_at: string | null
+}
+
+interface SubstituteRow {
+  id: number
+  name: string
+  pantry_status: string | null
+}
+
+interface UsedInRow {
+  slug: string
+  title: string
+  is_component: number
+  times_cooked: number
+}
+
+/**
+ * GET /api/ingredients/:id — Phase 4 follow-up, §6.9's read-only ingredient
+ * detail popup. One round trip (three queries, in parallel) rather than
+ * three endpoints, per §8.4a's "fewer round trips on a weak connection"
+ * priority: the ingredient row itself, its substitutes resolved to names +
+ * pantry status, and a real `recipe_ingredients` → `recipes` join for "used
+ * in" — no endpoint did that join in this direction before.
+ *
+ * `sourcing_type` and `manual_override` are deliberately never selected —
+ * §6.6 states outright that both are settings-only, "never visible during
+ * planning or shopping," and this modal is reachable from the grocery list.
+ *
+ * `GROUP BY r.id` matters and isn't decorative: `recipe_ingredients` has no
+ * uniqueness on `(recipe_id, ingredient_id)` (0001's own comment — divided
+ * use, or once in a marinade and once as a garnish), so a naive join would
+ * double-count a recipe that uses this ingredient twice.
+ */
+export async function getIngredientDetail(db: D1Database, idParam: string): Promise<Response> {
+  const id = Number(idParam)
+  if (!Number.isInteger(id) || id <= 0) return new Response('Not found', { status: 404 })
+
+  const ingredient = await db
+    .prepare(
+      `SELECT i.id, i.name, i.ingredient_type, i.grocery_location, i.default_store, i.is_specialty,
+              i.cooking_roles, i.usage_frequency, i.contains_allergens, i.substitutes,
+              p.status AS pantry_status, p.last_purchased_at
+         FROM ingredients i
+         LEFT JOIN pantry_state p ON p.ingredient_id = i.id
+        WHERE i.id = ?;`,
+    )
+    .bind(id)
+    .first<IngredientDetailRow>()
+  if (!ingredient) return new Response('Not found', { status: 404 })
+
+  const substituteIds = (JSON.parse(ingredient.substitutes) as number[]).filter((n) => Number.isInteger(n))
+
+  const [substitutesResult, usedInResult] = await Promise.all([
+    substituteIds.length === 0
+      ? Promise.resolve({ results: [] as SubstituteRow[] })
+      : db
+          .prepare(
+            `SELECT s.id, s.name, ps.status AS pantry_status
+               FROM ingredients s
+               LEFT JOIN pantry_state ps ON ps.ingredient_id = s.id
+              WHERE s.id IN (${substituteIds.map(() => '?').join(',')});`,
+          )
+          .bind(...substituteIds)
+          .all<SubstituteRow>(),
+    db
+      .prepare(
+        `SELECT r.slug, r.title, r.is_component, r.times_cooked
+           FROM recipe_ingredients ri
+           JOIN recipes r ON r.id = ri.recipe_id
+          WHERE ri.ingredient_id = ?
+          GROUP BY r.id
+          ORDER BY r.times_cooked DESC, r.title ASC
+          LIMIT 50;`,
+      )
+      .bind(id)
+      .all<UsedInRow>(),
+  ])
+
+  return Response.json({
+    id: ingredient.id,
+    name: ingredient.name,
+    ingredientType: ingredient.ingredient_type,
+    defaultStore: ingredient.default_store,
+    isSpecialtyStore: ingredient.is_specialty === 1,
+    groceryLocation: parseJsonArray(ingredient.grocery_location),
+    usageFrequency: ingredient.usage_frequency,
+    cookingRoles: parseJsonArray(ingredient.cooking_roles),
+    containsAllergens: parseJsonArray(ingredient.contains_allergens),
+    pantry: { status: ingredient.pantry_status, lastPurchasedAt: ingredient.last_purchased_at },
+    substitutes: substitutesResult.results.map((s) => ({ id: s.id, name: s.name, pantryStatus: s.pantry_status })),
+    usedIn: {
+      count: usedInResult.results.length,
+      recipes: usedInResult.results.map((r) => ({ slug: r.slug, title: r.title, isComponent: r.is_component === 1, timesCooked: r.times_cooked })),
+    },
+  })
+}

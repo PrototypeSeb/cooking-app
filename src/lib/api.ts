@@ -14,6 +14,7 @@ import { getCachedGroceryList, getCachedIngredientMaster, getCachedPlan, getCach
 import { pruneThumbCache, warmThumbCache } from './offline/images'
 import { enqueueOp, setReconciler } from './offline/queue'
 import { fetchWithTimeout, isOnline } from './offline/network-status'
+import { recordTiming } from './timing'
 
 export interface RecipeSummary {
   id: number
@@ -43,6 +44,8 @@ export interface RecipeIngredientView {
   prepNote: string | null
   group: string | null
   isOptional: boolean
+  /** §6.9: null for a display-text-only line with no matched master row — stays untappable. */
+  ingredientId: number | null
 }
 
 export interface RecipeStepView {
@@ -75,6 +78,62 @@ export class UnauthorizedError extends Error {
     super('Unauthorized')
     this.name = 'UnauthorizedError'
   }
+}
+
+/**
+ * §8.4a follow-up: `fetchPlan`/`fetchGroceryList` below return a cached copy
+ * immediately and refresh over the network in the background (see
+ * `staleWhileRevalidate`) — nobody's awaiting that background call, so a
+ * session that expired mid-background-refresh can't reject its way to the
+ * caller the way a foreground 401 always could. This is the one channel
+ * that still forces a re-login instead of the app quietly going stale
+ * forever. App.tsx subscribes once, globally.
+ */
+type UnauthorizedListener = () => void
+const unauthorizedListeners = new Set<UnauthorizedListener>()
+export function subscribeUnauthorized(cb: UnauthorizedListener): () => void {
+  unauthorizedListeners.add(cb)
+  return () => unauthorizedListeners.delete(cb)
+}
+function notifyUnauthorized(): void {
+  unauthorizedListeners.forEach((cb) => cb())
+}
+
+/**
+ * §8.4a: the store-relevant reads (plan, grocery list) are stale-while-
+ * revalidate, not network-first — network-first meant the store screen
+ * waited on the network's full round trip even when a perfect copy already
+ * sat in IndexedDB, which is the leading suspect behind "still feels slow,
+ * the whole trip" surviving Phase 2B's timeout-bounding fix. When a cached
+ * copy exists, it's returned immediately and `refresh` runs in the
+ * background; `setCachedPlan`/`setCachedGroceryList` already notify
+ * `subscribeCacheChanged` on success (Phase 2B, built for the optimistic-
+ * patch race), which is what makes an already-mounted screen pick up the
+ * fresher data a beat later with no new plumbing. A background failure
+ * leaves the cache exactly as stale as network-first's own cache-fallback
+ * left it — the only new case handled specially is `UnauthorizedError`,
+ * routed to `notifyUnauthorized` since nothing here is awaiting it directly.
+ */
+async function staleWhileRevalidate<T>(getCached: () => Promise<T | undefined>, refresh: () => Promise<T>, label: string): Promise<T> {
+  const start = typeof performance === 'undefined' ? Date.now() : performance.now()
+  const cached = await getCached()
+  if (cached !== undefined) {
+    // §8.4a's timing readout (Settings.tsx): this is the number that should
+    // be near-zero if the cache-first change above is actually doing its
+    // job — see timing.ts's header.
+    recordTiming({
+      label,
+      kind: 'cache',
+      durationMs: Math.round((typeof performance === 'undefined' ? Date.now() : performance.now()) - start),
+      ok: true,
+      at: new Date().toISOString(),
+    })
+    refresh().catch((err) => {
+      if (err instanceof UnauthorizedError) notifyUnauthorized()
+    })
+    return cached
+  }
+  return refresh()
 }
 
 /**
@@ -114,6 +173,20 @@ async function apiFetch(input: string, init?: RequestInit, timeoutMs?: number): 
   if (res.status === 401) throw new UnauthorizedError()
   return res
 }
+
+/**
+ * §8.4a: the default 4s bound (network-status.ts's `NETWORK_TIMEOUT_MS`) is
+ * right for a *cache-backed* read — its whole point is failing fast into
+ * the fallback. But a handful of reads have no cache to fall back to at all
+ * (§8.4 deliberately excludes them: the full recipe library, the pantry,
+ * guided-pick options, settings) — for those, the same 4s bound doesn't
+ * "fail fast into a fallback," it just fails, on a connection that was
+ * genuinely working and would have come back with an answer a few seconds
+ * later. `fetchRecipes`/`fetchPantry`/`fetchPickOptions`/`requestPick`/
+ * `fetchSettings` use this longer bound instead — slow is still better than
+ * wrong-shaped-fast-fail when there's nothing behind it to fall back to.
+ */
+export const SLOW_READ_TIMEOUT_MS = 12_000
 
 /**
  * Phase 2B finding, live (see docs/PROGRESS.md): this had no offline
@@ -160,7 +233,7 @@ export async function submitPasscode(passcode: string): Promise<boolean> {
 }
 
 export async function fetchRecipes(): Promise<RecipeSummary[]> {
-  const res = await apiFetch('/api/recipes')
+  const res = await apiFetch('/api/recipes', undefined, SLOW_READ_TIMEOUT_MS)
   if (!res.ok) throw new Error(`Failed to load recipes: ${res.status}`)
   return res.json()
 }
@@ -228,6 +301,57 @@ export interface Plan {
 }
 
 /**
+ * Runs `tasks` with at most `limit` in flight at once, rather than firing
+ * every task at the same instant (`Promise.all`'s default). §8.4a follow-up:
+ * `warmPlanRelatedCache` below used to fan out one request per planned
+ * entry (up to 10) plus the ingredient master, all simultaneously — on a
+ * weak connection that can starve the *foreground* request (the screen the
+ * cook is actually looking at) of the browser's shared per-origin
+ * connection pool. Bounded concurrency keeps the prefetch from crowding
+ * out the thing it's supposed to be invisible in service of.
+ */
+export async function mapWithConcurrency<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = new Array(items.length)
+  let next = 0
+  async function worker() {
+    while (next < items.length) {
+      const i = next++
+      results[i] = await fn(items[i])
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker))
+  return results
+}
+
+/**
+ * Defers `fn` past the current paint rather than running it inline —
+ * `requestIdleCallback` where available (every real target browser except
+ * Safari, which has never shipped it), a short `setTimeout` otherwise. The
+ * point is only "not competing with what just rendered," not genuine OS-
+ * level idle scheduling, so the fallback doesn't need to be clever.
+ */
+function runWhenIdle(fn: () => void): void {
+  const ric = (globalThis as { requestIdleCallback?: (cb: () => void) => void }).requestIdleCallback
+  if (ric) ric(fn)
+  else setTimeout(fn, 200)
+}
+
+/**
+ * The Network Information API (`navigator.connection`) is Chrome-family
+ * only — Safari has never implemented it — so this is a best-effort
+ * narrowing, not something offline/cache logic may depend on (unlike
+ * `isOnline`/`fetchWithTimeout`, which must work everywhere). Used only to
+ * decide whether the plan-related prefetch below fetches every planned
+ * recipe or just this week's next couple — never to gate anything §8.4
+ * requires to work offline.
+ */
+function isSlowConnection(): boolean {
+  const conn = (navigator as { connection?: { saveData?: boolean; effectiveType?: string } }).connection
+  if (!conn) return false
+  return conn.saveData === true || conn.effectiveType === 'slow-2g' || conn.effectiveType === '2g'
+}
+
+/**
  * §8.4's cached set beyond the plan JSON itself: this week's planned
  * recipes complete with steps, and thumbnail heroes for them. Fired
  * fire-and-forget after a successful plan fetch — never blocks the caller,
@@ -236,31 +360,52 @@ export interface Plan {
  * `pruneRecipeCache`/`pruneThumbCache` are what actually enforce "not
  * cached: the full library" — anything not in THIS plan gets dropped here,
  * every time the plan refreshes.
+ *
+ * §8.4a follow-up: deferred to idle (so it never competes with the
+ * foreground fetch that triggered it) and throttled to 2 concurrent recipe
+ * fetches — see `mapWithConcurrency`'s header for why unbounded fan-out is
+ * a weak-network problem, not just a "more requests" one. On a connection
+ * that self-reports as slow/data-saving, this also caps how much of the
+ * week it bothers *newly fetching* this pass — but pruning always targets
+ * the full plan regardless, never just the throttled subset. Narrowing
+ * both would silently evict an already-cached recipe for a later-in-the-
+ * week entry that a previous, faster session had already warmed — turning
+ * a "fetch less this time" heuristic into a real offline-correctness
+ * regression for §8.4's "this week's planned recipes."
  */
-async function warmPlanRelatedCache(plan: Plan): Promise<void> {
-  const slugs = plan.entries.map((e) => e.recipeSlug)
-  const thumbUrls = plan.entries.filter((e) => e.heroImageKey).map((e) => imageUrl(e.heroImageKey!, 'thumb'))
-  await Promise.all([
-    pruneRecipeCache(slugs).then(() => Promise.all(slugs.map((slug) => fetchRecipeDetail(slug).catch(() => null)))),
-    pruneThumbCache(thumbUrls).then(() => warmThumbCache(thumbUrls)),
-    fetchIngredientMaster().catch(() => {}),
-  ])
+function warmPlanRelatedCache(plan: Plan): void {
+  runWhenIdle(() => {
+    void (async () => {
+      const allSlugs = plan.entries.map((e) => e.recipeSlug)
+      const allThumbUrls = plan.entries.filter((e) => e.heroImageKey).map((e) => imageUrl(e.heroImageKey!, 'thumb'))
+      await Promise.all([pruneRecipeCache(allSlugs), pruneThumbCache(allThumbUrls)])
+
+      const toFetch = isSlowConnection() ? plan.entries.slice(0, 3) : plan.entries
+      const fetchThumbUrls = toFetch.filter((e) => e.heroImageKey).map((e) => imageUrl(e.heroImageKey!, 'thumb'))
+      await Promise.all([
+        mapWithConcurrency(
+          toFetch.map((e) => e.recipeSlug),
+          2,
+          (slug) => fetchRecipeDetail(slug).catch(() => null),
+        ),
+        warmThumbCache(fetchThumbUrls),
+        fetchIngredientMaster().catch(() => {}),
+      ])
+    })()
+  })
+}
+
+async function refreshPlan(): Promise<Plan> {
+  const res = await apiFetch('/api/plan')
+  if (!res.ok) throw new Error(`Failed to load plan: ${res.status}`)
+  const plan: Plan = await res.json()
+  void setCachedPlan(plan)
+  warmPlanRelatedCache(plan)
+  return plan
 }
 
 export async function fetchPlan(): Promise<Plan> {
-  try {
-    const res = await apiFetch('/api/plan')
-    if (!res.ok) throw new Error(`Failed to load plan: ${res.status}`)
-    const plan: Plan = await res.json()
-    void setCachedPlan(plan)
-    void warmPlanRelatedCache(plan)
-    return plan
-  } catch (err) {
-    if (err instanceof UnauthorizedError) throw err
-    const cached = await getCachedPlan()
-    if (cached) return cached
-    throw err
-  }
+  return staleWhileRevalidate(getCachedPlan, refreshPlan, '/api/plan')
 }
 
 export interface GrocerySourceView {
@@ -303,19 +448,17 @@ export interface GroceryList {
   staples: GroceryItem[]
 }
 
+async function refreshGroceryList(): Promise<GroceryList> {
+  const res = await apiFetch('/api/grocery-list')
+  if (!res.ok) throw new Error(`Failed to load grocery list: ${res.status}`)
+  const list: GroceryList = await res.json()
+  void setCachedGroceryList(list)
+  return list
+}
+
+/** §8.4a: cache-first, background-revalidated — see `staleWhileRevalidate`'s header. */
 export async function fetchGroceryList(): Promise<GroceryList> {
-  try {
-    const res = await apiFetch('/api/grocery-list')
-    if (!res.ok) throw new Error(`Failed to load grocery list: ${res.status}`)
-    const list: GroceryList = await res.json()
-    void setCachedGroceryList(list)
-    return list
-  } catch (err) {
-    if (err instanceof UnauthorizedError) throw err
-    const cached = await getCachedGroceryList()
-    if (cached) return cached
-    throw err
-  }
+  return staleWhileRevalidate(getCachedGroceryList, refreshGroceryList, '/api/grocery-list')
 }
 
 // Deliberately NOT read-through-cached and NOT queueable offline — §8.4
@@ -354,6 +497,52 @@ export interface IngredientSearchResult {
 export async function searchIngredients(query: string): Promise<IngredientSearchResult[]> {
   const res = await apiFetch(`/api/ingredients?q=${encodeURIComponent(query)}`)
   if (!res.ok) throw new Error(`Failed to search ingredients: ${res.status}`)
+  return res.json()
+}
+
+// ── Phase 4 follow-up: ingredient detail popup (§6.9) ──────────────────
+
+export interface IngredientSubstituteView {
+  id: number
+  name: string
+  pantryStatus: PantryStatus | null
+}
+
+export interface IngredientUsedInRecipe {
+  slug: string
+  title: string
+  isComponent: boolean
+  timesCooked: number
+}
+
+export interface IngredientDetail {
+  id: number
+  name: string
+  ingredientType: string | null
+  defaultStore: string | null
+  isSpecialtyStore: boolean
+  groceryLocation: string[]
+  usageFrequency: string | null
+  cookingRoles: string[]
+  containsAllergens: string[]
+  pantry: { status: PantryStatus | null; lastPurchasedAt: string | null }
+  substitutes: IngredientSubstituteView[]
+  usedIn: { count: number; recipes: IngredientUsedInRecipe[] }
+}
+
+/**
+ * §6.9, read-only. Deliberately NOT read-through-cached (§8.4a: the modal
+ * that needs this is reachable from the grocery list, but fattening
+ * `/api/ingredients/all` — refetched on every plan load — to carry every
+ * field this needs would grow exactly the payload §8.4a is trying to
+ * shrink, for a screen that's secondary to reading/checking off the list
+ * itself). Offline, the modal still shows what the cached ingredient master
+ * already has (name/store/aisle/substitutes) and says the rest needs a
+ * connection — see IngredientDetailModal.tsx.
+ */
+export async function fetchIngredientDetail(id: number): Promise<IngredientDetail> {
+  const res = await apiFetch(`/api/ingredients/${id}`)
+  if (!res.ok) throw new Error(`Failed to load ingredient: ${res.status}`)
   return res.json()
 }
 
@@ -496,17 +685,17 @@ export interface PickOptions {
 }
 
 export async function fetchPickOptions(): Promise<PickOptions> {
-  const res = await apiFetch('/api/pick/options')
+  const res = await apiFetch('/api/pick/options', undefined, SLOW_READ_TIMEOUT_MS)
   if (!res.ok) throw new Error('Failed to load pick options')
   return res.json()
 }
 
 export async function requestPick(request: PickRequest): Promise<PickResult> {
-  const res = await apiFetch('/api/pick', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(request),
-  })
+  const res = await apiFetch(
+    '/api/pick',
+    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request) },
+    SLOW_READ_TIMEOUT_MS,
+  )
   if (!res.ok) throw new Error('Failed to build a shortlist')
   return res.json()
 }
@@ -552,7 +741,7 @@ export interface Pantry {
 }
 
 export async function fetchPantry(): Promise<Pantry> {
-  const res = await apiFetch('/api/pantry')
+  const res = await apiFetch('/api/pantry', undefined, SLOW_READ_TIMEOUT_MS)
   if (!res.ok) throw new Error('Failed to load the pantry')
   return res.json()
 }
@@ -572,7 +761,7 @@ export interface AppSettings {
 }
 
 export async function fetchSettings(): Promise<AppSettings> {
-  const res = await apiFetch('/api/settings')
+  const res = await apiFetch('/api/settings', undefined, SLOW_READ_TIMEOUT_MS)
   if (!res.ok) throw new Error('Failed to load settings')
   return res.json()
 }
@@ -582,8 +771,16 @@ export async function fetchSettings(): Promise<AppSettings> {
 // imports; importing back would be a cycle), so it takes a reconciler
 // callback instead. Fired once the outbox fully drains after being
 // non-empty — see queue.ts's `reconcileAfterFlush` comment.
+//
+// Deliberately calls `refreshPlan`/`refreshGroceryList` — the network-
+// forcing functions — and NOT the public `fetchPlan`/`fetchGroceryList`.
+// Those are stale-while-revalidate now (§8.4a): with a cache entry already
+// present (which it will be, right after an offline trip), they'd return
+// the stale copy instantly and do the real correction in the background,
+// silently defeating the one real fetch this reconciler exists to force —
+// the acceptance test's "signal restored" moment.
 setReconciler(async () => {
-  await Promise.allSettled([fetchPlan(), fetchGroceryList()])
+  await Promise.allSettled([refreshPlan(), refreshGroceryList()])
 })
 
 // ── Phase 4: recipe import (§6.8) ───────────────────────────────────────

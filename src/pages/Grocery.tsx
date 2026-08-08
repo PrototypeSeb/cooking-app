@@ -14,6 +14,8 @@ import { clusterByName, groupByStoreAndAisle, STORE_ORDER } from '../lib/grocery
 import { getCachedGroceryList, subscribeCacheChanged } from '../lib/offline/cache'
 import { WhySheet } from '../components/WhySheet'
 import { QuickAdd } from '../components/QuickAdd'
+import { SkeletonRow, SkeletonText } from '../components/Skeleton'
+import { IngredientDetailModal } from '../components/IngredientDetailModal'
 
 // §8.1/§5.2: "exactly two hardcoded users" — no accounts, no login. The
 // household's own two names, seeded in that order by migration 0001.
@@ -217,6 +219,7 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [rebuilding, setRebuilding] = useState(false)
   const [rebuildError, setRebuildError] = useState<RebuildError | null>(null)
   const [whyItem, setWhyItem] = useState<GroceryItem | null>(null)
+  const [ingredientModalId, setIngredientModalId] = useState<number | null>(null)
   const [quickAddOpen, setQuickAddOpen] = useState(false)
   const [stapleOpen, setStapleOpen] = useState(false)
   const [shopModeStores, setShopModeStores] = useState<Set<string> | null>(null)
@@ -280,7 +283,23 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
     return <p className="p-6 text-center text-sm text-neutral-500">Couldn't load the grocery list. Check your connection and reload.</p>
   }
   if (list === undefined) {
-    return <p className="p-6 text-center text-sm text-neutral-400">Loading…</p>
+    // §8.4a: fetchGroceryList is cache-first now (api.ts), so this is the
+    // genuine cold-start case — the store screen is exactly where a
+    // barely-visible "Loading…" reading as "broken" (Addendum 2) matters
+    // most. Shaped like a real store/aisle grouping, not a spinner.
+    return (
+      <div className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-4 pt-4 pb-24 sm:px-6" aria-busy="true" aria-label="Loading your grocery list">
+        <SkeletonText className="h-6 w-40" />
+        {[0, 1].map((store) => (
+          <div key={store} className="flex flex-col gap-1">
+            <SkeletonText className="h-4 w-24" />
+            <SkeletonRow />
+            <SkeletonRow />
+            <SkeletonRow />
+          </div>
+        ))}
+      </div>
+    )
   }
 
   const storesPresent = [...new Set(list.items.map((i) => i.store ?? 'Other'))].sort(
@@ -411,7 +430,21 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
                     // "Ginger: three amounts" instead of three unrelated
                     // rows that happen to share a name.
                     <li key={`${cluster.name}-${cluster.items[0].id}`} className="py-1.5">
-                      <p className="pt-0.5 pb-1 text-sm font-medium text-neutral-800">{cluster.name}</p>
+                      {cluster.items[0].ingredientId !== null ? (
+                        // The one place on this screen where the name is a
+                        // label about the *ingredient*, not about a line —
+                        // sends straight to §6.9's detail popup rather than
+                        // the per-line WhySheet the individual rows below use.
+                        <button
+                          type="button"
+                          onClick={() => setIngredientModalId(cluster.items[0].ingredientId)}
+                          className="pt-0.5 pb-1 text-sm font-medium text-neutral-800 hover:underline"
+                        >
+                          {cluster.name}
+                        </button>
+                      ) : (
+                        <p className="pt-0.5 pb-1 text-sm font-medium text-neutral-800">{cluster.name}</p>
+                      )}
                       <ul className="flex flex-col divide-y divide-neutral-100 border-l-2 border-neutral-100 pl-3">
                         {cluster.items.map((item) => (
                           <ItemRow key={item.id} item={item} shopperId={shopperId} onChanged={load} onWhy={() => setWhyItem(item)} hideName />
@@ -459,7 +492,21 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
         </button>
       </div>
 
-      {whyItem && <WhySheet item={whyItem} onClose={() => setWhyItem(null)} />}
+      {whyItem && (
+        <WhySheet
+          item={whyItem}
+          onClose={() => setWhyItem(null)}
+          onShowIngredient={
+            whyItem.ingredientId !== null
+              ? () => {
+                  setIngredientModalId(whyItem.ingredientId)
+                  setWhyItem(null)
+                }
+              : undefined
+          }
+        />
+      )}
+      {ingredientModalId !== null && <IngredientDetailModal ingredientId={ingredientModalId} onClose={() => setIngredientModalId(null)} />}
       {quickAddOpen && (
         <QuickAdd
           onClose={() => setQuickAddOpen(false)}

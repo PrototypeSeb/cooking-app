@@ -5,6 +5,7 @@ import { isToday } from '../lib/format'
 import { Link, navigate } from '../router'
 import { PlanEntryCard } from '../components/PlanEntryCard'
 import { QuickAdd } from '../components/QuickAdd'
+import { SkeletonBlock, SkeletonCard, SkeletonText } from '../components/Skeleton'
 
 const SLOT_ORDER: Slot[] = ['dinner', 'breakfast', 'lunch', 'batch_prep']
 const SLOT_LABELS: Record<Slot, string> = { breakfast: 'Breakfasts', lunch: 'Lunches', dinner: "This week's dinners", batch_prep: 'Batch prep' }
@@ -75,7 +76,24 @@ export function Home({ onUnauthorized }: { onUnauthorized: () => void }) {
     return <p className="p-6 text-center text-sm text-neutral-500">Couldn't load your plan. Check your connection and reload.</p>
   }
   if (plan === undefined) {
-    return <p className="p-6 text-center text-sm text-neutral-400">Loading…</p>
+    // §8.4a: with fetchPlan/fetchGroceryList now cache-first (see api.ts),
+    // this only shows on a genuine cold start — but that's exactly when a
+    // barely-visible "Loading…" reads worst (Addendum 2). Shaped like the
+    // real page rather than a spinner, so it reads as "arriving," not "broken."
+    return (
+      <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 pt-4 pb-24 sm:px-6" aria-busy="true" aria-label="Loading your plan">
+        <SkeletonText className="h-6 w-28" />
+        <SkeletonBlock className="h-20 w-full" />
+        <div className="flex flex-col gap-3">
+          <SkeletonText className="h-5 w-40" />
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+            <SkeletonCard />
+            <SkeletonCard />
+            <SkeletonCard />
+          </div>
+        </div>
+      </div>
+    )
   }
 
   const tonight = plan.entries.find((e) => isToday(e.assignedDate))

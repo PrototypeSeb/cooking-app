@@ -6,26 +6,29 @@ building a feature. Do not re-derive decisions already logged there (§13).
 
 ## Current state (2026-08-07)
 
-Phases 0–3 are code-complete on `main`. **Phases 0–2 are deployed live**
-(https://cooking-app-api.smorontablanco.workers.dev, passcode-gated) and
+**Phases 0–4 are code-complete and deployed live**
+(https://cooking-app-api.smorontablanco.workers.dev, passcode-gated).
 **Phase 2's real exit criterion is met** — §8.4's non-negotiable two-phone
 airplane-mode acceptance test passed on real hardware on the third attempt.
 The first two attempts each found a real gap; see docs/PROGRESS.md's Phase
-2B addenda. The third attempt's "loaded very slowly" report led to bounding
-every remaining unbounded `fetch()` in the offline path (a lying
-`navigator.onLine` is a documented iOS Safari quirk), but that fix's actual
-speed improvement is **unverified** beyond code review — this environment
-can't measure real click-to-response latency. If anyone hears "still feels
-slow," treat it as open, not closed.
+2B addenda. Per **D-26** (PRD §13), that test is now a required regression —
+the queue/cache machinery must not regress — rather than the active bar for
+new offline-adjacent work; see PRD §8.4a for the weak-network benchmark that
+replaces it as the priority.
 
-**Phase 3 is NOT deployed.** Guided pick, the breakfast rotation + monthly
-nudge, and the remaining pantry automation are built, tested (331 passing)
-and verified locally, but shipping them needs `npm run deploy` plus a
-remote `migrations apply` for **0004 and 0005**. Phase 3's exit criterion
-("Sebastian stops opening Notion to choose meals") is behavioral and can
-only be judged by using it for a real Saturday.
+**Phase 4 (Create) shipped and deployed** — web import, clone & vary, manual
+entry, Cook Mode, and photo capture (version `ba7473eb`, commit `a1f562c`) —
+followed by two real-device follow-up fixes, both deployed together as
+version `9d72636b`: six visual/parsing bugs found testing on Sebastian's
+iPhone 15 Pro (commit `cb4578d`), and an expanded ingredient-unit vocabulary
+to shrink the bare-count grocery bucket (commit `6477bbe`).
 
-Two Phase 3 findings worth knowing before touching anything:
+This session is a **Phase 4 follow-up**, not a new roadmap phase: Cook
+Mode's step-length fit (the real 232+ recipe library, not short examples),
+the photo resizer's real-photo rejection bug, the offline/weak-network
+reframe above, and a new read-only ingredient-detail popup.
+
+Two Phase 3 findings still worth knowing before touching pantry/grocery code:
 - **A pre-existing Phase 2A bug made every grocery rebuild 500** whenever
   two planned meals required the same out-of-stock component (duplicate
   `grocery_item_sources` rows against its UNIQUE constraint). Fixed in two
@@ -36,7 +39,7 @@ Two Phase 3 findings worth knowing before touching anything:
   0005. Both are now verified end-to-end against the real library.
 
 Read docs/PROGRESS.md for exactly what each phase shipped/stubbed before
-starting Phase 4 — don't re-derive any of this from the code.
+starting anything new — don't re-derive any of this from the code.
 
 ## Stack
 - React + TypeScript + Vite, installable PWA
@@ -63,7 +66,13 @@ starting Phase 4 — don't re-derive any of this from the code.
 - **Offline shopping is P0.** The grocery list must work fully with no
   network. Home-screen PWA install is a functional requirement, not a
   nicety. Offline images are thumbnails only (≤40KB) — Safari caps
-  cache at ~50MB.
+  cache at ~50MB. The §8.4 airplane-mode test has passed on real hardware
+  and stays a **required regression** — don't weaken the write queue or
+  cache — but per D-26 it's no longer the active bar for new work.
+- **Weak network is the active bar for new offline-adjacent work** (PRD
+  §8.4a). The real store condition is slow-and-connected, not disconnected —
+  new work is measured against a bad-wifi benchmark (grocery list readable
+  in <1s from cold launch, no spinners on check-off), not airplane mode.
 - **Maizah is the acceptance test.** If a screen needs explaining, it's a bug.
 - **Hide the machinery.** Sourcing types, override flags, and relation
   plumbing never appear during planning or shopping.

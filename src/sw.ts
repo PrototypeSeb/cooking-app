@@ -25,14 +25,21 @@
  *    wrangler.jsonc) does this same job online; this is that same fallback
  *    for when the server isn't reachable at all.
  *
- * 3. Read-through fallback for planned-recipe thumbnails only
- *    (the "thumb" image variant route) — network-first, falling back to the `thumbs-v1`
- *    Cache Storage entry on failure. This SW never writes to that cache
- *    itself; only src/lib/offline/images.ts does, after a successful plan
- *    fetch, for exactly the thumbs that plan names. That's what keeps this
- *    bounded to "this week's planned recipes" rather than silently caching
- *    every thumbnail anyone ever scrolls past while browsing (§8.4:
- *    "not cached: the full 193-recipe library").
+ * 3. Read-through fallback for planned-recipe thumbnails only (the "thumb"
+ *    image variant route) — **cache-first**, falling through to the network
+ *    only on a miss. §8.4a follow-up: this used to be network-first with a
+ *    4s bound before falling back to the `thumbs-v1` Cache Storage entry,
+ *    which meant an already-cached thumbnail still paid up to 4s of network
+ *    latency on a weak connection before the fallback ever got a chance to
+ *    answer. Cache-first is correct here specifically because these images
+ *    are content-addressed and immutable (routes/images.ts's own header: a
+ *    re-photograph creates a new key, never overwrites this one) — there is
+ *    no staleness to protect against by checking the network first. This SW
+ *    never writes to that cache itself; only src/lib/offline/images.ts does,
+ *    after a successful plan fetch, for exactly the thumbs that plan names.
+ *    That's what keeps this bounded to "this week's planned recipes" rather
+ *    than silently caching every thumbnail anyone ever scrolls past while
+ *    browsing (§8.4: "not cached: the full 193-recipe library").
  *
  * Everything else — `/api/*` JSON, full-doc reads, the write queue — is
  * app-level logic (src/lib/api.ts, src/lib/offline/*), not this file. See
@@ -70,7 +77,9 @@ const THUMB_PATH = /^\/images\/[^/]+\/thumb$/
 // in-flight request — this is the service-worker-side twin of the same fix
 // in src/lib/offline/network-status.ts's `fetchWithTimeout`, inlined
 // rather than imported since this file is intentionally isolated (its own
-// WebWorker-only tsconfig — see tsconfig.sw.json).
+// WebWorker-only tsconfig — see tsconfig.sw.json). Only reached on a cache
+// miss now (see the handler below) — still needed for a thumbnail that
+// hasn't been warmed yet (e.g. viewing a recipe outside this week's plan).
 const NETWORK_TIMEOUT_MS = 4000
 
 self.addEventListener('fetch', (event) => {
@@ -79,14 +88,18 @@ self.addEventListener('fetch', (event) => {
 
   event.respondWith(
     (async () => {
+      // Cache-first: content-addressed and immutable (see this file's
+      // header), so there's nothing to revalidate against — checking the
+      // network first only cost latency for no correctness benefit.
+      const cache = await caches.open(THUMBS_CACHE)
+      const cached = await cache.match(event.request)
+      if (cached) return cached
+
       const controller = new AbortController()
       const timer = setTimeout(() => controller.abort(), NETWORK_TIMEOUT_MS)
       try {
         return await fetch(event.request, { signal: controller.signal })
       } catch {
-        const cache = await caches.open(THUMBS_CACHE)
-        const cached = await cache.match(event.request)
-        if (cached) return cached
         throw new Error('Offline and this thumbnail was never warmed into the cache.')
       } finally {
         clearTimeout(timer)

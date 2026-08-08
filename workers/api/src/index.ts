@@ -16,7 +16,7 @@ import { runNightlyBackup } from './backup'
 import { buildSessionCookie, isHttpsRequest, issueSessionToken, verifyPasscode, verifySessionCookie } from './auth'
 import { getImage } from './routes/images'
 import { getRecipeDetail, listRecipes } from './routes/recipes'
-import { getAllIngredients, getPlan, searchIngredients } from './routes/plans'
+import { getAllIngredients, getIngredientDetail, getPlan, searchIngredients } from './routes/plans'
 import { getGroceryList, rebuildGroceryList } from './routes/grocery'
 import { getPickOptions, postPick } from './routes/pick'
 import { getPantry, getSettings } from './routes/pantry'
@@ -102,6 +102,16 @@ export default {
 
       if (pathname === '/api/ingredients' && request.method === 'GET') {
         return searchIngredients(env.DB, url.searchParams.get('q') ?? '')
+      }
+
+      // §6.9's ingredient detail popup. Registered AFTER the `/all` and bare
+      // `/api/ingredients` checks above — both are exact-string matches
+      // that return early, but this regex would otherwise also match
+      // `/api/ingredients/all` if it were checked first. Numeric-only is
+      // extra insurance on top of ordering, not a substitute for it.
+      const ingredientMatch = pathname.match(/^\/api\/ingredients\/(\d+)$/)
+      if (ingredientMatch && request.method === 'GET') {
+        return getIngredientDetail(env.DB, ingredientMatch[1])
       }
 
       if (pathname === '/api/grocery-list' && request.method === 'GET') {

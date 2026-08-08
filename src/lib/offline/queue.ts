@@ -27,7 +27,7 @@
 import { idbDelete, idbGetAll, idbPut, STORE_OUTBOX } from './idb'
 import { applyGroceryOpOptimistically, applyPlanOpOptimistically, type QueuedOpLike } from './optimistic'
 import { getCachedGroceryList, getCachedIngredientMaster, getCachedPlan, setCachedGroceryList, setCachedPlan } from './cache'
-import { fetchWithTimeout, isOnline, subscribeOnline } from './network-status'
+import { fetchWithTimeout, isOnline, NETWORK_TIMEOUT_MS, subscribeOnline } from './network-status'
 import type { OpType } from '../api'
 
 export interface OutboxOp extends QueuedOpLike {
@@ -165,6 +165,25 @@ export function flushQueue(): Promise<void> {
   return flushInFlight
 }
 
+/**
+ * §8.4a follow-up: the flat 4s default was tuned for a handful of ops, but
+ * a phone that was offline for a while (or just missed a few backstop
+ * ticks) can accumulate a much larger outbox before the next flush — a
+ * bigger batched POST genuinely needs more time on remote D1 than a 1-2 op
+ * flush does (PROGRESS.md flagged this as an explicitly open question).
+ * Scales with batch size rather than just raising the flat bound, so a
+ * small flush — the common case, and the one the airplane-mode
+ * acceptance test's retry cadence depends on — still fails fast, while a
+ * large one gets room to actually land instead of getting killed
+ * mid-write server-side (Cloudflare cancels a Worker invocation the
+ * moment the client disconnects — see this file's `doFlush` comment
+ * below). Capped at 20s so a truly enormous batch still fails into a
+ * retry rather than hanging indefinitely.
+ */
+export function opsFlushTimeoutMs(pendingCount: number): number {
+  return Math.min(20_000, NETWORK_TIMEOUT_MS + pendingCount * 500)
+}
+
 async function doFlush(): Promise<void> {
   const all = await idbGetAll<OutboxOp>(STORE_OUTBOX, 'status', 'pending')
   const pending = all.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
@@ -175,11 +194,15 @@ async function doFlush(): Promise<void> {
 
   let res: Response
   try {
-    res = await fetchWithTimeout('/api/ops', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ops: pending.map(({ opId, type, payload, clientTs }) => ({ opId, type, payload, clientTs })) }),
-    })
+    res = await fetchWithTimeout(
+      '/api/ops',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ops: pending.map(({ opId, type, payload, clientTs }) => ({ opId, type, payload, clientTs })) }),
+      },
+      opsFlushTimeoutMs(pending.length),
+    )
   } catch {
     // No network, a genuine connection failure, or the bounded timeout
     // aborting a hung request (see network-status.ts's header — this is
