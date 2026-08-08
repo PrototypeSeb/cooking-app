@@ -19,9 +19,27 @@
  * same thing for user photos, for the same reason. The server independently
  * enforces the cap too (routes/photos.ts) rather than trusting this code.
  *
- * Variants and widths deliberately match `scripts/images.ts` exactly, so a
- * user photo is indistinguishable from a Notion cover to everything
- * downstream — same three names, same R2 key shape, same serving route.
+ * Variants and widths deliberately match `scripts/images.ts`, so a user
+ * photo is indistinguishable from a Notion cover to everything downstream —
+ * same three names, same R2 key shape, same serving route.
+ *
+ * ## Real-photo bug fixed here (Phase 4 follow-up)
+ *
+ * `canvas.toDataURL('image/webp', quality)` silently falls back to lossless
+ * PNG — no error, no warning — on a browser whose canvas can't encode webp,
+ * and PNG ignores the `quality` argument entirely. On a phone without canvas
+ * webp support, every rung of the old quality ladder produced byte-identical
+ * PNG, and a 320px PNG of a real photo runs 200-400 KB against a 40 KB cap —
+ * exactly the "Thumbnail too large" rejections real photos were hitting.
+ * This was invisible in earlier testing because the verifying desktop
+ * browser did encode webp.
+ *
+ * The fix is to detect what the browser actually produces (once, cheaply)
+ * and fall back to jpeg — universally supported by `toDataURL`, and it
+ * honours `quality` — rather than trust the requested mime type. Each
+ * variant's data URL carries its own `data:image/…` prefix, so the server
+ * reads the real format back off the bytes it's given instead of assuming
+ * webp (routes/photos.ts).
  */
 
 export interface PhotoVariants {
@@ -30,13 +48,22 @@ export interface PhotoVariants {
   full: string
 }
 
-const WIDTHS = { thumb: 320, card: 640, full: 1280 } as const
+const WIDTHS = { card: 640, full: 1280 } as const
+
+/** Stepped down, in order, if 320px can't clear the thumb cap at any quality. */
+const THUMB_WIDTHS = [320, 288, 256] as const
 
 /** R11/§8.4. Matches scripts/images.ts and routes/photos.ts. */
 export const MAX_THUMB_BYTES = 40 * 1024
 
+// card/full have no server-enforced floor as tight as the thumb's, but a
+// client-side soft budget keeps a slow kitchen wifi upload from having to
+// carry a multi-MB PNG the old encoder could silently produce.
+const MAX_CARD_BYTES = 250 * 1024
+const MAX_FULL_BYTES = 1.5 * 1024 * 1024
+
 /** Quality ladder, walked down only as far as needed to fit the cap. */
-const QUALITY_STEPS = [0.82, 0.72, 0.62, 0.52, 0.42, 0.34]
+const QUALITY_STEPS = [0.82, 0.72, 0.62, 0.52, 0.42, 0.34, 0.28, 0.22]
 
 function base64Bytes(dataUrl: string): number {
   const comma = dataUrl.indexOf(',')
@@ -44,6 +71,24 @@ function base64Bytes(dataUrl: string): number {
   // Base64 encodes 3 bytes per 4 characters; padding chars aren't data.
   const padding = raw.endsWith('==') ? 2 : raw.endsWith('=') ? 1 : 0
   return Math.floor((raw.length * 3) / 4) - padding
+}
+
+let cachedFormat: 'image/webp' | 'image/jpeg' | null = null
+
+/**
+ * Detects, once, whether this browser's canvas actually encodes webp — as
+ * opposed to silently handing back PNG, which `toDataURL` does with no
+ * signal that anything went wrong. jpeg is the fallback because every
+ * browser's canvas supports it and honours the quality argument, unlike PNG.
+ */
+function supportedFormat(): 'image/webp' | 'image/jpeg' {
+  if (cachedFormat) return cachedFormat
+  const probe = document.createElement('canvas')
+  probe.width = 1
+  probe.height = 1
+  const probeUrl = probe.toDataURL('image/webp', 0.5)
+  cachedFormat = probeUrl.startsWith('data:image/webp') ? 'image/webp' : 'image/jpeg'
+  return cachedFormat
 }
 
 async function loadImage(file: File): Promise<HTMLImageElement> {
@@ -77,33 +122,61 @@ function drawScaled(img: HTMLImageElement, targetWidth: number): HTMLCanvasEleme
   return canvas
 }
 
-/**
- * Encodes to webp, stepping quality down until it fits `maxBytes`. Returns
- * the smallest attempt even if nothing fits, so a pathological photo
- * degrades in quality rather than failing outright — the server's cap is the
- * backstop that actually rejects.
- */
-function encode(canvas: HTMLCanvasElement, maxBytes: number | null): string {
-  let smallest = canvas.toDataURL('image/webp', QUALITY_STEPS[0])
-  if (maxBytes === null) return smallest
+interface Attempt {
+  dataUrl: string
+  bytes: number
+  fits: boolean
+}
 
+/** Walks the quality ladder for one canvas, stopping as soon as one fits. */
+function bestEncode(canvas: HTMLCanvasElement, format: string, maxBytes: number): Attempt {
+  let smallest: Attempt | null = null
   for (const quality of QUALITY_STEPS) {
-    const attempt = canvas.toDataURL('image/webp', quality)
-    if (base64Bytes(attempt) <= base64Bytes(smallest)) smallest = attempt
-    if (base64Bytes(attempt) <= maxBytes) return attempt
+    const dataUrl = canvas.toDataURL(format, quality)
+    const bytes = base64Bytes(dataUrl)
+    if (smallest === null || bytes < smallest.bytes) smallest = { dataUrl, bytes, fits: bytes <= maxBytes }
+    if (bytes <= maxBytes) return { dataUrl, bytes, fits: true }
   }
-  return smallest
+  return smallest!
 }
 
 /**
- * A camera/roll `File` in, three webp data URLs out, ready to POST to
+ * Thumb is the load-bearing variant (R11/§8.4) — it must fit, not just try
+ * to. If the full quality ladder at 320px still doesn't clear the cap (a
+ * genuinely pathological, very high-entropy photo), step the width down
+ * before giving up, rather than uploading bytes the server will reject.
+ */
+function encodeThumb(img: HTMLImageElement, format: string): string {
+  let smallest: Attempt | null = null
+  for (const width of THUMB_WIDTHS) {
+    const attempt = bestEncode(drawScaled(img, width), format, MAX_THUMB_BYTES)
+    if (attempt.fits) return attempt.dataUrl
+    if (smallest === null || attempt.bytes < smallest.bytes) smallest = attempt
+  }
+  throw new Error("That photo won't compress small enough for offline shopping — try again in better light, or a different photo.")
+}
+
+/**
+ * card/full aren't the offline-critical variant, so a soft budget that can't
+ * be met degrades to the smallest attempt rather than failing the whole
+ * upload — same behaviour as the original `maxBytes: null` path, just with a
+ * real target instead of accepting whatever the first quality step produced.
+ */
+function encodeBestEffort(img: HTMLImageElement, width: number, targetBytes: number, format: string): string {
+  return bestEncode(drawScaled(img, width), format, targetBytes).dataUrl
+}
+
+/**
+ * A camera/roll `File` in, three data URLs out (webp or jpeg, whichever this
+ * browser's canvas actually produces), ready to POST to
  * `/api/recipes/:slug/photos`.
  */
 export async function buildPhotoVariants(file: File): Promise<PhotoVariants> {
   const img = await loadImage(file)
+  const format = supportedFormat()
   return {
-    thumb: encode(drawScaled(img, WIDTHS.thumb), MAX_THUMB_BYTES),
-    card: encode(drawScaled(img, WIDTHS.card), null),
-    full: encode(drawScaled(img, WIDTHS.full), null),
+    thumb: encodeThumb(img, format),
+    card: encodeBestEffort(img, WIDTHS.card, MAX_CARD_BYTES, format),
+    full: encodeBestEffort(img, WIDTHS.full, MAX_FULL_BYTES, format),
   }
 }

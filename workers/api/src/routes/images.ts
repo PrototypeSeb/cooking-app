@@ -22,7 +22,12 @@ export async function getImage(bucket: R2Bucket, pageId: string, variant: string
 
   return new Response(object.body, {
     headers: {
-      'Content-Type': 'image/webp',
+      // Notion covers (scripts/images.ts) are always webp. User photos
+      // (routes/photos.ts) may be jpeg on a browser whose canvas can't
+      // encode webp — the real format is stored as R2 metadata at upload
+      // time and served honestly here rather than assumed from the `.webp`
+      // filename, which browsers ignore in favour of this header anyway.
+      'Content-Type': object.httpMetadata?.contentType ?? 'image/webp',
       // Images are content-addressed by page id + variant and never
       // change in place — a re-photograph (§9.5) creates a new page id
       // relationship via a fresh `images` row, it doesn't overwrite this

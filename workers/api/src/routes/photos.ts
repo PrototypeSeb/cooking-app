@@ -20,9 +20,9 @@
  *
  * ## Sizing
  *
- * The client resizes before uploading (src/lib/photo.ts): three webp variants
- * matching the existing pipeline's thumb/card/full, with **thumb held under
- * 40 KB**. That cap is not cosmetic — R11/§8.4 cache thumbnails for offline
+ * The client resizes before uploading (src/lib/photo.ts): three variants
+ * (webp, or jpeg as a fallback — see below) matching the existing pipeline's
+ * thumb/card/full, with **thumb held under 40 KB**. That cap is not cosmetic — R11/§8.4 cache thumbnails for offline
  * shopping against Safari's ~50 MB ceiling, and a fat user photo would eat
  * the budget that the grocery list depends on. Enforced here too rather than
  * trusted from the client, since the client is the thing most likely to
@@ -32,10 +32,24 @@
  *
  * `recipes/user-<uuid>/{variant}.webp`, with `images.r2_key` holding just the
  * `recipes/user-<uuid>` prefix — identical in shape to what scripts/images.ts
- * writes for Notion covers, so `routes/images.ts` serves it with no change at
- * all. Deliberately keyed on a fresh uuid rather than the recipe id, which is
- * NOT stable across `db:load` reruns (a lesson every phase since 1 has had to
- * respect), and not on a Notion page id, which imported recipes don't have.
+ * writes for Notion covers, so `routes/images.ts` resolves it with no change
+ * at all. Deliberately keyed on a fresh uuid rather than the recipe id, which
+ * is NOT stable across `db:load` reruns (a lesson every phase since 1 has had
+ * to respect), and not on a Notion page id, which imported recipes don't
+ * have. The `.webp` in the key is now just a filename, not a promise about
+ * the bytes — see the content-type note below.
+ *
+ * ## Real content type, not an assumed one
+ *
+ * The client (src/lib/photo.ts) detects whether this browser's canvas
+ * actually encodes webp and falls back to jpeg when it doesn't — a real
+ * phone photo was being silently re-encoded as an oversized PNG otherwise,
+ * blowing the 40 KB cap on every attempt. Each variant arrives as a full
+ * `data:image/webp;base64,…` or `data:image/jpeg;base64,…` URL, so the real
+ * format is read off that prefix rather than assumed, and stored as R2
+ * object metadata so `routes/images.ts` serves the honest `Content-Type`
+ * (the key keeps its `.webp` name for both formats — harmless, since
+ * browsers decode by the response header, not the URL).
  */
 
 const VARIANTS = ['thumb', 'card', 'full'] as const
@@ -43,26 +57,37 @@ type Variant = (typeof VARIANTS)[number]
 
 /** R11/§8.4: offline thumbs are capped at 40 KB. Also enforced client-side. */
 const MAX_THUMB_BYTES = 40 * 1024
-/** A 1280px webp well over this is not a photo, it's a mistake or an attack. */
+/** A 1280px image well over this is not a photo, it's a mistake or an attack. */
 const MAX_FULL_BYTES = 2 * 1024 * 1024
 
-function decodeBase64(input: string): Uint8Array {
-  // Accepts either a bare base64 string or a full `data:image/webp;base64,…`
-  // URL, since `canvas.toDataURL()` produces the latter and stripping it in
-  // two places invites the two places to disagree.
+const ALLOWED_CONTENT_TYPES = new Set(['image/webp', 'image/jpeg'])
+
+interface Decoded {
+  bytes: Uint8Array
+  contentType: string
+}
+
+function decodeBase64(input: string): Decoded {
+  // Accepts either a bare base64 string (assumed webp, for backwards
+  // compatibility with any client that predates format detection) or a full
+  // `data:image/webp;base64,…` / `data:image/jpeg;base64,…` URL, reading the
+  // real format off the prefix rather than assuming one.
   const comma = input.indexOf(',')
-  const raw = input.startsWith('data:') && comma !== -1 ? input.slice(comma + 1) : input
+  const isDataUrl = input.startsWith('data:') && comma !== -1
+  const raw = isDataUrl ? input.slice(comma + 1) : input
+  const contentType = isDataUrl ? input.slice(5, input.indexOf(';', 5)) : 'image/webp'
+  if (!ALLOWED_CONTENT_TYPES.has(contentType)) throw new Error(`Unsupported image type "${contentType}".`)
   const binary = atob(raw)
   const bytes = new Uint8Array(binary.length)
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
-  return bytes
+  return { bytes, contentType }
 }
 
 export async function addRecipePhoto(db: D1Database, bucket: R2Bucket, slug: string, body: Record<string, unknown>): Promise<Response> {
   const recipe = await db.prepare(`SELECT id FROM recipes WHERE slug = ?;`).bind(slug).first<{ id: number }>()
   if (!recipe) return new Response('Recipe not found', { status: 404 })
 
-  const decoded: Record<Variant, Uint8Array> = {} as Record<Variant, Uint8Array>
+  const decoded: Record<Variant, Decoded> = {} as Record<Variant, Decoded>
   for (const variant of VARIANTS) {
     const value = body[variant]
     if (typeof value !== 'string' || value.length === 0) {
@@ -75,13 +100,13 @@ export async function addRecipePhoto(db: D1Database, bucket: R2Bucket, slug: str
     }
   }
 
-  if (decoded.thumb.byteLength > MAX_THUMB_BYTES) {
+  if (decoded.thumb.bytes.byteLength > MAX_THUMB_BYTES) {
     return Response.json(
-      { error: `Thumbnail too large (${Math.round(decoded.thumb.byteLength / 1024)} KB). Offline shopping caps these at 40 KB.` },
+      { error: `Thumbnail too large (${Math.round(decoded.thumb.bytes.byteLength / 1024)} KB). Offline shopping caps these at 40 KB.` },
       { status: 413 },
     )
   }
-  if (decoded.full.byteLength > MAX_FULL_BYTES) {
+  if (decoded.full.bytes.byteLength > MAX_FULL_BYTES) {
     return Response.json({ error: 'That photo is too large.' }, { status: 413 })
   }
 
@@ -90,7 +115,9 @@ export async function addRecipePhoto(db: D1Database, bucket: R2Bucket, slug: str
   // bytes that don't exist, which renders as a permanently broken image; the
   // reverse leaves an orphaned object, which is invisible and costs a
   // fraction of a cent.
-  await Promise.all(VARIANTS.map((v) => bucket.put(`${prefix}/${v}.webp`, decoded[v], { httpMetadata: { contentType: 'image/webp' } })))
+  await Promise.all(
+    VARIANTS.map((v) => bucket.put(`${prefix}/${v}.webp`, decoded[v].bytes, { httpMetadata: { contentType: decoded[v].contentType } })),
+  )
 
   const capturedBy = typeof body.capturedBy === 'number' ? body.capturedBy : null
   const now = new Date().toISOString()
