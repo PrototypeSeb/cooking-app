@@ -5,6 +5,7 @@ import {
   applyFilters,
   distinctAttributes,
   distinctCuisines,
+  distinctOrigins,
   filterAndSort,
   sortRecipes,
 } from './recipe-filters'
@@ -100,9 +101,13 @@ describe('applyFilters', () => {
     expect(applyFilters(recipes, { ...DEFAULT_FILTERS, hasPhotoOnly: true }).map((r) => r.id)).toEqual([1])
   })
 
-  it('filters to verified recipes', () => {
-    const recipes = [recipe({ id: 1, recipeVerified: true }), recipe({ id: 2, recipeVerified: false })]
-    expect(applyFilters(recipes, { ...DEFAULT_FILTERS, verifiedOnly: true }).map((r) => r.id)).toEqual([1])
+  it('filters by origin', () => {
+    const recipes = [
+      recipe({ id: 1, origin: 'The Wok' }),
+      recipe({ id: 2, origin: 'Original' }),
+      recipe({ id: 3, origin: 'Generated' }),
+    ]
+    expect(applyFilters(recipes, { ...DEFAULT_FILTERS, origin: 'The Wok' }).map((r) => r.id)).toEqual([1])
   })
 })
 
@@ -156,5 +161,10 @@ describe('distinct value helpers', () => {
   it('flattens and dedupes attribute arrays', () => {
     const recipes = [recipe({ attributes: ['Healthy', 'Fast'] }), recipe({ attributes: ['Fast', 'Heavy'] })]
     expect(distinctAttributes(recipes)).toEqual(['Fast', 'Healthy', 'Heavy'])
+  })
+
+  it('returns sorted unique origins, dropping nulls', () => {
+    const recipes = [recipe({ origin: 'The Wok' }), recipe({ origin: 'Original' }), recipe({ origin: null }), recipe({ origin: 'Original' })]
+    expect(distinctOrigins(recipes)).toEqual(['Original', 'The Wok'])
   })
 })

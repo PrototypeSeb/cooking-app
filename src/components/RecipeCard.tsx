@@ -8,7 +8,18 @@ export function RecipeCard({ recipe }: { recipe: RecipeSummary }) {
       to={`/recipes/${recipe.slug}`}
       className="group flex flex-col overflow-hidden rounded-xl bg-neutral-0 shadow-sm shadow-neutral-900/5 ring-1 ring-neutral-200 transition-shadow hover:shadow-md hover:shadow-neutral-900/10"
     >
-      <div className="aspect-4/3 w-full overflow-hidden bg-neutral-100">
+      <div className="relative aspect-4/3 w-full overflow-hidden bg-neutral-100">
+        {/* PRD §6.2: "recipe_verified = false renders a subtle 'AI draft'
+            marker" — spec'd for the library grid, but until now only
+            existed one screen later on Recipe Detail. Same condition as
+            that badge (RecipeDetail.tsx): only recipes that HAVE content
+            but aren't confirmed. The 173 with no recipe at all already say
+            so via the line below; badging those too would just be noise. */}
+        {!recipe.recipeVerified && recipe.hasRecipe && (
+          <span className="absolute top-2 left-2 z-10 rounded-full border border-amber-300 bg-amber-50/95 px-2 py-0.5 text-[10px] font-medium text-amber-800 backdrop-blur-sm">
+            Draft
+          </span>
+        )}
         {recipe.heroImageKey ? (
           <img
             // §8.4a: this tile renders at well under 200px on a phone — the
@@ -36,7 +47,10 @@ export function RecipeCard({ recipe }: { recipe: RecipeSummary }) {
           {recipe.cookTimeMinutes !== null ? (
             <span>{recipe.cookTimeMinutes} min</span>
           ) : (
-            <span className="text-neutral-400">Time unknown</span>
+            // neutral-600, not -400 — ~2.5:1 on neutral-0 fails WCAG AA;
+            // this line is real information (cook time is unknown), not
+            // decoration, and needs to read in bright kitchen/aisle light.
+            <span className="text-neutral-600">Time unknown</span>
           )}
           {recipe.cuisine && (
             <>
@@ -47,7 +61,7 @@ export function RecipeCard({ recipe }: { recipe: RecipeSummary }) {
             </>
           )}
         </div>
-        {!recipe.hasRecipe && <span className="text-xs text-neutral-400 italic">No recipe written yet</span>}
+        {!recipe.hasRecipe && <span className="text-xs text-neutral-600 italic">No recipe written yet</span>}
       </div>
     </Link>
   )

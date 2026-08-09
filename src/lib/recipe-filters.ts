@@ -25,10 +25,14 @@ export interface RecipeFilters {
   /** OR-within-group, same convention as attributes. */
   equipment: string[]
   hasPhotoOnly: boolean
-  verifiedOnly: boolean
   /** Components are real recipes (D1/D8) but are hidden from casual
    * browsing by default — PRD §7.1 principle 3, "hide the machinery." */
   showComponents: boolean
+  /** Where the recipe came from: a cookbook citation ("The Wok",
+   * "Dominican Kitchen", "Nutri Ninja"), a household original, or
+   * AI-generated (§4.1). Replaces the removed `verifiedOnly` filter —
+   * Sebastian's call: origin is the more useful cut day to day. */
+  origin: string | null
 }
 
 export const DEFAULT_FILTERS: RecipeFilters = {
@@ -40,8 +44,8 @@ export const DEFAULT_FILTERS: RecipeFilters = {
   attributes: [],
   equipment: [],
   hasPhotoOnly: false,
-  verifiedOnly: false,
   showComponents: false,
+  origin: null,
 }
 
 export type SortOption = 'recent' | 'leastCooked' | 'mostCooked' | 'az'
@@ -80,7 +84,7 @@ export function applyFilters(recipes: RecipeSummary[], filters: RecipeFilters): 
     if (filters.attributes.length > 0 && !intersects(filters.attributes, r.attributes)) return false
     if (filters.equipment.length > 0 && !intersects(filters.equipment, r.equipment)) return false
     if (filters.hasPhotoOnly && !r.heroImageKey) return false
-    if (filters.verifiedOnly && !r.recipeVerified) return false
+    if (filters.origin && r.origin !== filters.origin) return false
     return true
   })
 }
@@ -121,4 +125,8 @@ export function distinctAttributes(recipes: RecipeSummary[]): string[] {
 
 export function distinctEquipment(recipes: RecipeSummary[]): string[] {
   return distinctSorted(recipes.flatMap((r) => r.equipment))
+}
+
+export function distinctOrigins(recipes: RecipeSummary[]): string[] {
+  return distinctSorted(recipes.map((r) => r.origin))
 }

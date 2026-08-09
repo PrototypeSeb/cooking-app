@@ -295,7 +295,9 @@ export function CookMode({
         style={{ paddingTop: 'calc(1.25rem + env(safe-area-inset-top))' }}
       >
         <div className="flex min-w-0 flex-col gap-0.5">
-          <p className="truncate text-xs font-medium tracking-wide text-neutral-500 uppercase">{title}</p>
+          {/* neutral-600, not -500: -500 measured ~3.7:1 against this
+              near-white dialog background, under WCAG AA's 4.5:1. */}
+          <p className="truncate text-xs font-medium tracking-wide text-neutral-600 uppercase">{title}</p>
           <p className="text-sm font-medium text-neutral-600 tabular-nums">
             Step {clampedIndex + 1} of {steps.length}
             {meta && <span className="text-neutral-400"> · {meta}</span>}

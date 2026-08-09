@@ -12,7 +12,16 @@ export function RecipePickerSheet({ slot, onClose, onPicked }: { slot: Slot; onC
   }, [])
 
   const q = query.trim().toLowerCase()
-  const results = q.length === 0 ? [] : recipes.filter((r) => !r.isComponent && r.title.toLowerCase().includes(q)).slice(0, 30)
+  // Below the query-length-0 check: a real search still wins over the
+  // recency default the instant a query exists (P3 fix — before, an empty
+  // query showed nothing at all, no way to browse without already knowing
+  // the exact title, a real step down from the Recipe Library it's
+  // standing in for here).
+  const recent = [...recipes]
+    .filter((r) => !r.isComponent)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .slice(0, 12)
+  const results = q.length === 0 ? recent : recipes.filter((r) => !r.isComponent && r.title.toLowerCase().includes(q)).slice(0, 30)
 
   async function handlePick(recipe: RecipeSummary) {
     setAdding(recipe.id)
@@ -41,7 +50,12 @@ export function RecipePickerSheet({ slot, onClose, onPicked }: { slot: Slot; onC
           />
         </div>
         <div className="flex-1 overflow-y-auto px-2 pb-4">
-          {q.length === 0 && <p className="px-2 py-4 text-center text-sm text-neutral-400">Start typing to search.</p>}
+          {q.length === 0 && recent.length > 0 && (
+            <p className="px-2 pt-1 pb-2 text-xs font-medium text-neutral-400">Recently added</p>
+          )}
+          {q.length === 0 && recent.length === 0 && (
+            <p className="px-2 py-4 text-center text-sm text-neutral-400">Start typing to search.</p>
+          )}
           {q.length > 0 && results.length === 0 && <p className="px-2 py-4 text-center text-sm text-neutral-500">No matches.</p>}
           {results.map((recipe) => (
             <button

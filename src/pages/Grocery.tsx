@@ -127,14 +127,17 @@ function ItemRow({
           // No amount AND no unit is the genuinely-unparsed bucket (§5.3:
           // never dropped, never guessed at) — said honestly rather than
           // rendering a blank line with nothing to tap.
-          <span className={`text-sm ${resolved ? 'text-neutral-400 line-through' : 'text-neutral-700'}`}>
+          // neutral-600, not -400/-500: both measured under WCAG AA's 4.5:1
+          // against this background — this is quantity text a shopper needs
+          // to read fast, not decoration.
+          <span className={`text-sm ${resolved ? 'text-neutral-600 line-through' : 'text-neutral-700'}`}>
             {qty ?? 'amount not specified'}
-            {note && <span className="text-neutral-500"> · {note}</span>}
+            {note && <span className="text-neutral-600"> · {note}</span>}
           </span>
         ) : (
           <>
-            <span className={`text-sm ${resolved ? 'text-neutral-400 line-through' : 'text-neutral-800'}`}>{item.name}</span>
-            <span className="text-xs text-neutral-500">
+            <span className={`text-sm ${resolved ? 'text-neutral-600 line-through' : 'text-neutral-800'}`}>{item.name}</span>
+            <span className="text-xs text-neutral-600">
               {qty}
               {note && ` · ${note}`}
             </span>
@@ -143,15 +146,24 @@ function ItemRow({
       </button>
 
       {resolved ? (
-        <button type="button" onClick={() => setStatus('needed')} className="shrink-0 text-xs font-medium text-accent-600 hover:underline">
+        // px-2 py-3: was a bare 30x16 underline link — the single
+        // most-repeated interaction on the app's highest-stakes screen
+        // needs a real tap target, not just legible text.
+        <button
+          type="button"
+          onClick={() => setStatus('needed')}
+          className="shrink-0 px-2 py-3 text-xs font-medium text-accent-600 hover:underline"
+        >
           Undo
         </button>
       ) : (
-        <div className="flex shrink-0 items-center gap-1.5">
+        // gap-3, not -1.5: Bought/Skip sat 6px apart at 28-30px tall,
+        // exactly the shape of a mis-tap one-handed with a cart.
+        <div className="flex shrink-0 items-center gap-3">
           <button
             type="button"
             onClick={() => setStatus('bought')}
-            className="rounded-md bg-accent-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-accent-700"
+            className="rounded-md bg-accent-600 px-2.5 py-3 text-xs font-medium text-white hover:bg-accent-700"
           >
             Bought
           </button>
@@ -159,7 +171,7 @@ function ItemRow({
             <button
               type="button"
               onClick={() => setMenuOpen((v) => !v)}
-              className="rounded-md border border-neutral-300 px-2.5 py-1.5 text-xs font-medium text-neutral-600 hover:border-neutral-400"
+              className="rounded-md border border-neutral-300 px-2.5 py-3 text-xs font-medium text-neutral-600 hover:border-neutral-400"
             >
               Skip
             </button>
@@ -313,13 +325,13 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-4 pt-4 pb-24 sm:px-6">
       <div className="flex items-center justify-between">
         <h1 className="text-xl font-medium text-neutral-800">
-          Grocery <span className="text-sm font-normal text-neutral-500">({neededCount} needed)</span>
+          Grocery <span className="text-sm font-normal text-neutral-600">({neededCount} needed)</span>
         </h1>
         <button
           type="button"
           onClick={handleRebuild}
           disabled={rebuilding}
-          className="text-sm font-medium text-accent-600 hover:underline disabled:opacity-50"
+          className="py-2.5 text-sm font-medium text-accent-600 hover:underline disabled:opacity-50"
         >
           {rebuilding ? 'Rebuilding…' : 'Rebuild from plan'}
         </button>
@@ -367,7 +379,7 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
                   return next.size === 0 ? null : next
                 })
               }
-              className={`rounded-full px-2.5 py-1 text-xs font-medium ${on ? 'bg-accent-600 text-white' : 'bg-neutral-100 text-neutral-600'}`}
+              className={`rounded-full px-2.5 py-3 text-xs font-medium ${on ? 'bg-accent-600 text-white' : 'bg-neutral-100 text-neutral-600'}`}
             >
               {store}
             </button>
@@ -387,7 +399,7 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
             key={s.id}
             type="button"
             onClick={() => setShopperId(shopperId === s.id ? null : s.id)}
-            className={`rounded-full px-2.5 py-1 text-xs font-medium ${
+            className={`rounded-full px-2.5 py-3 text-xs font-medium ${
               shopperId === s.id ? 'bg-accent-600 text-white' : 'bg-neutral-100 text-neutral-600'
             }`}
           >
@@ -412,7 +424,9 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
           </h2>
           {storeGroup.aisleGroups.map((aisleGroup) => (
             <div key={aisleGroup.aisle}>
-              <p className="pb-1 text-xs font-medium tracking-wide text-neutral-400 uppercase">{aisleGroup.aisle}</p>
+              {/* neutral-600, not -400: -400 on this background measured
+                  ~2.36:1, under the 3:1 non-text floor. */}
+              <p className="pb-1 text-xs font-medium tracking-wide text-neutral-600 uppercase">{aisleGroup.aisle}</p>
               <ul className="divide-y divide-neutral-100">
                 {clusterByName(aisleGroup.items).map((cluster) =>
                   cluster.items.length === 1 ? (
@@ -479,14 +493,14 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
         <button
           type="button"
           onClick={() => setQuickAddOpen(true)}
-          className="flex-1 rounded-lg border border-neutral-300 bg-neutral-0 px-3 py-2.5 text-sm font-medium text-neutral-700 hover:border-neutral-400"
+          className="flex-1 rounded-lg border border-neutral-300 bg-neutral-0 px-3 py-3 text-sm font-medium text-neutral-700 hover:border-neutral-400"
         >
           Quick-add item
         </button>
         <button
           type="button"
           onClick={handleCompleteTrip}
-          className="flex-1 rounded-lg bg-accent-600 px-3 py-2.5 text-sm font-medium text-white hover:bg-accent-700"
+          className="flex-1 rounded-lg bg-accent-600 px-3 py-3 text-sm font-medium text-white hover:bg-accent-700"
         >
           Complete trip
         </button>

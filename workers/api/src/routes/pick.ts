@@ -24,6 +24,23 @@ import { autoFillBreakfasts, selectNudge, type RotationEntry, type SuggestionRec
 import { buildShortlist, type LockedCard, type ShortlistCard } from '../pick/shortlist'
 import { DEFAULT_INPUTS, effortTier, type Candidate, type PickInputs, type Slot } from '../pick/types'
 
+/**
+ * §6.4's `reasons` exist to make ranking legible — "why this one" — which
+ * only works when a reason actually distinguishes a card from its
+ * neighbors. `staleness` (`last_planned_at`) scores maximally for every
+ * recipe the household has never cooked (score.ts's `stalenessScore`), so
+ * on a brand-new install — no real cooking history anywhere yet — it
+ * trivially fires on every single candidate. Shown unconditionally, that
+ * reads as a real signal on 100% of cards instead of the noise it actually
+ * is. Stripped only when it's universal across THIS shortlist, so it comes
+ * back on its own the moment real usage makes it a genuine differentiator
+ * — no flag, no follow-up cleanup required.
+ */
+export function suppressUniversalStaleness<T extends { reasons: string[] }>(cards: T[]): T[] {
+  if (cards.length === 0 || !cards.every((c) => c.reasons.includes('staleness'))) return cards
+  return cards.map((c) => ({ ...c, reasons: c.reasons.filter((r) => r !== 'staleness') }))
+}
+
 function parseJsonArray(text: string | null): string[] {
   if (!text) return []
   try {
@@ -251,7 +268,7 @@ export async function postPick(db: D1Database, body: PickRequestBody, now = new 
   return Response.json({
     planId: ctx.planId,
     seed,
-    cards: shortlist.cards.map(cardView),
+    cards: suppressUniversalStaleness(shortlist.cards.map(cardView)),
     shortfalls: shortlist.shortfalls,
     breakfasts,
     nudge:

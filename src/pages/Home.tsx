@@ -1,14 +1,19 @@
 import { useCallback, useEffect, useState } from 'react'
-import { fetchGroceryList, fetchPlan, imageUrl, UnauthorizedError, type FreezerItem, type Plan, type PlanEntry, type Slot } from '../lib/api'
+import { fetchGroceryList, fetchPlan, imageUrl, submitOp, UnauthorizedError, type FreezerItem, type Plan, type PlanEntry, type Slot } from '../lib/api'
 import { getCachedGroceryList, getCachedPlan, subscribeCacheChanged } from '../lib/offline/cache'
 import { isToday } from '../lib/format'
 import { Link, navigate } from '../router'
-import { PlanEntryCard } from '../components/PlanEntryCard'
+import { PlanEntryCard, RemovedGhost, type RemovedPlanEntry } from '../components/PlanEntryCard'
 import { QuickAdd } from '../components/QuickAdd'
+import { RecipePlaceholderArt } from '../components/RecipePlaceholderArt'
 import { SkeletonBlock, SkeletonCard, SkeletonText } from '../components/Skeleton'
 
 const SLOT_ORDER: Slot[] = ['dinner', 'breakfast', 'lunch', 'batch_prep']
 const SLOT_LABELS: Record<Slot, string> = { breakfast: 'Breakfasts', lunch: 'Lunches', dinner: "This week's dinners", batch_prep: 'Batch prep' }
+// Keyboard-focus indicator for Home's own buttons/links — the app has no
+// existing button-focus convention (only text inputs do), so this borrows
+// the same accent-ring language inputs already use.
+const FOCUS_RING = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-300 focus-visible:ring-offset-1'
 
 function FreezerStrip({ items }: { items: FreezerItem[] }) {
   if (items.length === 0) {
@@ -20,10 +25,14 @@ function FreezerStrip({ items }: { items: FreezerItem[] }) {
         <Link
           key={c.recipeId}
           to={`/recipes/${c.slug}`}
-          className="flex w-24 shrink-0 flex-col items-center gap-1.5 rounded-lg border border-neutral-200 p-2 text-center"
+          className={`flex w-24 shrink-0 flex-col items-center gap-1.5 rounded-lg border border-neutral-200 p-2 text-center ${FOCUS_RING}`}
         >
           <div className="h-14 w-14 shrink-0 overflow-hidden rounded-md bg-neutral-100">
-            {c.heroImageKey && <img src={imageUrl(c.heroImageKey, 'thumb')} alt="" className="h-full w-full object-cover" />}
+            {c.heroImageKey ? (
+              <img src={imageUrl(c.heroImageKey, 'thumb')} alt="" className="h-full w-full object-cover" />
+            ) : (
+              <RecipePlaceholderArt title={c.title} cuisine={null} compact />
+            )}
           </div>
           <span className="line-clamp-2 text-xs leading-snug text-neutral-700">{c.title}</span>
         </Link>
@@ -38,6 +47,10 @@ export function Home({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [error, setError] = useState(false)
   const [expanded, setExpanded] = useState<Record<Slot, boolean>>({ dinner: true, breakfast: false, lunch: false, batch_prep: false })
   const [quickAddOpen, setQuickAddOpen] = useState(false)
+  // Same convention as Plan.tsx's identical state: not per-entry, since the
+  // row that triggers a remove is the row about to unmount. Undo is
+  // available for the rest of this visit, not persisted across a reload.
+  const [removedUndo, setRemovedUndo] = useState<RemovedPlanEntry[]>([])
 
   const load = useCallback(() => {
     Promise.all([fetchPlan(), fetchGroceryList()])
@@ -72,6 +85,16 @@ export function Home({ onUnauthorized }: { onUnauthorized: () => void }) {
     })
   }, [load])
 
+  function handleRemoved(removed: RemovedPlanEntry) {
+    setRemovedUndo((prev) => [...prev, removed])
+  }
+
+  async function undoRemove(removed: RemovedPlanEntry) {
+    setRemovedUndo((prev) => prev.filter((r) => r !== removed))
+    const ok = await submitOp('plan.add_entry', { recipeId: removed.recipeId, slot: removed.slot, assignedDate: removed.assignedDate })
+    if (ok) load()
+  }
+
   if (error) {
     return <p className="p-6 text-center text-sm text-neutral-500">Couldn't load your plan. Check your connection and reload.</p>
   }
@@ -96,11 +119,20 @@ export function Home({ onUnauthorized }: { onUnauthorized: () => void }) {
     )
   }
 
-  const tonight = plan.entries.find((e) => isToday(e.assignedDate))
+  // §6.1: "Tonight" means dinner specifically — without the slot check this
+  // matched the first entry dated today regardless of slot, so a lunch or
+  // batch-prep task dated today would surface under a label that
+  // unambiguously reads as dinner.
+  const tonight = plan.entries.find((e) => e.slot === 'dinner' && isToday(e.assignedDate))
   const bySlot = new Map<Slot, PlanEntry[]>()
   for (const entry of plan.entries) {
     if (!bySlot.has(entry.slot)) bySlot.set(entry.slot, [])
     bySlot.get(entry.slot)!.push(entry)
+  }
+  const removedBySlot = new Map<Slot, RemovedPlanEntry[]>()
+  for (const r of removedUndo) {
+    if (!removedBySlot.has(r.slot)) removedBySlot.set(r.slot, [])
+    removedBySlot.get(r.slot)!.push(r)
   }
 
   return (
@@ -118,10 +150,13 @@ export function Home({ onUnauthorized }: { onUnauthorized: () => void }) {
 
       <Link
         to="/grocery"
-        className="flex items-center justify-between rounded-xl border border-neutral-200 bg-neutral-0 p-4 hover:border-neutral-300"
+        className={`flex items-center justify-between rounded-xl border border-neutral-200 bg-neutral-0 p-4 hover:border-neutral-300 ${FOCUS_RING}`}
       >
         <span className="text-sm font-medium text-neutral-700">Grocery list</span>
-        <span className="text-sm text-neutral-500">
+        {/* neutral-600, not -500: -500 on neutral-0 measures ~3.7:1, under
+            WCAG AA's 4.5:1 — this is the most decision-relevant number on
+            the screen, not decorative. */}
+        <span className="text-sm text-neutral-600">
           {neededCount === null ? '…' : neededCount === 0 ? 'All set' : `${neededCount} item${neededCount === 1 ? '' : 's'} needed`}
         </span>
       </Link>
@@ -135,14 +170,14 @@ export function Home({ onUnauthorized }: { onUnauthorized: () => void }) {
         <button
           type="button"
           onClick={() => navigate('/recipes')}
-          className="flex-1 rounded-lg border border-neutral-300 bg-neutral-0 px-3 py-2.5 text-sm font-medium text-neutral-700 hover:border-neutral-400"
+          className={`flex-1 rounded-lg border border-neutral-300 bg-neutral-0 px-3 py-3 text-sm font-medium text-neutral-700 hover:border-neutral-400 ${FOCUS_RING}`}
         >
           Add a meal
         </button>
         <button
           type="button"
           onClick={() => setQuickAddOpen(true)}
-          className="flex-1 rounded-lg border border-neutral-300 bg-neutral-0 px-3 py-2.5 text-sm font-medium text-neutral-700 hover:border-neutral-400"
+          className={`flex-1 rounded-lg border border-neutral-300 bg-neutral-0 px-3 py-3 text-sm font-medium text-neutral-700 hover:border-neutral-400 ${FOCUS_RING}`}
         >
           Quick-add item
         </button>
@@ -156,31 +191,38 @@ export function Home({ onUnauthorized }: { onUnauthorized: () => void }) {
       <section className="flex flex-col gap-3">
         {SLOT_ORDER.map((slot) => {
           const entries = bySlot.get(slot) ?? []
-          if (entries.length === 0) return null
+          const removed = removedBySlot.get(slot) ?? []
+          if (entries.length === 0 && removed.length === 0) return null
           const isExpanded = expanded[slot]
           return (
             <div key={slot} className="flex flex-col gap-2">
               <button
                 type="button"
                 onClick={() => setExpanded((prev) => ({ ...prev, [slot]: !prev[slot] }))}
-                className="flex w-full items-center justify-between text-left"
+                aria-expanded={isExpanded}
+                className={`flex w-full items-center justify-between rounded-lg py-2.5 text-left ${FOCUS_RING}`}
               >
                 <h2 className="text-sm font-medium text-neutral-700">
-                  {SLOT_LABELS[slot]} <span className="text-neutral-400">({entries.length})</span>
+                  {SLOT_LABELS[slot]} <span className="text-neutral-600">({entries.length})</span>
                 </h2>
-                <span className="text-neutral-400">{isExpanded ? '−' : '+'}</span>
+                <span className="text-neutral-600" aria-hidden>
+                  {isExpanded ? '−' : '+'}
+                </span>
               </button>
               {isExpanded && (
                 <div className="flex flex-col gap-2">
                   {entries.map((entry) => (
-                    <PlanEntryCard key={entry.id} entry={entry} onChanged={load} showSlot={false} />
+                    <PlanEntryCard key={entry.id} entry={entry} onChanged={load} showSlot={false} onRemoved={handleRemoved} />
+                  ))}
+                  {removed.map((r) => (
+                    <RemovedGhost key={`${r.recipeId}-${r.slot}-${r.assignedDate}`} removed={r} onUndo={undoRemove} />
                   ))}
                 </div>
               )}
             </div>
           )
         })}
-        {plan.entries.length === 0 && (
+        {plan.entries.length === 0 && removedUndo.length === 0 && (
           <p className="rounded-xl border border-dashed border-neutral-300 p-5 text-center text-sm text-neutral-500">
             Nothing planned yet.{' '}
             <Link to="/pick" className="text-accent-600 hover:underline">
@@ -198,7 +240,7 @@ export function Home({ onUnauthorized }: { onUnauthorized: () => void }) {
       <button
         type="button"
         onClick={() => navigate('/pick')}
-        className="rounded-lg bg-accent-600 px-4 py-3 text-sm font-medium text-white hover:bg-accent-700"
+        className={`rounded-lg bg-accent-600 px-4 py-3 text-sm font-medium text-white hover:bg-accent-700 ${FOCUS_RING}`}
       >
         Pick this week's meals
       </button>
