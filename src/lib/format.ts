@@ -17,11 +17,23 @@ const FRACTIONS: Array<[number, string]> = [
 ]
 const FRACTION_TOLERANCE = 0.02
 
+// The fraction glyph reads naturally on a recipe-scale quantity ("2½
+// cups"). It stops making sense once the whole part is large — a
+// grocery-list aggregation of "1 quart + ¼ cup" of oil landed on 1005.5 ml
+// before the display-unit fix in aggregate.ts, and even a well-chosen
+// display unit can still occasionally land a large sum on a fraction-glyph
+// boundary. Above this cutoff there's no realistic recipe or grocery
+// quantity where the extra precision of a glyph over a plain decimal
+// matters, so it falls through to the decimal branch instead.
+const MAX_WHOLE_FOR_FRACTION_GLYPH = 100
+
 export function formatAmount(amount: number): string {
   const whole = Math.floor(amount)
   const remainder = amount - whole
 
-  const fractionMatch = FRACTIONS.find(([value]) => Math.abs(remainder - value) < FRACTION_TOLERANCE)
+  const fractionMatch =
+    whole < MAX_WHOLE_FOR_FRACTION_GLYPH &&
+    FRACTIONS.find(([value]) => Math.abs(remainder - value) < FRACTION_TOLERANCE)
   if (fractionMatch) {
     const [, glyph] = fractionMatch
     return whole > 0 ? `${whole}${glyph}` : glyph

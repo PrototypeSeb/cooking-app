@@ -6,8 +6,11 @@
  *   - Same exact unit → summed directly, unit unchanged (the common case;
  *     no conversion, no surprise).
  *   - Different units that share a known dimension (mass or volume) →
- *     converted to that dimension's base unit and combined into ONE line.
- *     Never crosses mass ↔ volume (CLAUDE.md's conventions section, §5.3).
+ *     summed via that dimension's base unit, then displayed in the largest
+ *     unit actually among the contributors (see pickDisplayUnit) — not
+ *     always the base unit itself. "1 quart + ¼ cup" combines into ONE
+ *     line shown in quart, not 1005.5 ml. Never crosses mass ↔ volume
+ *     (CLAUDE.md's conventions section, §5.3).
  *   - Different units with no known dimension in common (count-type units
  *     like clove/piece/bunch/can/pinch never convert into each other, nor
  *     into a mass/volume unit) → separate lines. This is exactly §5.3's
@@ -16,6 +19,10 @@
  *   - Unparseable amounts (amount === null) never get dropped (§5.3) —
  *     they collapse into a single name-only line per ingredient, not one
  *     per contributing recipe.
+ *   - Bare fragment names left over from a failed ingredient match
+ *     ("boneless", "Reserved flour") ARE dropped — see isFragmentaryName —
+ *     because they were never a purchasable item to begin with, not
+ *     because their quantity failed to parse.
  *
  * Each resulting line carries its own `sources` — the contributions that
  * fed it — which is directly what §6.5.1's why-sheet renders per line,
@@ -26,7 +33,14 @@ const MASS_TO_GRAMS: Record<string, number> = { g: 1, kg: 1000, oz: 28.349523125
 const VOLUME_TO_ML: Record<string, number> = {
   ml: 1, l: 1000, tsp: 4.92892, tbsp: 14.7868, cup: 236.588, fl_oz: 29.5735, quart: 946.353,
 }
-const BASE_UNIT: Record<'mass' | 'volume', string> = { mass: 'g', volume: 'ml' }
+
+// Largest-to-smallest, used only to pick a *display* unit for a genuinely
+// mixed-unit sum (see pickDisplayUnit) — not the base unit used for the
+// underlying arithmetic, which is still always g/ml (toBase/fromBase).
+const UNIT_MAGNITUDE_ORDER: Record<'mass' | 'volume', string[]> = {
+  mass: ['kg', 'lb', 'oz', 'g'],
+  volume: ['l', 'quart', 'cup', 'fl_oz', 'tbsp', 'tsp'],
+}
 
 function dimensionOf(unit: string): 'mass' | 'volume' | null {
   if (unit in MASS_TO_GRAMS) return 'mass'
@@ -38,6 +52,29 @@ function toBase(amount: number, unit: string, dim: 'mass' | 'volume'): number {
   return dim === 'mass' ? amount * MASS_TO_GRAMS[unit] : amount * VOLUME_TO_ML[unit]
 }
 
+function fromBase(amountBase: number, unit: string, dim: 'mass' | 'volume'): number {
+  return dim === 'mass' ? amountBase / MASS_TO_GRAMS[unit] : amountBase / VOLUME_TO_ML[unit]
+}
+
+/**
+ * A mixed-unit sum used to always land on the dimension's base unit (ml or
+ * g) — arithmetically honest, but "neutral oil — 1005½ ml" isn't a unit any
+ * of the household's stores sell oil in (found live, see the §8.4a review
+ * that added this). Converting the total into the *largest unit actually
+ * among the contributors* instead — quart, not ml, for "1 quart + ¼ cup" —
+ * keeps the number in a unit a shopper can act on, at the cost of an
+ * occasionally-uneven fraction (1.06 quart rather than a clean glyph).
+ * That trade is the right one: a slightly awkward decimal in a real unit
+ * beats an exact number in a unit nobody shops in.
+ */
+function pickDisplayUnit(units: Set<string>, dim: 'mass' | 'volume'): string {
+  const largest = UNIT_MAGNITUDE_ORDER[dim].find((u) => units.has(u))
+  // Every unit in `units` was already confirmed to be in this dimension by
+  // dimensionOf/bucketKey, so `largest` is always found — the fallback below
+  // is unreachable defensive code, not a real path.
+  return largest ?? UNIT_MAGNITUDE_ORDER[dim][UNIT_MAGNITUDE_ORDER[dim].length - 1]
+}
+
 // Round to 3 decimals purely to kill float noise (28.349523125 × 2 →
 // 56.699...), never to add false precision beyond what the source had.
 function round3(n: number): number {
@@ -46,6 +83,41 @@ function round3(n: number): number {
 
 function normalizeDisplayName(s: string): string {
   return s.trim().toLowerCase()
+}
+
+/**
+ * Prep-adjective fragments and "Reserved X" leftovers from ingredient-
+ * extraction match failures ("boneless", "Reserved flour", "Reserved
+ * water") — found live in the "Other" bucket, per the §8.4a review. These
+ * are never purchasable items in their own right: "boneless" describes a
+ * cut, it isn't a thing to buy, and "Reserved flour" refers back to flour
+ * that's already on the list from wherever it was first measured out.
+ * Shipping them as full-width grocery-item names is exactly the internal-
+ * machinery leak "hide the machinery" forbids, so they're filtered out of
+ * contribution lists before aggregation ever groups them into a line.
+ *
+ * Deliberately narrower than, and does not weaken, §5.3's "a grocery item
+ * is never dropped because its quantity failed to parse": that rule
+ * protects a contribution with a *real ingredient name* but an unparseable
+ * amount — see the 'unparsed' bucket below, still a name-only line, still
+ * never dropped. This filter only ever removes a contribution whose *name*
+ * was never a real item to begin with, and only when it's a single bare
+ * word (so "boneless chicken thighs" — a real, if unmatched, description —
+ * is kept) or the literal "Reserved ..." prefix.
+ */
+const FRAGMENT_WORDS = new Set([
+  'boneless', 'skinless', 'minced', 'chopped', 'diced', 'sliced', 'cooked',
+  'raw', 'fresh', 'frozen', 'ground', 'crushed', 'peeled', 'trimmed',
+  'cubed', 'shredded', 'grated', 'melted', 'softened', 'halved', 'quartered',
+  'julienned', 'deveined', 'drained', 'rinsed', 'unsalted', 'salted', 'uncooked',
+])
+
+function isFragmentaryName(name: string): boolean {
+  const trimmed = name.trim()
+  if (trimmed.length === 0) return false
+  if (/^reserved\s+/i.test(trimmed)) return true
+  if (/\s/.test(trimmed)) return false // multi-word descriptors are real content, not filtered
+  return FRAGMENT_WORDS.has(trimmed.toLowerCase())
 }
 
 /**
@@ -152,8 +224,16 @@ function toSources(contributions: Contribution[]): GrocerySource[] {
 }
 
 export function aggregateContributions(contributions: Contribution[]): AggregatedLine[] {
+  // Fragment names never had an ingredient master row (that's *why* they're
+  // still bare extraction text) — the ingredientId === null guard keeps
+  // this from ever touching a contribution that resolved to a real
+  // ingredient, however that ingredient's own name happens to be spelled.
+  const usable = contributions.filter(
+    (c) => !(c.ingredientId === null && c.displayName !== null && isFragmentaryName(c.displayName)),
+  )
+
   const groups = new Map<string, Contribution[]>()
-  for (const c of contributions) {
+  for (const c of usable) {
     const key = groupKey(c)
     if (!groups.has(key)) groups.set(key, [])
     groups.get(key)!.push(c)
@@ -202,12 +282,16 @@ export function aggregateContributions(contributions: Contribution[]): Aggregate
             source: lineSource(bucket), sources: toSources(bucket),
           })
         } else {
-          // Genuinely mixed units within one dimension — convert to the
-          // dimension's base unit so they can honestly combine into one
-          // total. Still never crosses mass ↔ volume.
-          const total = round3(bucket.reduce((sum, c) => sum + toBase(c.amount!, c.unit!, dim), 0))
+          // Genuinely mixed units within one dimension — sum in the base
+          // unit (unavoidable to combine them honestly), then convert the
+          // total into the largest unit actually among the contributors so
+          // the shopper sees a unit they'd actually buy in. Still never
+          // crosses mass ↔ volume.
+          const totalBase = bucket.reduce((sum, c) => sum + toBase(c.amount!, c.unit!, dim), 0)
+          const displayUnit = pickDisplayUnit(units, dim)
+          const total = round3(fromBase(totalBase, displayUnit, dim))
           lines.push({
-            ingredientId, displayName, amountTotal: total, unit: BASE_UNIT[dim],
+            ingredientId, displayName, amountTotal: total, unit: displayUnit,
             source: lineSource(bucket), sources: toSources(bucket),
           })
         }

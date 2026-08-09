@@ -25,6 +25,20 @@ describe('formatAmount', () => {
     // 1/3 cup scaled can land on 0.333... — should still read as a fraction
     expect(formatAmount(1 / 3)).toBe('⅓')
   })
+
+  it('regression: a large aggregated total does not render an absurd fraction glyph', () => {
+    // The live household "Other" bucket showed "neutral oil — 1005½ ml"
+    // for a summed 1 quart + ¼ cup — a real amount, but 4-digit-magnitude
+    // fraction-glyph precision reads as nonsense. §8.4a review, Priority
+    // Issue #2. (aggregate.ts's display-unit fix means a real mixed-unit
+    // oil sum no longer lands anywhere near this magnitude, but formatAmount
+    // itself still needs the cap as a backstop for any other large total.)
+    expect(formatAmount(1005.5)).toBe('1005.5')
+  })
+
+  it('still renders the fraction glyph for a normal-magnitude recipe amount', () => {
+    expect(formatAmount(99.5)).toBe('99½')
+  })
 })
 
 describe('scaleAmount', () => {
