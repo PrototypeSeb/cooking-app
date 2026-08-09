@@ -4,7 +4,7 @@ Mobile-first PWA replacing a Notion meal-planning system for a two-person
 household. Full spec: `docs/PRD.md` — read the relevant section before
 building a feature. Do not re-derive decisions already logged there (§13).
 
-## Current state (2026-08-07)
+## Current state (2026-08-09)
 
 **Phases 0–4 are code-complete and deployed live**
 (https://cooking-app-api.smorontablanco.workers.dev, passcode-gated).
@@ -23,10 +23,21 @@ version `9d72636b`: six visual/parsing bugs found testing on Sebastian's
 iPhone 15 Pro (commit `cb4578d`), and an expanded ingredient-unit vocabulary
 to shrink the bare-count grocery bucket (commit `6477bbe`).
 
-This session is a **Phase 4 follow-up**, not a new roadmap phase: Cook
-Mode's step-length fit (the real 232+ recipe library, not short examples),
-the photo resizer's real-photo rejection bug, the offline/weak-network
-reframe above, and a new read-only ingredient-detail popup.
+A **Phase 4 follow-up** (not a new roadmap phase) shipped Cook Mode's
+step-length fit (the real 232+ recipe library, not short examples), the
+photo resizer's real-photo rejection bug, the offline/weak-network reframe
+above, and a new read-only ingredient-detail popup (commit `0ff88a3`).
+
+An **`/impeccable` critique pass on the Grocery screen** then found two
+live content-quality bugs in the "Other" bucket: mixed-unit volume/mass
+sums always displayed in ml/g instead of a unit the household's stores
+actually sell in ("1005½ ml" for 1 quart + ¼ cup oil), and unmatched
+ingredient-extraction fragments ("boneless", "Reserved flour") shipped as
+full grocery-item names. Fixed in `grocery/aggregate.ts` and
+`src/lib/format.ts` (commit `ec0e91b`) — see docs/PROGRESS.md for the two
+product-judgment calls made before implementing. Deployed together with
+the Phase 4 follow-up above, both undeployed until this pass, as version
+`b3045438`.
 
 Two Phase 3 findings still worth knowing before touching pantry/grocery code:
 - **A pre-existing Phase 2A bug made every grocery rebuild 500** whenever

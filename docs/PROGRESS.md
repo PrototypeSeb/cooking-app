@@ -2102,3 +2102,62 @@ shrink it, not grow it. 6 component tests.
   matches every other overlay in this app except CookMode, which is the
   only one that ever implemented one; noted as a deliberate scope cut
   rather than an oversight.
+
+## Grocery content-quality fixes — /impeccable critique pass (2026-08-09)
+
+An `/impeccable` critique of the live Grocery screen
+(`.impeccable/critique/2026-08-09T01-59-10Z__src-pages-grocery-tsx.md`,
+Priority Issue #2) found two content-quality bugs, both live-confirmed on
+the real household list's "Other" bucket — not a new roadmap phase, a
+same-day follow-up on top of the Phase 4 follow-up session above.
+
+- **Mixed-unit volume/mass aggregation always normalized to ml/g for
+  display** — "neutral oil — 1005½ ml" from summing 1 quart + ¼ cup, a
+  unit none of the household's stores (Food Lion, Aldi, GMart, Compare
+  Foods) sell oil in. `aggregate.ts`'s `pickDisplayUnit` now converts the
+  total into the *largest unit actually among the contributors* instead
+  of always the dimension's base unit — the same oil sum now displays as
+  `1.0625 quart`. `formatAmount` (`src/lib/format.ts`) also had its
+  fraction-glyph logic capped to whole parts under 100, a backstop against
+  the specific "1005½"-shaped absurdity (a 4-digit magnitude getting glyph
+  precision) independent of the unit-choice fix.
+- **Unmatched ingredient-extraction fragments shipped as full grocery-item
+  names** — "boneless", "Reserved flour", "Reserved water" are bare
+  leftovers from a failed descriptor-to-ingredient match (§9.3's import
+  pipeline), not purchasable items. `aggregate.ts`'s new
+  `isFragmentaryName` filters a contribution out before it's grouped into
+  a line when its `displayName` is a single bare prep-adjective (boneless,
+  minced, chopped, …) or matches `/^reserved\s+/i` — but only when
+  `ingredientId === null`; anything that resolved to a real ingredient
+  master row is untouched regardless of how its name reads.
+
+Presented two decisions to Sebastian before implementing (both were
+product judgment calls, not obvious from the code): drop fragment lines
+entirely rather than relabel-and-keep them (accepting the — small,
+explicit — risk that a real ingredient could theoretically be reduced to
+just an adjective upstream), and pick the *largest contributing unit*
+over a majority-by-volume rule for display-unit choice. Both confirmed.
+
+**§5.3's "never dropped because quantity failed to parse" rule is
+unaffected, verified by an explicit regression test** — that rule
+protects a contribution with a real ingredient name but an unparseable
+amount (still a name-only line). The new filter only ever removes a
+contribution whose *name* was never a real item to begin with; it never
+touches an unparsed-amount contribution on a real name.
+
+9 new tests across `aggregate.test.ts` and `format.test.ts`, covering the
+exact live cases (quart+cup oil sum, "boneless"/"Reserved flour"/"Reserved
+water") plus guardrails (multi-word descriptors and matched-ingredient
+names are never filtered, the unparsed-amount name-only line still
+ships). Full suite: 730/730 passing. `tsc -b --noEmit` clean.
+
+Shipped as commit `ec0e91b`, deployed as version `b3045438`.
+
+**Not done this session**: the root-cause extraction/match bug that
+produces these fragments in the first place (`workers/api/src/import/
+match.ts` and/or the one-shot Notion extraction pass) is untouched — this
+is a display-layer filter on the symptom, not a fix to the matcher or a
+re-run of the import pipeline. If a fragment shape shows up that isn't a
+single known adjective or a "Reserved ..." prefix, that's a sign the
+curated `FRAGMENT_WORDS` list needs extending or the real fix belongs
+upstream in the matcher instead.
