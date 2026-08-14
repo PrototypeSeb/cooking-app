@@ -98,6 +98,23 @@ describe('Grocery rebuild failure handling', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
 
     await waitFor(() => expect(screen.queryByText(/ran out of time/)).not.toBeInTheDocument())
-    expect(screen.getByText('Nothing on the list yet — plan some meals, then rebuild.')).toBeInTheDocument()
+    expect(screen.getByText(/Nothing on the list yet/)).toBeInTheDocument()
+    // The empty state links straight to Plan — rebuilding an empty list does
+    // nothing useful until something's actually planned.
+    expect(screen.getByRole('link', { name: 'plan some meals' })).toHaveAttribute('href', '/plan')
+  })
+})
+
+describe('Grocery load failure handling', () => {
+  it('shows a load error with no list data, and Reload recovers once the fetch succeeds', async () => {
+    vi.spyOn(api, 'fetchGroceryList').mockRejectedValueOnce(new Error('network down')).mockResolvedValueOnce(makeList())
+
+    render(<Grocery onUnauthorized={vi.fn()} />)
+
+    expect(await screen.findByText("Couldn't load the grocery list.")).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Reload' }))
+
+    expect(await screen.findByText('Bacon')).toBeInTheDocument()
+    expect(screen.queryByText("Couldn't load the grocery list.")).not.toBeInTheDocument()
   })
 })

@@ -139,8 +139,14 @@ export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }
           position — `position: sticky` re-anchors to the raw viewport edge
           the moment it actually sticks, ignoring any ancestor's padding. On
           notched iPhones that meant the header slid back under the status
-          bar on scroll even after the initial-load fix. `top-[env(...)]`
-          sticks at the safe-area boundary instead, consistently. */}
+          bar on scroll even after the initial-load fix. The
+          `top-[env(safe-area-inset-top)]` class below sticks at the
+          safe-area boundary instead, consistently. (Note for future edits:
+          don't shorten that class name with an ellipsis in a comment —
+          Tailwind's content scanner is regex-based and doesn't know this is
+          a comment, so a truncated arbitrary-value-shaped fragment gets
+          read as its own class and produces a harmless but noisy invalid
+          CSS build warning.) */}
       <div className="sticky top-[env(safe-area-inset-top)] z-10 -mx-4 flex flex-col gap-3 bg-neutral-50/95 px-4 pt-2 pb-3 backdrop-blur-sm sm:-mx-6 sm:px-6">
         {/* §6.8's entry point. Deliberately NOT a sixth tab: five is already
             the limit §7.2 set, and adding a recipe is an errand, not a place

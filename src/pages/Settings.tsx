@@ -87,6 +87,8 @@ export function Settings({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [removedRotation, setRemovedRotation] = useState<Array<{ recipeId: number; title: string }>>([])
 
   const load = useCallback(() => {
+    setOffline(false)
+    setError(false)
     Promise.all([fetchRecipes(), fetchSettings()])
       .then(([all, settings]) => {
         setRecipes(all)
@@ -140,7 +142,18 @@ export function Settings({ onUnauthorized }: { onUnauthorized: () => void }) {
     )
   }
   if (error) {
-    return <p className="p-6 text-center text-sm text-neutral-500">Couldn't load settings. Check your connection and reload.</p>
+    return (
+      <div className="flex flex-col items-center gap-3 p-6 text-center">
+        <p className="text-sm text-neutral-500">Couldn't load settings.</p>
+        <button
+          type="button"
+          onClick={load}
+          className="rounded-lg border border-neutral-300 bg-neutral-0 px-4 py-2 text-sm font-medium text-neutral-700 hover:border-accent-400 hover:text-accent-700"
+        >
+          Reload
+        </button>
+      </div>
+    )
   }
   if (recipes === undefined || data === undefined) {
     return <p className="p-6 text-center text-sm text-neutral-400">Loading…</p>

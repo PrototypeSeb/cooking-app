@@ -1,20 +1,30 @@
-import { useCallback, useEffect, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
 import { checkSession, subscribeUnauthorized } from './lib/api'
 import { PasscodeGate } from './components/PasscodeGate'
 import { TabBar } from './components/TabBar'
 import { InstallBanner } from './components/InstallBanner'
 import { PendingChangesIndicator } from './components/PendingChangesIndicator'
 import { ErrorBoundary } from './components/ErrorBoundary'
-import { RecipeLibrary } from './pages/RecipeLibrary'
-import { RecipeDetail } from './pages/RecipeDetail'
 import { Home } from './pages/Home'
-import { Plan } from './pages/Plan'
-import { Grocery } from './pages/Grocery'
-import { Pick } from './pages/Pick'
-import { Pantry } from './pages/Pantry'
-import { Settings } from './pages/Settings'
-import { AddRecipe } from './pages/AddRecipe'
 import { RouterProvider, useRoute } from './router'
+
+// Phase 5 hardening: `Home` is the default landing route and stays eager
+// (there's no meaningful "later" to defer it to — it's what every cold
+// launch shows first). Everything else loads on demand — confirmed via
+// `npm run build` this was previously one 365 KB/105 KB-gzip bundle with
+// every screen (CookMode, AddRecipe's importer, Settings) loaded even on a
+// Home-only visit. The service worker precaches every chunk after install
+// (vite-plugin-pwa's injectManifest reads the real build output, so this
+// needed no config change), so this mainly buys back the very first cold
+// load before the SW has registered — every visit after that is unaffected.
+const RecipeLibrary = lazy(() => import('./pages/RecipeLibrary').then((m) => ({ default: m.RecipeLibrary })))
+const RecipeDetail = lazy(() => import('./pages/RecipeDetail').then((m) => ({ default: m.RecipeDetail })))
+const Plan = lazy(() => import('./pages/Plan').then((m) => ({ default: m.Plan })))
+const Grocery = lazy(() => import('./pages/Grocery').then((m) => ({ default: m.Grocery })))
+const Pick = lazy(() => import('./pages/Pick').then((m) => ({ default: m.Pick })))
+const Pantry = lazy(() => import('./pages/Pantry').then((m) => ({ default: m.Pantry })))
+const Settings = lazy(() => import('./pages/Settings').then((m) => ({ default: m.Settings })))
+const AddRecipe = lazy(() => import('./pages/AddRecipe').then((m) => ({ default: m.AddRecipe })))
 
 type AuthState = 'checking' | 'authenticated' | 'unauthenticated'
 
@@ -65,7 +75,16 @@ function AppShell({ onUnauthorized }: { onUnauthorized: () => void }) {
     <>
       <InstallBanner />
       <ErrorBoundary key={routeKey}>
-        <AppRoutes onUnauthorized={onUnauthorized} />
+        {/* A lazy chunk that fails to load (offline mid-navigation, a stale
+            deploy reference) throws during render, same as any other render
+            error — the ErrorBoundary above already catches that; this
+            Suspense only covers the ordinary "chunk is still downloading"
+            case. No spinner: same reasoning as the `authState === 'checking'`
+            blank screen below — a lazy chunk is typically sub-100ms once
+            precached, and a flash of blank beats a flash of spinner. */}
+        <Suspense fallback={null}>
+          <AppRoutes onUnauthorized={onUnauthorized} />
+        </Suspense>
       </ErrorBoundary>
       <PendingChangesIndicator />
       <TabBar current={route.name} />

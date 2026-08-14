@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { fetchRecipeDetail, imageUrl, OfflineError, submitOp, UnauthorizedError, type RecipeDetail as RecipeDetailType, type RecipeIngredientView } from '../lib/api'
 import { formatAmount, scaleAmount } from '../lib/format'
 import { Link, navigate } from '../router'
@@ -8,6 +8,7 @@ import { AddToPlanSheet } from '../components/AddToPlanSheet'
 import { PhotoStrip } from '../components/PhotoStrip'
 import { CookMode } from '../components/CookMode'
 import { IngredientDetailModal } from '../components/IngredientDetailModal'
+import { SkeletonBlock, SkeletonText } from '../components/Skeleton'
 
 function groupIngredients(ingredients: RecipeIngredientView[]): Array<[string | null, RecipeIngredientView[]]> {
   const groups = new Map<string | null, RecipeIngredientView[]>()
@@ -98,6 +99,7 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
   const [cloneError, setCloneError] = useState<string | null>(null)
   const [cookModeOpen, setCookModeOpen] = useState(false)
   const [ingredientModalId, setIngredientModalId] = useState<number | null>(null)
+  const [imageFailed, setImageFailed] = useState(false)
 
   /**
    * §6.8's clone & vary. Goes through the ordinary op log like every other
@@ -131,9 +133,10 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
     })
   }
 
-  useEffect(() => {
+  const load = useCallback(() => {
     setRecipe(undefined)
     setError(false)
+    setImageFailed(false)
     fetchRecipeDetail(slug)
       .then((r) => {
         setRecipe(r)
@@ -149,6 +152,8 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
       })
   }, [slug, onUnauthorized])
 
+  useEffect(load, [load])
+
   if (error === 'offline') {
     return (
       <p className="p-6 text-center text-sm text-neutral-500">
@@ -157,10 +162,37 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
     )
   }
   if (error === 'other') {
-    return <p className="p-6 text-center text-sm text-neutral-500">Couldn't load this recipe. Check your connection and reload.</p>
+    return (
+      <div className="flex flex-col items-center gap-3 p-6 text-center">
+        <p className="text-sm text-neutral-500">Couldn't load this recipe.</p>
+        <button
+          type="button"
+          onClick={load}
+          className="rounded-lg border border-neutral-300 bg-neutral-0 px-4 py-2 text-sm font-medium text-neutral-700 hover:border-accent-400 hover:text-accent-700"
+        >
+          Reload
+        </button>
+      </div>
+    )
   }
   if (recipe === undefined) {
-    return <p className="p-6 text-center text-sm text-neutral-400">Loading…</p>
+    // Same reasoning as Plan/Grocery/RecipeLibrary's skeletons (Addendum 2,
+    // docs/PROGRESS.md): a barely-visible "Loading…" reads as broken on a
+    // slow connection, where this state shows far more often and longer.
+    return (
+      <div className="mx-auto w-full max-w-2xl pb-24" aria-busy="true" aria-label="Loading recipe">
+        <SkeletonBlock className="aspect-4/3 w-full sm:rounded-b-2xl" />
+        <div className="flex flex-col gap-4 px-4 pt-5 sm:px-6">
+          <SkeletonText className="h-7 w-3/4" />
+          <SkeletonText className="w-1/3" />
+          <div className="flex flex-col gap-2 pt-2">
+            <SkeletonText className="w-full" />
+            <SkeletonText className="w-full" />
+            <SkeletonText className="w-2/3" />
+          </div>
+        </div>
+      </div>
+    )
   }
   if (recipe === null) {
     return (
@@ -179,7 +211,7 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
   return (
     <article className="mx-auto w-full max-w-2xl pb-24">
       <div className="aspect-4/3 w-full overflow-hidden bg-neutral-100 sm:rounded-b-2xl">
-        {recipe.heroImageKey ? (
+        {recipe.heroImageKey && !imageFailed ? (
           <img
             // §8.4a: this box tops out at `max-w-2xl` (672px) even on
             // desktop/iPad — `full` (1280px, measured p50 ~132KB, p90
@@ -194,6 +226,12 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
             sizes="(min-width: 672px) 672px, 100vw"
             alt=""
             decoding="async"
+            // A weak connection can fail this fetch outright (or the R2
+            // object can genuinely 404) — falling through to the same
+            // placeholder art an unphotographed recipe already uses beats
+            // a broken-image icon on the hero, the single most prominent
+            // element on the screen.
+            onError={() => setImageFailed(true)}
             className="h-full w-full object-cover"
           />
         ) : (

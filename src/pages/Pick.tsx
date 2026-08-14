@@ -165,7 +165,8 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [acceptedNudge, setAcceptedNudge] = useState(false)
   const [nudgeDismissed, setNudgeDismissed] = useState(false)
 
-  useEffect(() => {
+  const loadOptions = useCallback(() => {
+    setError(null)
     fetchPickOptions()
       .then(setOptions)
       .catch((err) => {
@@ -174,6 +175,8 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
         else setError('Could not load the picker.')
       })
   }, [onUnauthorized])
+
+  useEffect(loadOptions, [loadOptions])
 
   const run = useCallback(
     async (overrides: Partial<PickRequest> = {}) => {
@@ -290,7 +293,16 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
         <p className="text-sm text-neutral-500">Answer as much or as little as you like.</p>
       </div>
 
-      {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+      {error && (
+        <div className="flex items-center justify-between gap-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
+          <span>{error}</span>
+          {!options && (
+            <button type="button" onClick={loadOptions} className="shrink-0 font-medium underline hover:no-underline">
+              Reload
+            </button>
+          )}
+        </div>
+      )}
 
       <section className="flex flex-col gap-3 rounded-xl border border-neutral-200 bg-neutral-0 p-4">
         <h2 className="text-sm font-medium text-neutral-700">How many?</h2>

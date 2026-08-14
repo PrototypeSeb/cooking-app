@@ -78,7 +78,7 @@ export default {
       if (denied) return denied
 
       if (pathname === '/api/recipes' && request.method === 'GET') {
-        return listRecipes(env.DB)
+        return listRecipes(env.DB, request.headers.get('If-None-Match'))
       }
 
       const recipeMatch = pathname.match(/^\/api\/recipes\/([^/]+)$/)
