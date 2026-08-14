@@ -2102,3 +2102,38 @@ shrink it, not grow it. 6 component tests.
   matches every other overlay in this app except CookMode, which is the
   only one that ever implemented one; noted as a deliberate scope cut
   rather than an oversight.
+- **Grocery's "Staples you may be out of (239)" section is real data, but
+  not curated data — filed for a future phase, not fixed this session.**
+  An `/impeccable` critique pass on `Grocery.tsx` flagged the badge as
+  reading like a data bug (live: expanding it surfaces "Whole Snapper",
+  "Goat Meat (Bone-In)"). Investigation traced it end to end:
+  `buildStapleLines` (`workers/api/src/grocery/generate.ts:209`) filters on
+  a genuine column — `sourcing_type = 'Auto-Trigger' AND status IN
+  (out_of_stock, low)` — not a naive "not in stock" query. But
+  `sourcing_type` is ported verbatim from Notion (`scripts/transform.ts:259`)
+  where, per the schema's own comment, `Auto-Trigger` is a **hidden
+  default** (`docs/PRD.md:235`) — new ingredient cards start there, and
+  `By Exception` requires deliberate curation that evidently never happened
+  for most of the library. `generate.ts`'s own comment already documents
+  252/389 ingredients still sitting on `Auto-Trigger` — two independently
+  near-universal buckets (that default, and §4.3's 308/389 stuck
+  `out_of_stock`) intersecting to ~239 is why specialty proteins show up
+  as "staples." The better, genuinely-curated version of this exact
+  concept already exists and is tested —
+  `findOverdueStaples`/`isOverdue` in `workers/api/src/pantry/staples.ts`,
+  Auto-Trigger plus "not purchased in 3× its frequency window" — but it's
+  wired into the **Pantry** screen only (`routes/pantry.ts:110-113`), never
+  into Grocery's staples section, and it's near-silent today (7/389
+  ingredients have `last_purchased_at`). There's also currently no in-app
+  way to fix a misclassification: no write endpoint for `sourcing_type`
+  exists anywhere in `workers/api/src`, and `Pantry.tsx`'s own docblock
+  says the field is meant to *appear* in an ingredient's expanded row, but
+  a separate critique pass already found it's fetched and never rendered.
+  Recommended for whichever future phase does pantry data-curation work:
+  (1) ship the edit control for `sourcing_type` that was already speced so
+  a one-time sweep can reclassify the ~200 non-staples, (2) once purchase
+  history is non-trivial, swap Grocery's staples source from the raw
+  Auto-Trigger set to `findOverdueStaples`, (3) in the meantime, consider
+  relabeling the section so it doesn't promise curation that doesn't exist
+  yet. Full trace: `.impeccable/critique/2026-08-09T01-59-10Z__src-pages-grocery-tsx.md`,
+  Priority Issue #5.

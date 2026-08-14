@@ -53,7 +53,7 @@ function Stepper({ label, value, onChange, max = 10 }: { label: string; value: n
           type="button"
           onClick={() => onChange(Math.max(0, value - 1))}
           aria-label={`One fewer ${label}`}
-          className="h-8 w-8 rounded-full bg-neutral-100 text-neutral-600 hover:bg-neutral-200"
+          className="h-11 w-11 rounded-full bg-neutral-100 text-neutral-600 hover:bg-neutral-200"
         >
           −
         </button>
@@ -62,7 +62,7 @@ function Stepper({ label, value, onChange, max = 10 }: { label: string; value: n
           type="button"
           onClick={() => onChange(Math.min(max, value + 1))}
           aria-label={`One more ${label}`}
-          className="h-8 w-8 rounded-full bg-neutral-100 text-neutral-600 hover:bg-neutral-200"
+          className="h-11 w-11 rounded-full bg-neutral-100 text-neutral-600 hover:bg-neutral-200"
         >
           +
         </button>
@@ -114,7 +114,7 @@ function CardTile({
           type="button"
           onClick={onToggleLock}
           aria-pressed={card.locked}
-          className={`rounded-full px-2.5 py-1 text-xs font-medium ${
+          className={`rounded-full px-2.5 py-3.5 text-xs font-medium ${
             card.locked ? 'bg-accent-600 text-white' : 'bg-neutral-100 text-neutral-600 hover:bg-neutral-200'
           }`}
         >
@@ -125,7 +125,7 @@ function CardTile({
             type="button"
             onClick={onReroll}
             disabled={busy}
-            className="rounded-full bg-neutral-100 px-2.5 py-1 text-xs font-medium text-neutral-600 hover:bg-neutral-200 disabled:opacity-50"
+            className="rounded-full bg-neutral-100 px-2.5 py-3.5 text-xs font-medium text-neutral-600 hover:bg-neutral-200 disabled:opacity-50"
           >
             Swap
           </button>
@@ -310,7 +310,7 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
                 key={c.name}
                 type="button"
                 onClick={() => setCuisines((prev) => (prev.includes(c.name) ? prev.filter((x) => x !== c.name) : [...prev, c.name]))}
-                className={`rounded-full px-3 py-1.5 text-xs font-medium ${
+                className={`rounded-full px-3 py-3.5 text-xs font-medium ${
                   cuisines.includes(c.name) ? 'bg-accent-600 text-white' : 'bg-neutral-100 text-neutral-600 hover:bg-neutral-200'
                 }`}
               >
@@ -363,7 +363,7 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
                     key={e.name}
                     type="button"
                     onClick={() => setEquipment((prev) => (prev.includes(e.name) ? prev.filter((x) => x !== e.name) : [...prev, e.name]))}
-                    className={`rounded-full px-3 py-1.5 text-xs font-medium ${
+                    className={`rounded-full px-3 py-3.5 text-xs font-medium ${
                       equipment.includes(e.name) ? 'bg-accent-600 text-white' : 'bg-neutral-100 text-neutral-600 hover:bg-neutral-200'
                     }`}
                   >
@@ -444,13 +444,13 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
                 <button
                   type="button"
                   onClick={() => setAcceptedNudge((a) => !a)}
-                  className={`rounded-full px-3 py-1.5 text-xs font-medium ${
+                  className={`rounded-full px-3 py-3.5 text-xs font-medium ${
                     acceptedNudge ? 'bg-accent-600 text-white' : 'bg-neutral-0 text-accent-700 ring-1 ring-accent-200'
                   }`}
                 >
                   {acceptedNudge ? 'Added' : 'Add it'}
                 </button>
-                <button type="button" onClick={dismissNudge} className="rounded-full px-3 py-1.5 text-xs font-medium text-neutral-500">
+                <button type="button" onClick={dismissNudge} className="rounded-full px-3 py-3.5 text-xs font-medium text-neutral-500">
                   Not this time
                 </button>
               </div>

@@ -36,12 +36,22 @@ function IngredientLine({
   const amount = ingredient.amount !== null ? scaleAmount(ingredient.amount, recipeServings, targetServings) : null
   return (
     <li className="flex gap-2 py-1.5 text-sm text-neutral-700">
-      <span className="min-w-14 shrink-0 text-neutral-500 tabular-nums">
+      {/* neutral-600, not -500: -500 measured ~3.6:1 against this
+          background, under WCAG AA's 4.5:1 — same token fixed on
+          Home/Grocery/Pantry this session. */}
+      <span className="min-w-14 shrink-0 text-neutral-600 tabular-nums">
         {amount !== null ? `${formatAmount(amount)}${ingredient.unit ? ` ${ingredient.unit}` : ''}` : ''}
       </span>
       <span>
         {ingredient.ingredientId !== null ? (
-          <button type="button" onClick={() => onSelect(ingredient.ingredientId!)} className="text-left hover:underline">
+          // py-1.5: was a bare text-height (~20px) tap target repeated for
+          // every ingredient in the recipe (12-14+ per real recipe) — this
+          // is the single most-repeated interactive element on the screen.
+          <button
+            type="button"
+            onClick={() => onSelect(ingredient.ingredientId!)}
+            className="py-1.5 text-left hover:underline"
+          >
             {ingredient.name}
           </button>
         ) : (
@@ -50,7 +60,7 @@ function IngredientLine({
           // than a button that would open nothing.
           ingredient.name
         )}
-        {ingredient.prepNote && <span className="text-neutral-500">, {ingredient.prepNote}</span>}
+        {ingredient.prepNote && <span className="text-neutral-600">, {ingredient.prepNote}</span>}
         {ingredient.isOptional && <span className="text-neutral-400 italic"> (optional)</span>}
       </span>
     </li>
@@ -193,7 +203,9 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
 
       <div className="flex flex-col gap-6 px-4 pt-5 sm:px-6">
         <header className="flex flex-col gap-2">
-          <div className="flex flex-wrap items-center gap-2 text-xs text-neutral-500">
+          {/* neutral-600, not -500: -500 measured ~3.6:1 against this
+              background, under WCAG AA's 4.5:1. */}
+          <div className="flex flex-wrap items-center gap-2 text-xs text-neutral-600">
             {recipe.origin && (
               <span className="rounded-full bg-neutral-100 px-2 py-0.5 font-medium text-neutral-600">{recipe.origin}</span>
             )}
@@ -207,7 +219,7 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
           </div>
           <h1 className="text-2xl font-medium text-neutral-800">{recipe.title}</h1>
           {(recipe.sourceCitation || recipe.sourceUrl) && (
-            <p className="text-sm text-neutral-500">
+            <p className="text-sm text-neutral-600">
               Source:{' '}
               {recipe.sourceUrl ? (
                 <a href={recipe.sourceUrl} target="_blank" rel="noreferrer" className="text-accent-600 hover:underline">
@@ -232,11 +244,15 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
           </p>
         )}
 
+        {/* py-3, not -2: these three are the highest-stakes taps on the
+            screen (Add to plan / Cook / Clone), and measured 36-38px tall —
+            under the 44px floor every other screen converged on this
+            session. */}
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => setAddToPlanOpen(true)}
-            className="rounded-lg bg-accent-600 px-4 py-2 text-sm font-medium text-white hover:bg-accent-700"
+            className="rounded-lg bg-accent-600 px-4 py-3 text-sm font-medium text-white hover:bg-accent-700"
           >
             Add to plan
           </button>
@@ -247,7 +263,7 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
             <button
               type="button"
               onClick={() => setCookModeOpen(true)}
-              className="rounded-lg border border-neutral-300 px-4 py-2 text-sm font-medium text-neutral-700 hover:border-accent-400 hover:text-accent-700"
+              className="rounded-lg border border-neutral-300 px-4 py-3 text-sm font-medium text-neutral-700 hover:border-accent-400 hover:text-accent-700"
             >
               Cook
             </button>
@@ -258,7 +274,7 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
             type="button"
             disabled={cloning}
             onClick={handleClone}
-            className="rounded-lg border border-neutral-300 px-4 py-2 text-sm font-medium text-neutral-700 hover:border-accent-400 hover:text-accent-700 disabled:opacity-50"
+            className="rounded-lg border border-neutral-300 px-4 py-3 text-sm font-medium text-neutral-700 hover:border-accent-400 hover:text-accent-700 disabled:opacity-50"
           >
             {cloning ? 'Copying…' : 'Clone & vary'}
           </button>
@@ -296,12 +312,15 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
             <section className="flex flex-col gap-3">
               <div className="flex items-center justify-between">
                 <h2 className="text-sm font-medium text-neutral-700">Ingredients</h2>
+                {/* h-11 w-11, not h-7 w-7: was 28x28, under the 44px floor —
+                    matches the icon-button size already used elsewhere in
+                    the app (e.g. PlanEntryCard's kebab). */}
                 <div className="flex items-center gap-2 text-sm text-neutral-600">
                   <button
                     type="button"
                     aria-label="Fewer servings"
                     onClick={() => setTargetServings(Math.max(1, servings - 1))}
-                    className="flex h-7 w-7 items-center justify-center rounded-full border border-neutral-300 text-neutral-600 hover:border-neutral-400"
+                    className="flex h-11 w-11 items-center justify-center rounded-full border border-neutral-300 text-neutral-600 hover:border-neutral-400"
                   >
                     −
                   </button>
@@ -310,7 +329,7 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
                     type="button"
                     aria-label="More servings"
                     onClick={() => setTargetServings(servings + 1)}
-                    className="flex h-7 w-7 items-center justify-center rounded-full border border-neutral-300 text-neutral-600 hover:border-neutral-400"
+                    className="flex h-11 w-11 items-center justify-center rounded-full border border-neutral-300 text-neutral-600 hover:border-neutral-400"
                   >
                     +
                   </button>
@@ -319,7 +338,7 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
               <div className="divide-y divide-neutral-100">
                 {groups.map(([group, items]) => (
                   <div key={group ?? '__ungrouped'} className="py-2 first:pt-0">
-                    {group && <p className="pb-1 text-xs font-medium tracking-wide text-neutral-500 uppercase">{group}</p>}
+                    {group && <p className="pb-1 text-xs font-medium tracking-wide text-neutral-600 uppercase">{group}</p>}
                     <ul>
                       {items.map((ing, i) => (
                         <IngredientLine key={i} ingredient={ing} recipeServings={recipe.servings} targetServings={servings} onSelect={setIngredientModalId} />

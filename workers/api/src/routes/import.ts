@@ -105,7 +105,7 @@ export interface ImportPreview {
   warnings: string[]
 }
 
-function buildWarnings(lines: PreviewLine[], steps: ParsedStep[]): string[] {
+function buildWarnings(lines: PreviewLine[], steps: ParsedStep[], origin: 'web' | 'manual' = 'web'): string[] {
   const warnings: string[] = []
 
   const peanutLines = lines.filter(
@@ -124,7 +124,14 @@ function buildWarnings(lines: PreviewLine[], steps: ParsedStep[]): string[] {
   const unresolved = lines.filter((l) => l.confidence === 'none' || l.confidence === 'ambiguous').length
   if (unresolved > 0) warnings.push(`${unresolved} ingredient${unresolved === 1 ? '' : 's'} need${unresolved === 1 ? 's' : ''} a quick decision below.`)
 
-  if (steps.length === 0) warnings.push('No steps found on that page — you can paste or type them in.')
+  // Shared between URL-import and manual-paste — "on that page" only makes
+  // sense for the former; the latter has no page, so the copy actively
+  // described something that didn't happen there.
+  if (steps.length === 0) {
+    warnings.push(
+      origin === 'web' ? 'No steps found on that page — you can paste or type them in.' : 'No steps yet — you can paste or type them in.',
+    )
+  }
 
   return warnings
 }
@@ -133,6 +140,7 @@ export function buildPreview(
   draft: ScrapedDraft,
   master: MasterIngredient[],
   allergensById: Map<number, string[]>,
+  origin: 'web' | 'manual' = 'web',
 ): ImportPreview {
   const matched = matchIngredientLines(draft.ingredientLines, master)
   const steps = parseSteps(draft.stepTexts)
@@ -154,7 +162,7 @@ export function buildPreview(
     steps,
     needsTimelineEnrichment: needsTimelineEnrichment(steps),
     unresolvedCount: lines.filter((l) => l.confidence === 'none' || l.confidence === 'ambiguous').length,
-    warnings: buildWarnings(lines, steps),
+    warnings: buildWarnings(lines, steps, origin),
   }
 }
 
@@ -199,7 +207,7 @@ export async function previewImport(db: D1Database, body: Record<string, unknown
   if (draft.sourceUrl === null) draft.sourceUrl = url
 
   const { master, allergensById } = await loadMaster(db)
-  return Response.json(buildPreview(draft, master, allergensById))
+  return Response.json(buildPreview(draft, master, allergensById, 'web'))
 }
 
 /**
@@ -225,5 +233,5 @@ export async function previewPastedText(db: D1Database, body: Record<string, unk
   }
 
   const { master, allergensById } = await loadMaster(db)
-  return Response.json(buildPreview(draft, master, allergensById))
+  return Response.json(buildPreview(draft, master, allergensById, 'manual'))
 }

@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState } from 'react'
-import { fetchPlan, imageUrl, submitOp, UnauthorizedError, type Plan as PlanType, type PlanEntry, type Slot } from '../lib/api'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { DndContext, KeyboardSensor, PointerSensor, useDroppable, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core'
+import { fetchPlan, submitOp, UnauthorizedError, type Plan as PlanType, type PlanEntry, type Slot } from '../lib/api'
 import { getCachedPlan, subscribeCacheChanged } from '../lib/offline/cache'
-import { currentWeekDates, dayChipLabel } from '../lib/format'
-import { Link } from '../router'
+import { currentWeekDates, dayChipLabel, isToday } from '../lib/format'
 import { RecipePickerSheet } from '../components/RecipePickerSheet'
-import { SkeletonRow, SkeletonText } from '../components/Skeleton'
+import { PlanEntryCard, RemovedGhost, type RemovedPlanEntry } from '../components/PlanEntryCard'
+import { SkeletonBlock, SkeletonRow, SkeletonText } from '../components/Skeleton'
 
 const SLOTS: Array<{ value: Slot; label: string }> = [
   { value: 'breakfast', label: 'Breakfast' },
@@ -13,71 +14,64 @@ const SLOTS: Array<{ value: Slot; label: string }> = [
   { value: 'batch_prep', label: 'Batch prep' },
 ]
 
-const WARNING_LABELS: Record<string, string> = { solo_lunch_only: 'Pork — usually a solo lunch dish, not a shared dinner' }
+/** dnd-kit droppable id for the unassigned pool — a real date string never
+ * collides with this, so `over.id === POOL_ID` is an unambiguous test. */
+const POOL_ID = 'pool'
 
-/**
- * §6.7 — week view across all four slots. Tap-to-assign is the primary
- * interaction on every breakpoint this pass (not just phone): real
- * HTML5 drag-and-drop at `lg`+ was the first thing flagged as cuttable if
- * the session ran long (see docs/PROGRESS.md), and it did. A day-chip row
- * per entry is the whole interaction — tap a day to assign, tap the same
- * day again to unassign back into the pool.
- */
-function EntryRow({ entry, weekDates, onChanged }: { entry: PlanEntry; weekDates: string[]; onChanged: () => void }) {
-  const [busy, setBusy] = useState(false)
-
-  async function setDay(day: string | null) {
-    setBusy(true)
-    const ok = await submitOp('plan.move_entry', { entryId: entry.id, assignedDate: day })
-    setBusy(false)
-    if (ok) onChanged()
-  }
-
-  async function remove() {
-    setBusy(true)
-    const ok = await submitOp('plan.remove_entry', { entryId: entry.id })
-    setBusy(false)
-    if (ok) onChanged()
-  }
+function DropSection({
+  id,
+  label,
+  highlight,
+  entries,
+  removed,
+  weekDates,
+  onChanged,
+  onRemoved,
+  onUndo,
+}: {
+  id: string
+  label: string
+  highlight: boolean
+  entries: PlanEntry[]
+  removed: RemovedPlanEntry[]
+  weekDates: string[]
+  onChanged: () => void
+  onRemoved: (removed: RemovedPlanEntry) => void
+  onUndo: (removed: RemovedPlanEntry) => void
+}) {
+  const { setNodeRef, isOver } = useDroppable({ id })
+  const empty = entries.length === 0 && removed.length === 0
 
   return (
-    <div className={`flex flex-col gap-2 rounded-lg border border-neutral-200 bg-neutral-0 p-2.5 ${busy ? 'opacity-60' : ''}`}>
-      <div className="flex items-center gap-3">
-        <Link to={`/recipes/${entry.recipeSlug}`} className="flex min-w-0 flex-1 items-center gap-3">
-          <div className="h-10 w-10 shrink-0 overflow-hidden rounded-md bg-neutral-100">
-            {entry.heroImageKey && <img src={imageUrl(entry.heroImageKey, 'thumb')} alt="" className="h-full w-full object-cover" />}
-          </div>
-          <span className="min-w-0 flex-1 truncate text-sm font-medium text-neutral-800">{entry.recipeTitle}</span>
-        </Link>
-        <button type="button" onClick={remove} aria-label="Remove from plan" className="shrink-0 text-neutral-400 hover:text-red-600">
-          ✕
-        </button>
-      </div>
-      {entry.warnings.length > 0 && (
-        <p className="text-xs text-amber-700">⚠ {entry.warnings.map((w) => WARNING_LABELS[w] ?? w).join('; ')}</p>
-      )}
-      <div className="flex flex-wrap gap-1">
-        <button
-          type="button"
-          onClick={() => setDay(null)}
-          className={`rounded-full px-2 py-1 text-xs font-medium ${
-            entry.assignedDate === null ? 'bg-accent-600 text-white' : 'bg-neutral-100 text-neutral-500 hover:bg-neutral-200'
-          }`}
-        >
-          Unassigned
-        </button>
-        {weekDates.map((d) => (
-          <button
-            key={d}
-            type="button"
-            onClick={() => setDay(entry.assignedDate === d ? null : d)}
-            className={`rounded-full px-2 py-1 text-xs font-medium ${
-              entry.assignedDate === d ? 'bg-accent-600 text-white' : 'bg-neutral-100 text-neutral-500 hover:bg-neutral-200'
-            }`}
-          >
-            {dayChipLabel(d)}
-          </button>
+    <div
+      ref={setNodeRef}
+      // A shorter minimum on phone (single-column stack, full width already
+      // makes a fine drop target) than on the sm:+ grid, where a column is
+      // narrow and benefits from more vertical room to actually hit while
+      // dragging. Otherwise 7 always-rendered day boxes — several typically
+      // empty on any given week — eat real scroll budget on the one
+      // viewport this redesign most needed to shorten.
+      className={`flex min-h-14 flex-col gap-1.5 rounded-xl border p-2 transition-colors sm:min-h-24 ${
+        highlight ? 'border-accent-300 bg-accent-50/40' : 'border-neutral-200 bg-neutral-50/60'
+      } ${isOver ? 'ring-2 ring-accent-400' : ''}`}
+    >
+      <span className={`px-1 text-xs font-medium ${highlight ? 'text-accent-700' : 'text-neutral-500'}`}>{label}</span>
+      <div className="flex flex-col gap-1.5">
+        {entries.map((entry) => (
+          <PlanEntryCard
+            key={entry.id}
+            entry={entry}
+            onChanged={onChanged}
+            showSlot
+            draggable
+            weekDates={weekDates}
+            onRemoved={onRemoved}
+          />
         ))}
+        {removed.map((r) => (
+          <RemovedGhost key={`${r.recipeId}-${r.slot}-${r.assignedDate}`} removed={r} onUndo={onUndo} />
+        ))}
+        {empty && <p className="px-1 py-1 text-xs text-neutral-400">Nothing here yet.</p>}
       </div>
     </div>
   )
@@ -87,7 +81,13 @@ export function Plan({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [plan, setPlan] = useState<PlanType | undefined>(undefined)
   const [error, setError] = useState(false)
   const [pickerSlot, setPickerSlot] = useState<Slot | null>(null)
-  const weekDates = currentWeekDates()
+  // Deliberately not per-entry local state (PlanEntryCard.tsx's own
+  // comment explains why: the row that triggers a remove is the row about
+  // to unmount). Cleared implicitly on unmount — Undo is available for the
+  // rest of this visit to Plan, matching Grocery's no-expiry convention,
+  // but doesn't try to survive a full reload.
+  const [removedUndo, setRemovedUndo] = useState<RemovedPlanEntry[]>([])
+  const weekDates = useMemo(() => currentWeekDates(), [])
 
   const load = useCallback(() => {
     fetchPlan()
@@ -112,56 +112,135 @@ export function Plan({ onUnauthorized }: { onUnauthorized: () => void }) {
     })
   }, [load])
 
+  // distance: 8 — short enough to feel immediate, long enough that tapping
+  // a card's Link/menu (PlanEntryCard's own concern) never gets mistaken
+  // for a drag start. KeyboardSensor is a real but secondary path here:
+  // the "Move to day…" menu on every card is the actual accessibility
+  // guarantee (identical outcome, no distance-guessing required); this is
+  // included because dnd-kit recommends it regardless, not because it's
+  // been tuned as the primary keyboard flow.
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 8 } }), useSensor(KeyboardSensor))
+
+  function handleDragEnd(event: DragEndEvent) {
+    if (!plan) return
+    const { active, over } = event
+    if (!over) return
+    const entryId = Number(String(active.id).replace('plan-entry-', ''))
+    const entry = plan.entries.find((e) => e.id === entryId)
+    if (!entry) return
+    const targetDate = over.id === POOL_ID ? null : String(over.id)
+    if (entry.assignedDate === targetDate) return // dropped back where it started
+    submitOp('plan.move_entry', { entryId, assignedDate: targetDate }).then((ok) => {
+      if (ok) load()
+    })
+  }
+
+  function handleRemoved(removed: RemovedPlanEntry) {
+    setRemovedUndo((prev) => [...prev, removed])
+  }
+
+  async function undoRemove(removed: RemovedPlanEntry) {
+    setRemovedUndo((prev) => prev.filter((r) => r !== removed))
+    const ok = await submitOp('plan.add_entry', { recipeId: removed.recipeId, slot: removed.slot, assignedDate: removed.assignedDate })
+    if (ok) load()
+  }
+
   if (error) {
     return <p className="p-6 text-center text-sm text-neutral-500">Couldn't load your plan. Check your connection and reload.</p>
   }
+
   if (plan === undefined) {
     // §8.4a: fetchPlan is cache-first now (api.ts) — this is the genuine
-    // cold-start case. Shaped like the day-chip + slot layout rather than a
-    // spinner (Addendum 2: a barely-visible "Loading…" read as "broken").
+    // cold-start case. Shaped like the pool + week-grid layout rather than
+    // a spinner (Addendum 2: a barely-visible "Loading…" read as "broken").
     return (
-      <div className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-4 pt-4 pb-24 sm:px-6" aria-busy="true" aria-label="Loading your plan">
+      <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 pt-4 pb-24 sm:px-6" aria-busy="true" aria-label="Loading your plan">
         <SkeletonText className="h-6 w-24" />
-        {[0, 1, 2].map((slot) => (
-          <div key={slot} className="flex flex-col gap-1">
-            <SkeletonText className="h-4 w-32" />
-            <SkeletonRow />
-            <SkeletonRow />
-          </div>
-        ))}
+        <div className="flex flex-col gap-1.5">
+          <SkeletonRow />
+          <SkeletonRow />
+        </div>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-7">
+          {Array.from({ length: 7 }, (_, i) => (
+            <SkeletonBlock key={i} className="h-24" />
+          ))}
+        </div>
       </div>
     )
   }
 
-  const bySlot = new Map<Slot, PlanEntry[]>()
+  const unassigned = plan.entries.filter((e) => e.assignedDate === null)
+  const byDate = new Map<string, PlanEntry[]>(weekDates.map((d) => [d, []]))
   for (const entry of plan.entries) {
-    if (!bySlot.has(entry.slot)) bySlot.set(entry.slot, [])
-    bySlot.get(entry.slot)!.push(entry)
+    if (entry.assignedDate && byDate.has(entry.assignedDate)) byDate.get(entry.assignedDate)!.push(entry)
+  }
+
+  const removedInPool = removedUndo.filter((r) => r.assignedDate === null)
+  const removedByDate = new Map<string, RemovedPlanEntry[]>(weekDates.map((d) => [d, []]))
+  for (const r of removedUndo) {
+    if (r.assignedDate && removedByDate.has(r.assignedDate)) removedByDate.get(r.assignedDate)!.push(r)
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 pt-4 pb-24 sm:px-6">
-      <div>
-        <h1 className="text-xl font-medium text-neutral-800">Plan</h1>
-        <p className="text-sm text-neutral-500">Week of {plan.startDate}</p>
-      </div>
-
-      {SLOTS.map(({ value: slot, label }) => (
-        <section key={slot} className="flex flex-col gap-2">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-medium text-neutral-700">{label}</h2>
-            <button type="button" onClick={() => setPickerSlot(slot)} className="text-sm font-medium text-accent-600 hover:underline">
-              + Add
-            </button>
+    <DndContext sensors={sensors} onDragEnd={handleDragEnd}>
+      <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 pt-4 pb-24 sm:px-6">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h1 className="text-xl font-medium text-neutral-800">Plan</h1>
+            <p className="text-sm text-neutral-500">Week of {plan.startDate}</p>
           </div>
-          <div className="flex flex-col gap-2">
-            {(bySlot.get(slot) ?? []).map((entry) => (
-              <EntryRow key={entry.id} entry={entry} weekDates={weekDates} onChanged={load} />
+          <div className="flex flex-wrap justify-end gap-1.5">
+            {SLOTS.map(({ value, label }) => (
+              <button
+                key={value}
+                type="button"
+                onClick={() => setPickerSlot(value)}
+                className="rounded-full border border-neutral-200 px-3 py-3.5 text-xs font-medium text-accent-600 hover:bg-accent-50"
+              >
+                + {label}
+              </button>
             ))}
-            {(bySlot.get(slot) ?? []).length === 0 && <p className="text-sm text-neutral-400">Nothing here yet.</p>}
           </div>
-        </section>
-      ))}
+        </div>
+
+        {/* The unassigned pool — everything not yet on a day, all in one
+            place, drag (or "Move to day…") to assign. Replaces the old
+            layout's per-slot sections, each entry carrying its own
+            8-button day-chip row — the whole week used to need ~1900px of
+            scroll to review; this and the grid below fit in a fraction of
+            that. */}
+        <DropSection
+          id={POOL_ID}
+          label={`Unassigned${unassigned.length > 0 ? ` (${unassigned.length})` : ''}`}
+          highlight={false}
+          entries={unassigned}
+          removed={removedInPool}
+          weekDates={weekDates}
+          onChanged={load}
+          onRemoved={handleRemoved}
+          onUndo={undoRemove}
+        />
+
+        {/* Week grid — a real day-of-week layout at `sm:`+ (the desktop/
+            iPad Saturday-ritual surface PRD §7.3 names), one stacked
+            column per day on phone. */}
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-7">
+          {weekDates.map((date) => (
+            <DropSection
+              key={date}
+              id={date}
+              label={isToday(date) ? `${dayChipLabel(date)} · today` : dayChipLabel(date)}
+              highlight={isToday(date)}
+              entries={byDate.get(date) ?? []}
+              removed={removedByDate.get(date) ?? []}
+              weekDates={weekDates}
+              onChanged={load}
+              onRemoved={handleRemoved}
+              onUndo={undoRemove}
+            />
+          ))}
+        </div>
+      </div>
 
       {pickerSlot && (
         <RecipePickerSheet
@@ -173,6 +252,6 @@ export function Plan({ onUnauthorized }: { onUnauthorized: () => void }) {
           }}
         />
       )}
-    </div>
+    </DndContext>
   )
 }

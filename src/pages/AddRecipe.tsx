@@ -89,7 +89,10 @@ function splitLines(text: string): string[] {
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <label className="flex flex-col gap-1.5">
-      <span className="text-xs font-medium tracking-wide text-neutral-500 uppercase">{label}</span>
+      {/* neutral-600, not -500: -500 measured ~3.6:1 against this
+          background, under WCAG AA's 4.5:1 — same token fixed on every
+          other screen this session. */}
+      <span className="text-xs font-medium tracking-wide text-neutral-600 uppercase">{label}</span>
       {children}
     </label>
   )
@@ -237,34 +240,21 @@ export function AddRecipe({ onUnauthorized }: { onUnauthorized: () => void }) {
               type="button"
               disabled={busy || url.trim().length === 0}
               onClick={() => run(() => importFromUrl(url.trim()), 'Web')}
-              className="rounded-lg bg-accent-600 px-4 py-2 text-sm font-medium text-white hover:bg-accent-700 disabled:opacity-50"
+              className="rounded-lg bg-accent-600 px-4 py-3 text-sm font-medium text-white hover:bg-accent-700 disabled:opacity-50"
             >
               {busy ? 'Reading the page…' : 'Import'}
             </button>
           </div>
           <div className="flex flex-col gap-1 pt-2 text-sm">
-            <button type="button" onClick={() => setStage('paste')} className="self-start text-accent-600 hover:underline">
-              Paste the text instead
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                enterConfirm(
-                  {
-                    draft: { title: null, sourceUrl: null, servings: null, cookTimeMinutes: null, prepTimeMinutes: null, imageUrl: null, notes: null },
-                    cookTimeSource: 'imported',
-                    lines: [],
-                    steps: [],
-                    needsTimelineEnrichment: false,
-                    unresolvedCount: 0,
-                    warnings: [],
-                  },
-                  'Manual',
-                )
-              }
-              className="self-start text-accent-600 hover:underline"
-            >
-              Type it in myself
+            {/* Previously two buttons here: "Paste the text instead" (real,
+                functional) and "Type it in myself" (a dead end — it jumped
+                straight to the confirm screen with a hardcoded empty
+                preview, which has no ingredient/step entry UI at all, so it
+                could only ever save a title with nothing in it). Both
+                typing and pasting work fine in the same textareas below, so
+                one correctly-labeled entry point replaces both. */}
+            <button type="button" onClick={() => setStage('paste')} className="self-start py-3 text-accent-600 hover:underline">
+              Enter it myself
             </button>
           </div>
         </div>
@@ -303,11 +293,11 @@ export function AddRecipe({ onUnauthorized }: { onUnauthorized: () => void }) {
                   'Manual',
                 )
               }
-              className="rounded-lg bg-accent-600 px-4 py-2 text-sm font-medium text-white hover:bg-accent-700 disabled:opacity-50"
+              className="rounded-lg bg-accent-600 px-4 py-3 text-sm font-medium text-white hover:bg-accent-700 disabled:opacity-50"
             >
               {busy ? 'Checking ingredients…' : 'Continue'}
             </button>
-            <button type="button" onClick={() => setStage('start')} className="text-sm text-neutral-500 hover:underline">
+            <button type="button" onClick={() => setStage('start')} className="py-3 text-sm text-neutral-600 hover:underline">
               Back
             </button>
           </div>
@@ -405,9 +395,9 @@ function ConfirmStep({
       <section className="flex flex-col gap-2">
         <h2 className="text-sm font-medium text-neutral-700">
           Ingredients{' '}
-          {pending > 0 && <span className="font-normal text-neutral-500">· {pending} to look at</span>}
+          {pending > 0 && <span className="font-normal text-neutral-600">· {pending} to look at</span>}
         </h2>
-        {preview.lines.length === 0 && <p className="text-sm text-neutral-400">None yet.</p>}
+        {preview.lines.length === 0 && <p className="text-sm text-neutral-600">None yet.</p>}
         {preview.lines.map((line, i) => (
           <IngredientRow key={`${line.raw}-${i}`} line={line} decision={decisions[i]} onDecide={(d) => setDecision(i, d)} />
         ))}
@@ -429,11 +419,11 @@ function ConfirmStep({
           type="button"
           disabled={busy || title.trim().length === 0}
           onClick={onSave}
-          className="rounded-lg bg-accent-600 px-4 py-2 text-sm font-medium text-white hover:bg-accent-700 disabled:opacity-50"
+          className="rounded-lg bg-accent-600 px-4 py-3 text-sm font-medium text-white hover:bg-accent-700 disabled:opacity-50"
         >
           {busy ? 'Saving…' : 'Save recipe'}
         </button>
-        <button type="button" onClick={onBack} className="text-sm text-neutral-500 hover:underline">
+        <button type="button" onClick={onBack} className="py-3 text-sm text-neutral-600 hover:underline">
           Start over
         </button>
       </div>
@@ -448,7 +438,9 @@ function IngredientRow({ line, decision, onDecide }: { line: ImportLine; decisio
     <div className={`rounded-lg border p-3 ${needs ? 'border-amber-300 bg-amber-50' : 'border-neutral-200'}`}>
       <div className="flex items-baseline justify-between gap-3">
         <span className="text-sm text-neutral-800">{line.raw}</span>
-        {decision?.kind === 'linked' && <span className="shrink-0 text-xs text-neutral-500">{decision.name}</span>}
+        {/* neutral-600, not -500: this is the exact signal a user needs to
+            trust the parser matched the right ingredient. */}
+        {decision?.kind === 'linked' && <span className="shrink-0 text-xs text-neutral-600">{decision.name}</span>}
         {decision?.kind === 'new' && <span className="shrink-0 text-xs text-accent-700">new ingredient</span>}
       </div>
 
@@ -459,7 +451,7 @@ function IngredientRow({ line, decision, onDecide }: { line: ImportLine; decisio
               key={s.id}
               type="button"
               onClick={() => onDecide({ kind: 'linked', ingredientId: s.id, name: s.name })}
-              className="rounded-md border border-neutral-300 bg-neutral-0 px-2.5 py-1 text-xs text-neutral-700 hover:border-accent-400"
+              className="rounded-md border border-neutral-300 bg-neutral-0 px-2.5 py-3 text-xs text-neutral-700 hover:border-accent-400"
             >
               {s.name}
             </button>
@@ -467,11 +459,11 @@ function IngredientRow({ line, decision, onDecide }: { line: ImportLine; decisio
           <button
             type="button"
             onClick={() => onDecide({ kind: 'new', name: ingredientName(line), allergens: line.suggestedAllergens })}
-            className="rounded-md border border-neutral-300 bg-neutral-0 px-2.5 py-1 text-xs text-neutral-700 hover:border-accent-400"
+            className="rounded-md border border-neutral-300 bg-neutral-0 px-2.5 py-3 text-xs text-neutral-700 hover:border-accent-400"
           >
             Add “{ingredientName(line)}”
           </button>
-          <span className="text-xs text-neutral-500">or leave it as written</span>
+          <span className="text-xs text-neutral-600">or leave it as written</span>
         </div>
       )}
 
@@ -494,8 +486,8 @@ function IngredientRow({ line, decision, onDecide }: { line: ImportLine; decisio
                     allergens: on ? decision.allergens.filter((x) => x !== a) : [...decision.allergens, a],
                   })
                 }
-                className={`rounded-full border px-2.5 py-1 text-xs ${
-                  on ? 'border-accent-400 bg-accent-50 text-accent-800' : 'border-neutral-300 text-neutral-500'
+                className={`rounded-full border px-2.5 py-3 text-xs ${
+                  on ? 'border-accent-400 bg-accent-50 text-accent-800' : 'border-neutral-300 text-neutral-600'
                 }`}
               >
                 {on ? '✓ ' : ''}Contains {a.replace('_', ' ')}

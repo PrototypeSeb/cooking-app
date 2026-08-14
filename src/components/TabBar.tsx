@@ -44,8 +44,10 @@ export function TabBar({ current }: { current: Route['name'] }) {
             type="button"
             onClick={() => navigate(tab.path)}
             aria-current={active === tab.route ? 'page' : undefined}
+            // neutral-600, not -400: -400 on white measures ~2.5:1, under
+            // WCAG AA's 4.5:1 — found during the Home-screen critique pass.
             className={`flex flex-1 flex-col items-center gap-0.5 py-2.5 text-[11px] font-medium ${
-              active === tab.route ? 'text-accent-600' : 'text-neutral-400'
+              active === tab.route ? 'text-accent-600' : 'text-neutral-600'
             }`}
           >
             <span className="text-lg leading-none" aria-hidden>

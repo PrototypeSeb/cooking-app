@@ -27,14 +27,21 @@ function ConnectionTimings() {
   useEffect(() => subscribeTimings(setTimings), [])
 
   return (
-    <section className="flex flex-col gap-3 rounded-xl border border-neutral-200 bg-neutral-0 p-4">
-      <h2 className="text-sm font-medium text-neutral-800">Connection speed</h2>
-      <p className="text-xs text-neutral-500">
+    // <details>, collapsed by default — same disclosure pattern as "Add a
+    // breakfast" above. This is a diagnostic panel (raw endpoint paths, ms
+    // counters), not a household-facing feature; "hide the machinery"
+    // applies here as much as anywhere else in the app, and it was
+    // previously always-expanded in front of every visitor.
+    <details className="flex flex-col gap-3 rounded-xl border border-neutral-200 bg-neutral-0 p-4">
+      <summary className="cursor-pointer text-sm font-medium text-neutral-800">Connection speed</summary>
+      {/* neutral-600, not -500: -500 measured ~3.7:1 against this
+          background, under WCAG AA's 4.5:1. */}
+      <p className="text-xs text-neutral-600">
         The last {timings.length === 0 ? '' : timings.length + ' of '}20 requests this app has made, most recent first. "cache" means it
         came from what's already on your phone — it should read near 0ms.
       </p>
       {timings.length === 0 ? (
-        <p className="text-sm text-neutral-400">Nothing recorded yet this session.</p>
+        <p className="text-sm text-neutral-600">Nothing recorded yet this session.</p>
       ) : (
         <ul className="flex flex-col gap-1 font-mono text-xs">
           {timings.map((t, i) => (
@@ -53,7 +60,7 @@ function ConnectionTimings() {
           ))}
         </ul>
       )}
-    </section>
+    </details>
   )
 }
 
@@ -75,6 +82,9 @@ export function Settings({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [offline, setOffline] = useState(false)
   const [error, setError] = useState(false)
   const [busy, setBusy] = useState(false)
+  // Same convention as Plan/Home/Grocery's removal undo: not held per-row,
+  // since the row that triggers a remove is the row about to unmount.
+  const [removedRotation, setRemovedRotation] = useState<Array<{ recipeId: number; title: string }>>([])
 
   const load = useCallback(() => {
     Promise.all([fetchRecipes(), fetchSettings()])
@@ -106,9 +116,18 @@ export function Settings({ onUnauthorized }: { onUnauthorized: () => void }) {
     load()
   }
 
-  async function removeFromRotation(recipeId: number) {
+  async function removeFromRotation(recipe: { recipeId: number; title: string }) {
     setBusy(true)
-    await submitOp('rotation.remove', { recipeId })
+    setRemovedRotation((prev) => [...prev, recipe])
+    await submitOp('rotation.remove', { recipeId: recipe.recipeId })
+    setBusy(false)
+    load()
+  }
+
+  async function undoRemoveFromRotation(recipe: { recipeId: number; title: string }) {
+    setRemovedRotation((prev) => prev.filter((r) => r.recipeId !== recipe.recipeId))
+    setBusy(true)
+    await submitOp('rotation.add', { recipeId: recipe.recipeId })
     setBusy(false)
     load()
   }
@@ -134,33 +153,67 @@ export function Settings({ onUnauthorized }: { onUnauthorized: () => void }) {
     <div className={`mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 pt-4 pb-24 sm:px-6 ${busy ? 'opacity-70' : ''}`}>
       <div className="flex items-center justify-between">
         <h1 className="text-xl font-medium text-neutral-800">Settings</h1>
-        <Link to="/pantry" className="text-sm font-medium text-accent-600 hover:underline">
+        <Link to="/pantry" className="rounded-lg px-2 py-3 text-sm font-medium text-accent-600 hover:underline">
           Pantry
         </Link>
       </div>
 
       <section className="flex flex-col gap-3 rounded-xl border border-neutral-200 bg-neutral-0 p-4">
         <h2 className="text-sm font-medium text-neutral-800">Breakfast rotation</h2>
-        <p className="text-xs text-neutral-500">These fill in automatically each week. No weekly decision needed.</p>
+        {/* neutral-600, not -500: -500 measured ~3.7:1 against this card
+            background, under WCAG AA's 4.5:1. */}
+        <p className="text-xs text-neutral-600">These fill in automatically each week. No weekly decision needed.</p>
 
-        {data.rotation.length === 0 ? (
-          <p className="text-sm text-neutral-400">Nothing in the rotation yet — add a few below.</p>
+        {data.rotation.length === 0 && removedRotation.length === 0 ? (
+          <p className="text-sm text-neutral-600">Nothing in the rotation yet — add a few below.</p>
         ) : (
-          <ul className="flex flex-wrap gap-1.5">
-            {data.rotation.map((r) => (
-              <li key={r.recipeId}>
-                <button
-                  type="button"
-                  onClick={() => removeFromRotation(r.recipeId)}
-                  title={r.autoJoined ? 'Joined on its own after you cooked it twice' : undefined}
-                  className="rounded-full bg-accent-600 px-2.5 py-1 text-xs font-medium text-white"
+          <>
+            <ul className="flex flex-wrap gap-2">
+              {data.rotation.map((r) => (
+                <li
+                  key={r.recipeId}
+                  className="flex items-center gap-1 rounded-full bg-accent-600 py-1 pr-1 pl-3 text-xs font-medium text-white"
                 >
-                  {r.title}
-                  {r.autoJoined && <span className="opacity-70"> ·auto</span>} ✕
-                </button>
-              </li>
-            ))}
-          </ul>
+                  <span>
+                    {r.title}
+                    {r.autoJoined && <span className="text-white/70"> · auto</span>}
+                  </span>
+                  {/* A separate remove control, not the whole chip — tapping
+                      to read the chip used to be the same gesture as
+                      deleting it, with zero undo. */}
+                  <button
+                    type="button"
+                    onClick={() => removeFromRotation(r)}
+                    aria-label={`Remove ${r.title} from the rotation`}
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white/80 hover:bg-accent-700 hover:text-white"
+                  >
+                    ✕
+                  </button>
+                </li>
+              ))}
+              {removedRotation.map((r) => (
+                <li
+                  key={`removed-${r.recipeId}`}
+                  className="flex items-center gap-1 rounded-full border border-dashed border-neutral-300 bg-neutral-50 py-1 pr-1 pl-3 text-xs text-neutral-600"
+                >
+                  <span className="truncate">Removed {r.title}</span>
+                  <button
+                    type="button"
+                    onClick={() => undoRemoveFromRotation(r)}
+                    className="shrink-0 rounded-full px-3 py-2 text-xs font-medium text-accent-600 hover:bg-accent-50"
+                  >
+                    Undo
+                  </button>
+                </li>
+              ))}
+            </ul>
+            {/* Previously only a hover-only `title` tooltip, invisible on
+                touch — now a plain, always-visible line instead of hiding
+                the explanation behind an interaction. */}
+            {data.rotation.some((r) => r.autoJoined) && (
+              <p className="text-xs text-neutral-600">"· auto" means it joined on its own after you cooked it twice.</p>
+            )}
+          </>
         )}
 
         {available.length > 0 && (
@@ -172,7 +225,7 @@ export function Settings({ onUnauthorized }: { onUnauthorized: () => void }) {
                   <button
                     type="button"
                     onClick={() => addToRotation(r)}
-                    className="rounded-full bg-neutral-100 px-2.5 py-1 text-xs font-medium text-neutral-600 hover:bg-neutral-200"
+                    className="rounded-full bg-neutral-100 px-2.5 py-3 text-xs font-medium text-neutral-600 hover:bg-neutral-200"
                   >
                     + {r.title}
                   </button>
@@ -195,7 +248,9 @@ export function Settings({ onUnauthorized }: { onUnauthorized: () => void }) {
           />
           <span className="text-sm text-neutral-700">
             Suggest a new breakfast now and then
-            <span className="block text-xs text-neutral-400">
+            {/* neutral-600, not -400: -400 measured ~2.5:1 against this
+                background, well under WCAG AA's 4.5:1. */}
+            <span className="block text-xs text-neutral-600">
               One idea a month, from breakfasts you've never made. Never more than one.
             </span>
           </span>
@@ -210,7 +265,7 @@ export function Settings({ onUnauthorized }: { onUnauthorized: () => void }) {
           />
           <span className="text-sm text-neutral-700">
             Flag staples you probably ran out of
-            <span className="block text-xs text-neutral-400">
+            <span className="block text-xs text-neutral-600">
               Based on how often you normally buy them. Needs a few shopping trips before it says anything.
             </span>
           </span>

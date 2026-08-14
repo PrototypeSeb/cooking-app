@@ -67,15 +67,19 @@ describe('clusterByName', () => {
   })
 
   /**
-   * Deliberately a consecutive-run scan, not a full re-group by name: item
-   * order already reflects the store/aisle walk order (routing.ts), and
-   * re-sorting by name here would silently fight that ordering the moment
-   * two same-name items ever landed non-adjacent for some other reason.
+   * Design-critique finding (2026-08-09): the server's grocery query has no
+   * `ORDER BY`, so two lines for the same ingredient (a real-amount line
+   * and a separately-bucketed "amount not specified" line, say) can land
+   * anywhere relative to each other — live-confirmed as "Bell Pepper"
+   * showing as two disconnected rows. Merging across a gap, not just a
+   * consecutive run, is what actually fixes that.
    */
-  it('does NOT merge the same name across a non-adjacent gap', () => {
+  it('merges the same name across a non-adjacent gap, at the first-seen position', () => {
     const items = [{ id: 1, name: 'Onion' }, { id: 2, name: 'Carrot' }, { id: 3, name: 'Onion' }]
     const clusters = clusterByName(items)
-    expect(clusters.map((c) => c.name)).toEqual(['Onion', 'Carrot', 'Onion'])
+    expect(clusters.map((c) => c.name)).toEqual(['Onion', 'Carrot'])
+    expect(clusters[0].items.map((i) => i.id)).toEqual([1, 3])
+    expect(clusters[1].items.map((i) => i.id)).toEqual([2])
   })
 
   it('handles an empty list', () => {

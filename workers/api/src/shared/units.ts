@@ -209,11 +209,47 @@ export function parseIngredientLine(rawLine: string): ParsedIngredientLine {
     }
   }
 
-  const commaIdx = rest.indexOf(',')
-  const descriptor = (commaIdx >= 0 ? rest.slice(0, commaIdx) : rest).trim()
-  const prepNote = commaIdx >= 0 ? rest.slice(commaIdx + 1).trim() || null : null
+  return { amount, unit, ...splitDescriptorAndPrepNote(rest) }
+}
 
-  return { amount, unit, descriptor, prepNote }
+/**
+ * Real, live bug (design-critique 2026-08-09, `.impeccable/critique/`):
+ * splitting on the FIRST comma assumes a comma always separates
+ * "descriptor, prep note" — true for "large eggs, beaten" but false for
+ * the equally common "boneless, skinless chicken breast, cut in 2-inch
+ * cubes", where the first TWO comma-separated segments are both
+ * pre-modifiers of the noun that hasn't appeared yet, not a trailing prep
+ * instruction. Splitting on the first comma there produced descriptor
+ * "boneless" — a real recipe-name-shaped ingredient that reached the
+ * grocery list — with "skinless chicken breast, cut in 2-inch cubes"
+ * (the actual ingredient) demoted to prepNote and never considered for
+ * matching at all. Confirmed against the real cookbook library: this
+ * exact phrase (or "skinless, boneless ...") appears verbatim in four
+ * real recipes.
+ *
+ * No POS tagger here, so this stays a small curated vocabulary — the
+ * same style as `UNIT_SYNONYMS` above — of the standard USDA-style bare
+ * meat/poultry qualifiers that are *never* themselves the ingredient, only
+ * ever a modifier stacked before one. A comma-separated segment only
+ * extends the descriptor while it is EXACTLY one of these words; the
+ * first segment that isn't (because it also carries the actual noun, e.g.
+ * "skinless chicken breast") ends the descriptor. This also finally
+ * matches this file's own top-of-file worked example
+ * ("bone-in, skinless chicken" → one descriptor, no prep note), which the
+ * first-comma version never actually produced.
+ */
+const MEAT_QUALIFIERS = new Set(['boneless', 'skinless', 'bone-in', 'skin-on'])
+
+function splitDescriptorAndPrepNote(rest: string): { descriptor: string; prepNote: string | null } {
+  const segments = rest.split(',').map((s) => s.trim())
+
+  let end = 0
+  while (end < segments.length - 1 && MEAT_QUALIFIERS.has(segments[end].toLowerCase())) end++
+
+  const descriptor = segments.slice(0, end + 1).join(', ').trim()
+  const prepNote = end + 1 < segments.length ? segments.slice(end + 1).join(', ').trim() || null : null
+
+  return { descriptor, prepNote }
 }
 
 export function normalizeForMatch(s: string): string {
@@ -244,6 +280,19 @@ export interface MatchCandidate {
 }
 
 /**
+ * Whitespace-insensitive form, for the compound-word fallback below —
+ * "bread crumbs" (recipe phrasing) and "breadcrumbs" (the master's
+ * naming convention) are the same word split differently, not different
+ * words. Deliberately separate from `normalizeForMatch`: this is a looser
+ * comparison reserved for a second-tier fallback, not the primary check,
+ * since collapsing spaces everywhere would let unrelated multi-word
+ * phrases coincidentally overlap.
+ */
+function compact(s: string): string {
+  return s.replace(/\s+/g, '')
+}
+
+/**
  * Matches a parsed descriptor against a small candidate set — deliberately
  * scoped by the caller to *this recipe's own linked ingredients* (~10-15
  * candidates) rather than all 389, which is what makes this precise enough
@@ -264,7 +313,21 @@ export function matchDescriptorToIngredient(
     const normCand = normalizeForMatch(candidate.name)
     if (normCand.length < 3) continue
     const normCandSing = singularize(normCand)
-    const isMatch = normDesc.includes(normCand) || normDesc.includes(normCandSing) || normCand.includes(normDesc)
+    // Design-critique finding (2026-08-09, `.impeccable/critique/`):
+    // "panko bread crumbs" (real recipe phrasing) never matched "Panko
+    // Breadcrumbs" (the master's one-word convention) — live-confirmed as
+    // a duplicate ingredient line on Recipe Detail, since the body line
+    // fell through to an unmatched display-text row while the master
+    // ingredient it should have consumed was separately appended bare.
+    // The compound-word fallback only fires when the primary checks
+    // already failed, so it never changes which candidate wins a match
+    // that already succeeds — it only rescues a whitespace-only mismatch.
+    const isMatch =
+      normDesc.includes(normCand) ||
+      normDesc.includes(normCandSing) ||
+      normCand.includes(normDesc) ||
+      compact(normDesc).includes(compact(normCand)) ||
+      compact(normCand).includes(compact(normDesc))
     if (isMatch && normCand.length > bestLen) {
       best = candidate
       bestLen = normCand.length

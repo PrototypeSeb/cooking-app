@@ -7,6 +7,7 @@ import {
   distinctCuisines,
   distinctEquipment,
   distinctMealTypes,
+  distinctOrigins,
   filterAndSort,
   type RecipeFilters,
   type SortOption,
@@ -30,20 +31,48 @@ function countActiveFilters(f: RecipeFilters): number {
   if (f.attributes.length > 0) n++
   if (f.equipment.length > 0) n++
   if (f.hasPhotoOnly) n++
-  if (f.verifiedOnly) n++
   if (f.showComponents) n++
+  if (f.origin) n++
   return n
+}
+
+// This page unmounts on every non-Recipes tab (App.tsx only keeps it
+// mounted across the library/detail master-detail split) — without this,
+// filtering, then checking Grocery mid-thought, then coming back throws
+// away all 8-9 selections. sessionStorage (not localStorage) is deliberate:
+// forgiving a tab-switch is worth it, but a Saturday-planning filter set
+// shouldn't survive into next Saturday looking like a stale default.
+const FILTERS_STORAGE_KEY = 'cooking-app:recipe-filters'
+const SORT_STORAGE_KEY = 'cooking-app:recipe-sort'
+const SORT_OPTIONS: SortOption[] = ['recent', 'leastCooked', 'mostCooked', 'az']
+
+function loadStoredFilters(): RecipeFilters {
+  try {
+    const raw = sessionStorage.getItem(FILTERS_STORAGE_KEY)
+    if (!raw) return DEFAULT_FILTERS
+    // Spread over DEFAULT_FILTERS, not just the parsed value — a future
+    // field added to RecipeFilters shouldn't crash on a stale stored shape.
+    return { ...DEFAULT_FILTERS, ...JSON.parse(raw) }
+  } catch {
+    return DEFAULT_FILTERS
+  }
+}
+
+function loadStoredSort(): SortOption {
+  const raw = sessionStorage.getItem(SORT_STORAGE_KEY)
+  return (SORT_OPTIONS as string[]).includes(raw ?? '') ? (raw as SortOption) : 'recent'
 }
 
 export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [recipes, setRecipes] = useState<RecipeSummary[] | null>(null)
   const [error, setError] = useState<'offline' | 'other' | false>(false)
   const [slow, setSlow] = useState(false)
-  const [filters, setFilters] = useState<RecipeFilters>(DEFAULT_FILTERS)
-  const [sortBy, setSortBy] = useState<SortOption>('recent')
+  const [filters, setFilters] = useState<RecipeFilters>(loadStoredFilters)
+  const [sortBy, setSortBy] = useState<SortOption>(loadStoredSort)
   const [sheetOpen, setSheetOpen] = useState(false)
 
-  useEffect(() => {
+  function loadRecipes() {
+    setError(false)
     fetchRecipes()
       .then(setRecipes)
       .catch((err) => {
@@ -54,7 +83,27 @@ export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }
         else if (err instanceof OfflineError) setError('offline')
         else setError('other')
       })
-  }, [onUnauthorized])
+  }
+
+  useEffect(loadRecipes, [onUnauthorized])
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(FILTERS_STORAGE_KEY, JSON.stringify(filters))
+    } catch {
+      // Best-effort — private-mode/quota storage failures shouldn't surface
+      // as an error; losing filter persistence is a minor regression, not
+      // a broken screen.
+    }
+  }, [filters])
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(SORT_STORAGE_KEY, sortBy)
+    } catch {
+      // Same tradeoff as above.
+    }
+  }, [sortBy])
 
   // §8.4a: this read has no cache to fail fast into (fetchRecipes now waits
   // up to SLOW_READ_TIMEOUT_MS, 12s, rather than the old 4s), so a slow-but-
@@ -75,8 +124,9 @@ export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }
             cuisines: distinctCuisines(recipes),
             attributes: distinctAttributes(recipes),
             equipment: distinctEquipment(recipes),
+            origins: distinctOrigins(recipes),
           }
-        : { mealTypes: [], cuisines: [], attributes: [], equipment: [] },
+        : { mealTypes: [], cuisines: [], attributes: [], equipment: [], origins: [] },
     [recipes],
   )
 
@@ -111,12 +161,12 @@ export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }
             placeholder="Search recipes, ingredients, cuisine…"
             value={filters.query}
             onChange={(e) => setFilters({ ...filters, query: e.target.value })}
-            className="min-w-0 flex-1 rounded-lg border border-neutral-300 bg-neutral-0 px-3 py-2 text-sm text-neutral-800 outline-none focus:border-accent-500 focus:ring-2 focus:ring-accent-200"
+            className="min-w-0 flex-1 rounded-lg border border-neutral-300 bg-neutral-0 px-3 py-3 text-sm text-neutral-800 outline-none focus:border-accent-500 focus:ring-2 focus:ring-accent-200"
           />
           <button
             type="button"
             onClick={() => setSheetOpen(true)}
-            className="relative shrink-0 rounded-lg border border-neutral-300 bg-neutral-0 px-3 py-2 text-sm font-medium text-neutral-700 hover:border-neutral-400"
+            className="relative shrink-0 rounded-lg border border-neutral-300 bg-neutral-0 px-3 py-3 text-sm font-medium text-neutral-700 hover:border-neutral-400"
           >
             Filters
             {countActiveFilters(filters) > 0 && (
@@ -137,7 +187,7 @@ export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value as SortOption)}
             aria-label="Sort recipes"
-            className="w-28 shrink-0 truncate rounded-lg border border-neutral-300 bg-neutral-0 px-2 py-2 text-sm text-neutral-700 sm:w-40"
+            className="w-28 shrink-0 truncate rounded-lg border border-neutral-300 bg-neutral-0 px-2 py-3 text-sm text-neutral-700 sm:w-40"
           >
             {(Object.keys(SORT_LABELS) as SortOption[]).map((opt) => (
               <option key={opt} value={opt}>
@@ -155,9 +205,16 @@ export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }
       )}
 
       {error === 'other' && (
-        <p className="py-12 text-center text-sm text-neutral-500">
-          Couldn't load recipes. Check your connection and reload.
-        </p>
+        <div className="flex flex-col items-center gap-3 py-12 text-center">
+          <p className="text-sm text-neutral-500">Couldn't load recipes. Check your connection and reload.</p>
+          <button
+            type="button"
+            onClick={loadRecipes}
+            className="rounded-lg border border-neutral-300 bg-neutral-0 px-4 py-2 text-sm font-medium text-neutral-700 hover:border-accent-400 hover:text-accent-700"
+          >
+            Reload
+          </button>
+        </div>
       )}
 
       {!error && recipes === null && (
@@ -178,7 +235,16 @@ export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }
       )}
 
       {!error && recipes !== null && results.length === 0 && (
-        <p className="py-12 text-center text-sm text-neutral-500">No recipes match these filters.</p>
+        <div className="flex flex-col items-center gap-3 py-12 text-center">
+          <p className="text-sm text-neutral-500">No recipes match these filters.</p>
+          <button
+            type="button"
+            onClick={() => setFilters(DEFAULT_FILTERS)}
+            className="rounded-lg border border-neutral-300 bg-neutral-0 px-4 py-2 text-sm font-medium text-neutral-700 hover:border-accent-400 hover:text-accent-700"
+          >
+            Reset filters
+          </button>
+        </div>
       )}
 
       {results.length > 0 && (

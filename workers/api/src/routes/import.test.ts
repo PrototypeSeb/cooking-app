@@ -128,6 +128,12 @@ describe('buildPreview — what the confirmation screen needs', () => {
     expect(preview.warnings.some((w) => w.includes('No steps found'))).toBe(true)
   })
 
+  it('drops the "on that page" framing for the manual-paste origin — there is no page there', () => {
+    const preview = buildPreview(draft({ stepTexts: [] }), master, allergensById, 'manual')
+    expect(preview.warnings.some((w) => w.includes('on that page'))).toBe(false)
+    expect(preview.warnings.some((w) => w.includes('No steps yet'))).toBe(true)
+  })
+
   it('does not echo the raw line arrays back inside draft', () => {
     const preview = buildPreview(draft({ ingredientLines: ['2 cups white onion'] }), master, allergensById)
     expect(preview.draft).not.toHaveProperty('ingredientLines')
