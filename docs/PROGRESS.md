@@ -2137,3 +2137,142 @@ shrink it, not grow it. 6 component tests.
   relabeling the section so it doesn't promise curation that doesn't exist
   yet. Full trace: `.impeccable/critique/2026-08-09T01-59-10Z__src-pages-grocery-tsx.md`,
   Priority Issue #5.
+
+## Design-critique bug fixes — Grocery clustering, aggregation, Recipe Detail duplicates (2026-08-14)
+
+Not a roadmap phase. Closes out the three real data bugs the prior
+design-critique pass (`dc31048`, both critique reports under
+`.impeccable/critique/`) traced but deliberately left unfixed. Root
+causes were re-derived from the actual source and real cookbook-body
+text — not guessed from the report summaries — since the reports'
+`clusterByName` explanation for the Recipe Detail duplicate ("same root
+cause as Grocery's clustering issue") turned out to be a reasonable
+hypothesis but not the real mechanism once traced end to end. 3644 tests
+passing (up from ~3600), and every fix verified live against the real
+232-recipe library via `wrangler dev` + the Browser pane after re-running
+`npm run db:load` with the fixed pipeline — not just trusted from unit
+tests.
+
+### 1. Grocery same-name clustering order bug
+
+`clusterByName` (`src/lib/grocery-groups.ts`) merged same-name grocery
+lines only when they landed *consecutive* in the array, on the documented
+assumption that aggregation naturally puts them next to each other. True
+enough for most cases, but the server's grocery-list query has no
+`ORDER BY`, so two lines for the same ingredient (e.g. a real-amount line
+and a separately-bucketed "amount not specified" line — see
+`lineIdentityKey`'s `hasAmount` split) can land anywhere relative to each
+other. Live-confirmed as "Bell Pepper" rendering as two disconnected full
+rows, split by an unrelated item — the exact "duplicate Ginger" symptom
+`clusterByName` exists to prevent. Rewritten as a stable full re-group by
+name (first-occurrence position, not a re-sort) instead of a
+consecutive-run scan. Doesn't touch the math anywhere — same aggregation
+rules, same distinct-line identity, only what's grouped on screen.
+
+### 2. Grocery aggregation bug — bad units and a raw parsing fragment
+
+Three independent, real root causes under one live symptom
+("neutral oil — 1005½ ml" and "boneless" as bare grocery-list items):
+
+- **`aggregate.ts`'s mixed-unit branch always converted to the fixed base
+  unit** (ml for volume, g for mass) regardless of magnitude — a real
+  household that shops in quarts and cups never sees "ml" as a primary
+  unit anywhere in its own recipe library. `pickDisplayUnit` now steps up
+  to the largest imperial unit (quart → cup → tbsp → tsp; lb → oz) the
+  total comfortably fits, computed after summing in the base unit, so
+  precision is unchanged — only what's displayed. `1005.5 ml` → `1.062
+  quart`, live-verified on a real two-recipe grocery rebuild (1 quart
+  from Japanese Katsu + Turkey Hash's own contribution → "1.02 quart").
+- **`formatAmount` (`src/lib/format.ts`) had no magnitude ceiling on its
+  fraction-glyph rendering** — `1005.5` rendered as `"1005½"`. Capped to
+  whole parts under 100; at or above, plain rounded decimal.
+- **The real "boneless" bug**: `parseIngredientLine`
+  (`workers/api/src/shared/units.ts`) split descriptor/prepNote on the
+  *first* comma, correct for "large eggs, beaten" but wrong whenever a
+  leading clause is itself comma-separated — "boneless, skinless chicken
+  breast, cut in 2-inch cubes" produced descriptor `"boneless"` with the
+  actual ingredient ("skinless chicken breast") demoted to a prep note
+  and never considered for matching. This file's own top-of-file JSDoc
+  example already documented the *intended* behavior
+  ("bone-in, skinless chicken" → one descriptor, no prep note) — the
+  implementation just never matched its own docs, and an existing test
+  had locked in the wrong output under a name that claimed the opposite
+  ("does not misparse..."). Confirmed against the real cookbook library
+  (`data/notion-export/`, not synthesized): this exact phrasing appears
+  verbatim in four real recipes. Fixed by keeping a small curated set of
+  leading USDA-style meat qualifiers (boneless/skinless/bone-in/skin-on)
+  in the descriptor instead of always stopping at the first comma — same
+  style as the existing `UNIT_SYNONYMS` vocabulary, zero regressions
+  against the "ingredient, prep1, prep2, prep3" shape (`large apple,
+  peeled, cored, chopped`), which needs the opposite behavior and still
+  gets it.
+- **`cookbook-parser.ts`**: "Reserved flour"/"Reserved water" are literal
+  bullet lines in Greek Pizza Night's real body — referring to flour/water
+  already measured out earlier in the *same* recipe, never something to
+  buy. No amount attached, so nothing is lost by dropping them; same
+  treatment as the existing `PLACEHOLDER_LINE`/`OMITTED_LINE` patterns
+  (`RESERVED_LINE`, `/^reserved\s/i`). Live-confirmed gone from Greek
+  Pizza Night's real rendered ingredient list after `db:load`.
+
+### 3. Recipe Detail duplicate-ingredient bug
+
+The critique's own hypothesis ("same root cause as Grocery's clustering
+issue") didn't hold up under tracing — direct D1 queries against the real
+library (Japanese Katsu, Greek Pizza Night) showed the actual mechanism:
+`buildRecipeIngredientRows` (`scripts/transform/recipe-ingredients.ts`)
+emits one row per matched body line *and* a separate bare row for every
+Notion-linked ingredient the matcher never consumed — so a body line that
+*should* match an already-linked ingredient but doesn't produces two rows
+for the same real thing: one carrying the real quantity under an
+unmatched name, one bare and properly linked. Two concrete, safe
+matching-gap fixes in `matchDescriptorToIngredient`/cookbook-parser.ts
+(`workers/api/src/shared/units.ts`):
+
+- **Compound-word tokenization**: "panko bread crumbs" (real recipe
+  phrasing) never matched "Panko Breadcrumbs" (the master's one-word
+  convention) — added a whitespace-insensitive fallback comparison tier,
+  only used when the primary checks already failed.
+- **The peanut-allergy oil substitution's target text**: the D6 safety
+  normalization (`PEANUT_OIL_ALTERNATIVE`) rewrote "peanut, rice bran, or
+  other neutral oil" to the vague "neutral oil", which then never matched
+  anything. "Vegetable Oil" is confirmed the master's *only* generic,
+  non-varietal oil entry (checked against the real 389-row table) and the
+  code's own existing comment already asserted every such recipe is
+  linked to a generic oil ingredient — so normalizing straight to
+  "vegetable oil" lets the ordinary exact-match tier resolve it instead
+  of leaning on substring matching to bridge a gap it could never close.
+
+Both live-verified fixed on Japanese Katsu: "Panko Breadcrumbs" and
+"Vegetable Oil" each render as one line now, not two.
+
+**One residual case, deliberately left unfixed and documented, not
+swept under the rug**: "Steamed white rice" (Japanese Katsu, unmatched)
+vs. "Short-Grain Rice (Sushi Rice)" (the linked candidate) and "thinly
+sliced red pepper" (Greek Pizza Night, unmatched) vs. "Bell Pepper" share
+zero lexical overlap — no safe text-based fix exists without guessing a
+semantic equivalence the codebase has no evidence for (same category as
+the pre-existing "`aliases` is empty for all 389 rows" gap `import/
+match.ts` already documents). Still visibly duplicated on both recipes
+after this pass; worth its own future pass once/if alias data exists.
+
+### Deploy
+
+Merged `design-critique-fixes` into `main` (`89ad4e2`), 3644 tests
+passing on `main`. `npm run deploy` → version `a68424b2-852c-4452-89b6-
+966e53af82c9`. Standard smoke test: `/health` → `{ok:true}`, `/` serves
+the passcode gate, `/api/recipes` with no session → 401. All three
+verified against the deployed Worker, not just locally.
+
+**Local dev D1 note for the next session**: verifying this pass required
+re-running `npm run db:load --force` locally (the fixed pipeline needed
+re-deriving `recipe_ingredients` from the cached Notion snapshot to
+observe on real data) — this wiped a stray manually-entered local test
+recipe ("Dashi") and, because `transform.ts`'s wipe list doesn't cascade
+into `meal_plan_entries`/`grocery_items`/`grocery_item_sources`, also
+required manually clearing those tables first to avoid a FOREIGN KEY
+failure. Both were purely local dev D1 state (`workers/api/.wrangler`),
+never remote — but if a future session hits the same FK error re-running
+`db:load` locally after accumulating plan/grocery test data, that's why,
+and `transform.ts`'s wipe list is the honest place to fix it if it
+becomes a recurring friction (not done here — out of scope for this
+pass).

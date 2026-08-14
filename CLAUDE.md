@@ -4,7 +4,7 @@ Mobile-first PWA replacing a Notion meal-planning system for a two-person
 household. Full spec: `docs/PRD.md` — read the relevant section before
 building a feature. Do not re-derive decisions already logged there (§13).
 
-## Current state (2026-08-07)
+## Current state (2026-08-14)
 
 **Phases 0–4 are code-complete and deployed live**
 (https://cooking-app-api.smorontablanco.workers.dev, passcode-gated).
@@ -18,15 +18,28 @@ replaces it as the priority.
 
 **Phase 4 (Create) shipped and deployed** — web import, clone & vary, manual
 entry, Cook Mode, and photo capture (version `ba7473eb`, commit `a1f562c`) —
-followed by two real-device follow-up fixes, both deployed together as
-version `9d72636b`: six visual/parsing bugs found testing on Sebastian's
-iPhone 15 Pro (commit `cb4578d`), and an expanded ingredient-unit vocabulary
-to shrink the bare-count grocery bucket (commit `6477bbe`).
+followed by three real-device/live-data follow-up passes, most recently a
+**design-critique pass across all 8 remaining Phase 4 screens** (Recipe
+Library, Plan/Pick, Home, Grocery, Pantry, Recipe Detail/Cook Mode,
+Settings, AddRecipe — commit `dc31048`) plus **three real data bugs that
+pass traced but deliberately left unfixed, since fixed and deployed**
+(commit `6e7ba08`, merged `89ad4e2`): a Grocery same-name clustering bug
+(items only merged when adjacent in an unordered server response), a
+grocery aggregation bug rendering absurd units/precision
+("neutral oil — 1005½ ml") and letting raw parsing fragments ("boneless")
+reach the shopper's screen, and a Recipe Detail duplicate-ingredient bug
+(two real ingredient-name-matching gaps: a "bread crumbs"/"Breadcrumbs"
+compound-word miss, and the peanut-allergy oil substitution normalizing to
+a name that never matched anything). Full trace, root causes, and the one
+honestly-undocumented residual case (semantic mismatches with no lexical
+overlap, e.g. "steamed white rice" vs "Short-Grain Rice (Sushi Rice)") are
+in docs/PROGRESS.md's newest entry — read it before touching
+`grocery/aggregate.ts`, `shared/units.ts`, or `grocery-groups.ts` again.
 
-This session is a **Phase 4 follow-up**, not a new roadmap phase: Cook
-Mode's step-length fit (the real 232+ recipe library, not short examples),
-the photo resizer's real-photo rejection bug, the offline/weak-network
-reframe above, and a new read-only ingredient-detail popup.
+Earlier in the same follow-up arc: Cook Mode's step-length fit (the real
+232+ recipe library, not short examples), the photo resizer's real-photo
+rejection bug, the offline/weak-network reframe (D-26/§8.4a), and the
+read-only ingredient-detail popup (§6.9).
 
 Two Phase 3 findings still worth knowing before touching pantry/grocery code:
 - **A pre-existing Phase 2A bug made every grocery rebuild 500** whenever
