@@ -37,24 +37,49 @@ describe('aggregateContributions', () => {
     expect(lines).toContainEqual(expect.objectContaining({ amountTotal: 1, unit: 'tbsp' }))
   })
 
-  it('converts genuinely mixed units within the same dimension into one combined line (volume)', () => {
+  it('converts genuinely mixed units within the same dimension into one combined line, in a shopper-appropriate display unit (volume)', () => {
     const lines = aggregateContributions([
       contrib({ recipeId: 1, amount: 2, unit: 'tbsp' }), // 29.5736 ml
       contrib({ recipeId: 2, amount: 1, unit: 'cup' }), // 236.588 ml
     ])
+    // 266.161 ml total — over the 1-cup threshold, so displayed in cups
+    // rather than the raw ml sum (§ design-critique 2026-08-09).
     expect(lines).toHaveLength(1)
-    expect(lines[0].unit).toBe('ml')
-    expect(lines[0].amountTotal).toBeCloseTo(266.161, 2)
+    expect(lines[0].unit).toBe('cup')
+    expect(lines[0].amountTotal).toBeCloseTo(1.125, 3)
   })
 
-  it('converts genuinely mixed units within the same dimension into one combined line (mass)', () => {
+  it('converts genuinely mixed units within the same dimension into one combined line, in a shopper-appropriate display unit (mass)', () => {
     const lines = aggregateContributions([
       contrib({ recipeId: 1, amount: 200, unit: 'g' }),
       contrib({ recipeId: 2, amount: 1, unit: 'lb' }), // 453.59237 g
     ])
+    // 653.592 g total — over the 1-lb threshold, so displayed in pounds.
     expect(lines).toHaveLength(1)
-    expect(lines[0].unit).toBe('g')
-    expect(lines[0].amountTotal).toBeCloseTo(653.592, 2)
+    expect(lines[0].unit).toBe('lb')
+    expect(lines[0].amountTotal).toBeCloseTo(1.441, 3)
+  })
+
+  it('stays in the base unit when a mixed-unit volume total is under one teaspoon', () => {
+    const lines = aggregateContributions([
+      contrib({ recipeId: 1, amount: 1, unit: 'ml' }),
+      contrib({ recipeId: 2, amount: 0.001, unit: 'l' }), // 1 ml
+    ])
+    // 2 ml total stays under the 4.929 ml (1 tsp) floor, so nothing in the
+    // display ladder fits and the fallback base unit (ml) is correct.
+    expect(lines[0].unit).toBe('ml')
+    expect(lines[0].amountTotal).toBeCloseTo(2, 2)
+  })
+
+  it('regression: a large mixed-unit volume total no longer renders as raw ml with false fraction precision', () => {
+    // Live-confirmed bug: "neutral oil — 1005½ ml" from 1 quart + ~59 ml.
+    const lines = aggregateContributions([
+      contrib({ recipeId: 1, amount: 1, unit: 'quart' }), // 946.353 ml
+      contrib({ recipeId: 2, amount: 4, unit: 'tbsp' }), // 59.1472 ml
+    ])
+    expect(lines).toHaveLength(1)
+    expect(lines[0].unit).toBe('quart')
+    expect(lines[0].amountTotal).toBeCloseTo(1.062, 2)
   })
 
   it('never merges a mass unit with a volume unit', () => {

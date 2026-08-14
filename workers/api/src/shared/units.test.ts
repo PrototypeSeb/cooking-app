@@ -37,11 +37,14 @@ describe('parseIngredientLine', () => {
   })
 
   it('strips parenthetical metric conversions rather than parsing them', () => {
+    // "bone-in, skinless" are both pre-modifiers of "chicken" — the comma
+    // between them is not a descriptor/prep-note boundary. See
+    // `splitDescriptorAndPrepNote`'s doc comment.
     expect(parseIngredientLine('2 pounds (907 g) bone-in, skinless chicken (legs and thighs)')).toEqual({
       amount: 2,
       unit: 'lb',
-      descriptor: 'bone-in',
-      prepNote: 'skinless chicken',
+      descriptor: 'bone-in, skinless chicken',
+      prepNote: null,
     })
   })
 
@@ -100,13 +103,9 @@ describe('parseIngredientLine', () => {
   /**
    * Real bug, found live on a real import (docs/PROGRESS.md). A period
    * directly after an abbreviated unit ("tsp.", "lb.") was left as an
-   * orphaned leading character on the descriptor — ". ground coriander" —
-   * and when the abbreviation preceded a prep-note comma, the stray period
-   * became its own one-word "ingredient": "2 lb. skinless, boneless
-   * chicken breasts" produced descriptor ". skinless" with "boneless
-   * chicken breasts" demoted to a prep note. Root cause: `\b` never
-   * matches between a period and a following space, so the old regex
-   * silently failed to consume the period at all.
+   * orphaned leading character on the descriptor — ". ground coriander".
+   * Root cause: `\b` never matches between a period and a following
+   * space, so the old regex silently failed to consume the period at all.
    */
   it('consumes the trailing period on an abbreviated unit, not leaving it on the descriptor', () => {
     expect(parseIngredientLine('2 tsp. ground coriander')).toEqual({
@@ -117,12 +116,63 @@ describe('parseIngredientLine', () => {
     })
   })
 
-  it('does not misparse a prep note into a garbage descriptor when the unit is abbreviated', () => {
+  it('does not misparse a leading meat-qualifier comma into a garbage descriptor when the unit is abbreviated', () => {
+    // Regression: this used to produce descriptor "skinless" (a real,
+    // grocery-list-shaped fragment) with "boneless chicken breasts" — the
+    // actual ingredient — buried in prepNote and never matched against
+    // anything. See `splitDescriptorAndPrepNote`'s doc comment.
     expect(parseIngredientLine('2 lb. skinless, boneless chicken breasts')).toEqual({
       amount: 2,
       unit: 'lb',
-      descriptor: 'skinless',
-      prepNote: 'boneless chicken breasts',
+      descriptor: 'skinless, boneless chicken breasts',
+      prepNote: null,
+    })
+  })
+
+  /**
+   * Live-confirmed grocery-list bug (design-critique 2026-08-09,
+   * `.impeccable/critique/`): "boneless" alone reached a real shopping
+   * list as an item name. These four lines are verbatim from the real
+   * cookbook library (`data/notion-export/`) — not synthetic — covering
+   * every phrasing actually present: with/without a parenthetical metric
+   * conversion, and every trailing prep-note shape seen.
+   */
+  it('keeps leading meat-qualifier clauses in the descriptor across real library phrasings', () => {
+    expect(parseIngredientLine('3/4 lb. boneless, skinless uncooked chicken breast, cut in 2-inch cubes')).toEqual({
+      amount: 0.75,
+      unit: 'lb',
+      descriptor: 'boneless, skinless uncooked chicken breast',
+      prepNote: 'cut in 2-inch cubes',
+    })
+    expect(parseIngredientLine('8 ounces (225 g) boneless, skinless chicken thighs, cut into bite-sized pieces')).toEqual({
+      amount: 8,
+      unit: 'oz',
+      descriptor: 'boneless, skinless chicken thighs',
+      prepNote: 'cut into bite-sized pieces',
+    })
+    expect(parseIngredientLine('1½ pounds (680 g) boneless, skinless chicken thighs, cut into 1-inch pieces')).toEqual({
+      amount: 1.5,
+      unit: 'lb',
+      descriptor: 'boneless, skinless chicken thighs',
+      prepNote: 'cut into 1-inch pieces',
+    })
+    expect(parseIngredientLine('12 ounces (340 g) boneless, skinless chicken thighs, thinly sliced')).toEqual({
+      amount: 12,
+      unit: 'oz',
+      descriptor: 'boneless, skinless chicken thighs',
+      prepNote: 'thinly sliced',
+    })
+  })
+
+  it('does not extend the descriptor past a segment that is not a bare meat qualifier (no regression)', () => {
+    // "large apple" isn't a qualifier word, so this must split on the
+    // first comma exactly as before — three trailing prep clauses, not
+    // folded into the descriptor.
+    expect(parseIngredientLine('1 large apple, peeled, cored, chopped')).toEqual({
+      amount: 1,
+      unit: null,
+      descriptor: 'large apple',
+      prepNote: 'peeled, cored, chopped',
     })
   })
 
@@ -262,5 +312,25 @@ describe('matchDescriptorToIngredient', () => {
 
   it('returns null for an empty descriptor', () => {
     expect(matchDescriptorToIngredient('', candidates)).toBeNull()
+  })
+
+  /**
+   * Live-confirmed Recipe Detail duplicate (design-critique 2026-08-09,
+   * `.impeccable/critique/`): "panko bread crumbs" (real recipe phrasing,
+   * Japanese Katsu) never matched "Panko Breadcrumbs" (the master's
+   * naming convention), so the line fell through to an unmatched
+   * display-text row while a separate bare "Panko Breadcrumbs" row was
+   * also appended — the same real ingredient rendered twice.
+   */
+  it('matches across a compound-word split that the primary checks miss', () => {
+    const withPanko = [...candidates, { id: 5, name: 'Panko Breadcrumbs' }]
+    expect(matchDescriptorToIngredient('panko bread crumbs', withPanko)).toEqual({ id: 5, name: 'Panko Breadcrumbs' })
+  })
+
+  it('the compound-word fallback never wins over an already-matching candidate', () => {
+    // Sanity check: the fallback only rescues descriptors the primary
+    // checks reject outright — it must not change the winner when a
+    // normal match already succeeds.
+    expect(matchDescriptorToIngredient('red onion, sliced', candidates)).toEqual({ id: 2, name: 'Red Onion' })
   })
 })

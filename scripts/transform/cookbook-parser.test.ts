@@ -36,6 +36,18 @@ const SHREDDED_CHICKEN_FILLING = `> The Dominican Kitchen, p. 46 — referenced 
 ## Notes
 - Per the book's description: shredded chicken cooked in a tomato-based sofrito sauce.`
 
+// Verbatim from Greek Pizza Night's real body (data/notion-export/) — not
+// synthetic. "Reserved flour"/"Reserved water" refer to portions already
+// measured out earlier in this same recipe, never something to buy.
+const RESERVED_LINES_CASE = `> Nutri Ninja, p. 138 — Yield: 12 servings · Prep: 1 hour · Cook: 20-25 min
+## Ingredients
+- 4 cups all-purpose flour
+- 1/2 cup olive oil
+- Reserved flour
+- Reserved water
+## Directions
+1. Combine everything.`
+
 const PEANUT_ALLERGY_CASE = `> The Wok, p. 250 — Yield: Serves 4 · Active: 20 min · Total: 20 min
 ## Ingredients
 - 2 tablespoons (30 ml) peanut, rice bran, or other neutral oil
@@ -96,9 +108,25 @@ describe('parseCookbookBody', () => {
     expect(result.ingredients).toHaveLength(2) // oil + scallions, not the omitted peanuts
   })
 
-  it('normalizes the "peanut, rice bran, or other neutral oil" phrase to a plain descriptor', () => {
+  it('normalizes the "peanut, rice bran, or other neutral oil" phrase to the household\'s real generic-oil ingredient name', () => {
+    // Design-critique finding (2026-08-09): normalizing to the vaguer
+    // "neutral oil" never matched anything in the master (live-confirmed
+    // duplicate "Vegetable Oil" line on Recipe Detail) — "Vegetable Oil"
+    // is the master's only generic, non-varietal oil entry, so
+    // normalizing straight to it lets the ordinary matcher resolve it.
     const result = parseCookbookBody(PEANUT_ALLERGY_CASE)
-    expect(result.ingredients[0].descriptor).toBe('neutral oil')
+    expect(result.ingredients[0].descriptor).toBe('vegetable oil')
+  })
+
+  /**
+   * Live-confirmed grocery-list bug (design-critique 2026-08-09,
+   * `.impeccable/critique/`): "Reserved flour" and "Reserved water"
+   * reached a real shopping list as literal, unpurchasable item names.
+   */
+  it('drops "Reserved X" bullets entirely — they refer to material already accounted for in this recipe', () => {
+    const result = parseCookbookBody(RESERVED_LINES_CASE)
+    expect(result.ingredients).toHaveLength(2) // flour + olive oil, not the two Reserved lines
+    expect(result.ingredients.map((i) => i.descriptor)).toEqual(['all-purpose flour', 'olive oil'])
   })
 
   it('treats "Not captured" placeholder lines as no content, not fake content', () => {

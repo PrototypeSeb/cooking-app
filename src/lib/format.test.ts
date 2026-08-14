@@ -25,6 +25,20 @@ describe('formatAmount', () => {
     // 1/3 cup scaled can land on 0.333... — should still read as a fraction
     expect(formatAmount(1 / 3)).toBe('⅓')
   })
+
+  it('regression: does not append a fraction glyph to a large whole number', () => {
+    // Live-confirmed bug: a mixed-unit aggregate landing on 1005.5 rendered
+    // as "1005½" instead of a plain rounded decimal.
+    expect(formatAmount(1005.5)).toBe('1005.5')
+  })
+
+  it('still renders a fraction glyph just under the ceiling', () => {
+    expect(formatAmount(99.5)).toBe('99½')
+  })
+
+  it('rounds plainly right at and above the ceiling', () => {
+    expect(formatAmount(100.5)).toBe('100.5')
+  })
 })
 
 describe('scaleAmount', () => {

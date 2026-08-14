@@ -17,11 +17,24 @@ const FRACTIONS: Array<[number, string]> = [
 ]
 const FRACTION_TOLERANCE = 0.02
 
+/**
+ * Design-critique finding (2026-08-09, `.impeccable/critique/`): a large
+ * mixed-unit grocery total (see `aggregate.ts`'s `pickDisplayUnit`) could
+ * still land a hair past a whole number — e.g. 1005.5 — and the fraction
+ * glyph below has no sense of magnitude, so it rendered "1005½". A recipe
+ * calls for "1½ cups"; nobody reads quantities in whole-number-plus-glyph
+ * form at four digits. Below this ceiling a glyph reads as a real cooking
+ * fraction; at or above it, plain rounded decimal is the honest format.
+ */
+const FRACTION_GLYPH_CEILING = 100
+
 export function formatAmount(amount: number): string {
   const whole = Math.floor(amount)
   const remainder = amount - whole
 
-  const fractionMatch = FRACTIONS.find(([value]) => Math.abs(remainder - value) < FRACTION_TOLERANCE)
+  const fractionMatch = whole < FRACTION_GLYPH_CEILING
+    ? FRACTIONS.find(([value]) => Math.abs(remainder - value) < FRACTION_TOLERANCE)
+    : undefined
   if (fractionMatch) {
     const [, glyph] = fractionMatch
     return whole > 0 ? `${whole}${glyph}` : glyph

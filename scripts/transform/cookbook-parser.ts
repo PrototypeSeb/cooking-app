@@ -49,22 +49,46 @@ const PLACEHOLDER_LINE = /^not captured\b/i
 // struck-through or "(omitted ...)" line is dropped, not parsed.
 const OMITTED_LINE = /~~.*~~|\(omitted\b/i
 
+// Design-critique finding (2026-08-09, `.impeccable/critique/`): live-
+// confirmed on Greek Pizza Night's real body — "Reserved flour" and
+// "Reserved water" as their own bullet lines, meaning "use some of the
+// flour/water already measured out earlier in THIS recipe," not a
+// separate thing to buy. There's no amount attached (nothing would be
+// lost by dropping them) and no ingredient in the 389-row master could
+// ever legitimately match "Reserved flour" as a name, so unmatched it
+// became a literal, unpurchasable grocery-list line — the exact "internal
+// fragment reaching the shopper's screen" the critique flagged. Same
+// treatment as `PLACEHOLDER_LINE`/`OMITTED_LINE`: recognized and dropped
+// at parse time, not stored as content that was never really an
+// ingredient.
+const RESERVED_LINE = /^reserved\s/i
+
 // The Wok's standard neutral-oil ingredient line lists peanut oil as one
 // of several interchangeable options — "peanut, rice bran, or other
 // neutral oil" — appearing 25 times across the extracted bodies. This is
 // NOT a peanut ingredient; it's generic frying-oil guidance, and every
 // one of these recipes is in fact linked (in Notion) to a generic oil
 // ingredient, never a peanut-specific one (confirmed: no ingredient named
-// after peanut exists anywhere in the 389-row master). Left alone, this
-// phrase's naive first-comma split would still produce a bare "peanut"
-// descriptor — so it's normalized to the household's actual choice
-// *before* that split happens, the same way the struck-through lines
-// above are handled: the word "peanut" must never survive into a stored
-// ingredient line for any reason.
+// after peanut exists anywhere in the 389-row master — and "Vegetable
+// Oil" is the master's only generic, non-varietal oil entry, confirmed
+// against the real 389 rows). Left alone, this phrase's naive first-comma
+// split would still produce a bare "peanut" descriptor — so it's
+// normalized *before* that split happens, the same way the struck-through
+// lines above are handled: the word "peanut" must never survive into a
+// stored ingredient line for any reason.
+//
+// Design-critique finding (2026-08-09): normalizing to the vaguer
+// "neutral oil" (rather than the master's actual name) meant this text
+// never matched anything — live-confirmed as a duplicate "Vegetable Oil"
+// line on Recipe Detail (one bare, one carrying the real quantity under
+// the unmatched "neutral oil" text). Normalizing straight to "vegetable
+// oil" lets the ordinary exact-match tier in `matchDescriptorToIngredient`
+// resolve it like any other ingredient, instead of relying on generic
+// substring matching to bridge a gap it was never going to close.
 const PEANUT_OIL_ALTERNATIVE = /peanut,\s*(?:rice bran,\s*)?or\s+other\s+neutral\s+oil/gi
 
 function normalizeIngredientLine(raw: string): string {
-  return raw.replace(PEANUT_OIL_ALTERNATIVE, 'neutral oil')
+  return raw.replace(PEANUT_OIL_ALTERNATIVE, 'vegetable oil')
 }
 
 export interface ParsedIngredientBullet {
@@ -130,7 +154,7 @@ export function parseCookbookBody(markdown: string): ParsedCookbookBody {
       const bullet = line.match(/^\s*[-*]\s+(.*)/)
       if (!bullet) continue
       const raw = bullet[1].trim()
-      if (PLACEHOLDER_LINE.test(raw) || OMITTED_LINE.test(raw)) continue
+      if (PLACEHOLDER_LINE.test(raw) || OMITTED_LINE.test(raw) || RESERVED_LINE.test(raw)) continue
       const parsed = parseIngredientLine(normalizeIngredientLine(raw))
       ingredients.push({ raw, group, ...parsed })
     } else if (section === 'directions') {

@@ -30,12 +30,20 @@ function rank(order: string[], value: string | null): number {
  * fixed.
  *
  * So this doesn't touch the math — it only changes what's ON SCREEN.
- * Lines already land adjacent in `items` (aggregation naturally groups a
- * shared ingredient's contributions together), so grouping is a plain
- * consecutive-run scan, not a re-sort: each run sharing the same `name`
- * renders as one heading with its variant amounts as sub-lines, instead of
- * repeating the full ingredient name — and repeating it is what actually
- * read as "duplicates," not the existence of more than one line.
+ *
+ * Design-critique finding (2026-08-09, `.impeccable/critique/`): the first
+ * version of this function only merged a *consecutive* run sharing a name,
+ * on the premise that aggregation naturally lands a shared ingredient's
+ * lines next to each other. Live-confirmed false — the server's grocery
+ * query carries no `ORDER BY`, so two lines for the same ingredient (e.g.
+ * a real-amount line and a separately-generated "amount not specified"
+ * line — see `lineIdentityKey`'s own `hasAmount` bucketing) can land
+ * anywhere in the array relative to each other. Intermittent clustering
+ * read as *worse* than none: "Bell Pepper" showed as two disconnected full
+ * rows on a real list, resurrecting the exact "duplicate Ginger" problem
+ * this function exists to fix. So this is a full re-group by name (stable,
+ * first-occurrence order), not a consecutive-run scan — correct regardless
+ * of what order the caller's rows happen to arrive in.
  */
 export interface NamedCluster<T> {
   name: string
@@ -44,10 +52,16 @@ export interface NamedCluster<T> {
 
 export function clusterByName<T extends { name: string }>(items: T[]): Array<NamedCluster<T>> {
   const clusters: Array<NamedCluster<T>> = []
+  const byName = new Map<string, NamedCluster<T>>()
   for (const item of items) {
-    const last = clusters[clusters.length - 1]
-    if (last && last.name === item.name) last.items.push(item)
-    else clusters.push({ name: item.name, items: [item] })
+    const existing = byName.get(item.name)
+    if (existing) {
+      existing.items.push(item)
+    } else {
+      const cluster: NamedCluster<T> = { name: item.name, items: [item] }
+      byName.set(item.name, cluster)
+      clusters.push(cluster)
+    }
   }
   return clusters
 }

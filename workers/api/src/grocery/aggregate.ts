@@ -28,6 +28,39 @@ const VOLUME_TO_ML: Record<string, number> = {
 }
 const BASE_UNIT: Record<'mass' | 'volume', string> = { mass: 'g', volume: 'ml' }
 
+/**
+ * Design-critique finding (2026-08-09, `.impeccable/critique/`): a mixed
+ * group always converted to the fixed base unit (ml/g) regardless of how
+ * large the total got — live-confirmed as "neutral oil — 1005½ ml" on a
+ * real list, a unit nobody shops in and false half-milliliter precision
+ * on top. The household's own recipe library never states a quantity in
+ * ml/g/l/kg as the *primary* unit — those only ever appear as a
+ * parenthetical metric conversion next to an imperial figure (§9.3) — so
+ * once a combined total is large enough to be awkward in the base unit,
+ * step it up to the largest imperial unit it comfortably fits, in the
+ * same dimension. This only changes what's DISPLAYED; the underlying sum
+ * is still computed in the base unit first, so it's exactly as precise as
+ * before, just reported in a unit a shopper would actually use.
+ */
+const VOLUME_DISPLAY_LADDER: Array<[string, number]> = [
+  ['quart', VOLUME_TO_ML.quart],
+  ['cup', VOLUME_TO_ML.cup],
+  ['tbsp', VOLUME_TO_ML.tbsp],
+  ['tsp', VOLUME_TO_ML.tsp],
+]
+const MASS_DISPLAY_LADDER: Array<[string, number]> = [
+  ['lb', MASS_TO_GRAMS.lb],
+  ['oz', MASS_TO_GRAMS.oz],
+]
+
+function pickDisplayUnit(totalInBase: number, dim: 'mass' | 'volume'): { unit: string; amount: number } {
+  const ladder = dim === 'volume' ? VOLUME_DISPLAY_LADDER : MASS_DISPLAY_LADDER
+  for (const [unit, baseAmount] of ladder) {
+    if (totalInBase >= baseAmount) return { unit, amount: totalInBase / baseAmount }
+  }
+  return { unit: BASE_UNIT[dim], amount: totalInBase }
+}
+
 function dimensionOf(unit: string): 'mass' | 'volume' | null {
   if (unit in MASS_TO_GRAMS) return 'mass'
   if (unit in VOLUME_TO_ML) return 'volume'
@@ -202,12 +235,16 @@ export function aggregateContributions(contributions: Contribution[]): Aggregate
             source: lineSource(bucket), sources: toSources(bucket),
           })
         } else {
-          // Genuinely mixed units within one dimension — convert to the
+          // Genuinely mixed units within one dimension — sum in the
           // dimension's base unit so they can honestly combine into one
-          // total. Still never crosses mass ↔ volume.
-          const total = round3(bucket.reduce((sum, c) => sum + toBase(c.amount!, c.unit!, dim), 0))
+          // total, then step up to the largest imperial unit that total
+          // comfortably fits (`pickDisplayUnit`) so the line reads like
+          // something a shopper would actually buy. Still never crosses
+          // mass ↔ volume.
+          const totalBase = bucket.reduce((sum, c) => sum + toBase(c.amount!, c.unit!, dim), 0)
+          const { unit, amount } = pickDisplayUnit(totalBase, dim)
           lines.push({
-            ingredientId, displayName, amountTotal: total, unit: BASE_UNIT[dim],
+            ingredientId, displayName, amountTotal: round3(amount), unit,
             source: lineSource(bucket), sources: toSources(bucket),
           })
         }
