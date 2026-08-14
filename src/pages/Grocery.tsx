@@ -12,6 +12,7 @@ import {
 import { formatAmount } from '../lib/format'
 import { clusterByName, groupByStoreAndAisle, STORE_ORDER } from '../lib/grocery-groups'
 import { getCachedGroceryList, subscribeCacheChanged } from '../lib/offline/cache'
+import { Link } from '../router'
 import { WhySheet } from '../components/WhySheet'
 import { QuickAdd } from '../components/QuickAdd'
 import { SkeletonRow, SkeletonText } from '../components/Skeleton'
@@ -238,6 +239,7 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [shopperId, setShopperId] = useState<number | null>(null)
 
   const load = useCallback(() => {
+    setError(false)
     fetchGroceryList()
       .then(setList)
       .catch((err) => {
@@ -292,7 +294,18 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
   }
 
   if (error) {
-    return <p className="p-6 text-center text-sm text-neutral-500">Couldn't load the grocery list. Check your connection and reload.</p>
+    return (
+      <div className="flex flex-col items-center gap-3 p-6 text-center">
+        <p className="text-sm text-neutral-500">Couldn't load the grocery list.</p>
+        <button
+          type="button"
+          onClick={load}
+          className="rounded-lg border border-neutral-300 bg-neutral-0 px-4 py-2 text-sm font-medium text-neutral-700 hover:border-accent-400 hover:text-accent-700"
+        >
+          Reload
+        </button>
+      </div>
+    )
   }
   if (list === undefined) {
     // §8.4a: fetchGroceryList is cache-first now (api.ts), so this is the
@@ -410,7 +423,11 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
 
       {list.items.length === 0 && (
         <p className="rounded-xl border border-dashed border-neutral-300 p-5 text-center text-sm text-neutral-500">
-          Nothing on the list yet — plan some meals, then rebuild.
+          Nothing on the list yet —{' '}
+          <Link to="/plan" className="text-accent-600 hover:underline">
+            plan some meals
+          </Link>
+          , then rebuild.
         </p>
       )}
 

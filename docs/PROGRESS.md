@@ -2276,3 +2276,178 @@ never remote — but if a future session hits the same FK error re-running
 and `transform.ts`'s wipe list is the honest place to fix it if it
 becomes a recurring friction (not done here — out of scope for this
 pass).
+
+## Phase 5 — Harden (2026-08-14)
+
+Plan confirmed with Sebastian before writing code, per the working
+agreement (`C:\Users\smoro\.claude\plans\shimmering-coalescing-
+mountain.md`). Scoped down from the full §10 checklist after a research
+pass found most of it already covered by Phase 2B/the weak-network
+follow-up/the design-critique passes — three concrete, still-open gaps
+were confirmed in scope; install onboarding and the thumbnail pipeline
+got no code changes this session (see "Explicitly out of scope" below).
+3645 tests passing (up from 3644), both `tsc --noEmit` clean, live-
+verified against real local D1/R2 data via `wrangler dev` + the Browser
+pane.
+
+### 1. Error/empty-state consistency pass
+
+`RecipeLibrary.tsx` already had the right pattern (a "Reload" button on
+its load-error state, wired to its own `loadRecipes`) — `Home`, `Plan`,
+`Pantry`, `Grocery`, `Settings`, and `Pick` did not; each rendered its
+top-level load failure as bare text ("Check your connection and
+reload.") with no button at all, a real dead end against §7.1 principle
+5 on exactly the P0 screen (Grocery) the offline effort exists to
+protect. Fixed by replicating RecipeLibrary's pattern on all six —
+each already had (or, for Pick, gained) a named `load`/`loadOptions`
+callback in scope to wire the button to. Two of the six (`Pantry.tsx`,
+`Settings.tsx`) had a related latent bug worth flagging: `load()` never
+reset `error`/`offline` state on a fresh attempt, so a successful retry
+after a failure would have kept rendering the old error screen forever —
+fixed alongside the button (`setError(false)`/`setOffline(false)` at the
+top of `load()`), same as `RecipeLibrary.tsx` already did.
+
+`RecipeDetail.tsx` got the same Reload-button treatment on its `'other'`
+error branch, plus a real fix: its loading state had regressed to a
+plain `<p>Loading…</p>`, the exact "reads as broken on a slow
+connection" anti-pattern Phase 2B's Addendum 2 fixed everywhere else via
+`Skeleton.tsx` — replaced with a skeleton in the same shape as
+Plan/Grocery/RecipeLibrary's. Live-verified: patched `fetch` with an
+artificial 15s delay on the recipe-detail endpoint, navigated, and
+confirmed `aria-busy="true"`/`aria-label="Loading recipe"` plus real
+`animate-pulse` skeleton blocks render mid-flight, not just in code
+review.
+
+`RecipeCard.tsx` and `RecipeDetail.tsx`'s hero `<img>` had no `onError`
+fallback — a failed/slow image load on a weak connection showed a
+broken-image icon instead of the existing `RecipePlaceholderArt`. Both
+now flip to the placeholder on error. **Could not be verified live**:
+local dev D1's `images` table is currently empty (images:upload hasn't
+been re-run locally since the last `db:load --force`, a pre-existing gap
+flagged in this file's previous entry) — every local recipe already
+renders the placeholder unconditionally, so there was no real photo to
+force-fail against. Verified via `tsc`, the existing test suite, and
+code review only; same disclosed-limitation category as this project's
+prior safe-area/wake-lock findings.
+
+Grocery's empty-list message ("Nothing on the list yet — plan some
+meals, then rebuild.") had the "rebuild" half covered by a real button
+directly above it, but "plan some meals" had no link — and critically,
+tapping Rebuild does nothing useful if nothing's planned yet. Added a
+real `<Link to="/plan">`, same pattern as `Home.tsx`'s existing empty-
+plan link.
+
+Live-verified end to end (not just unit tests): forced a real load
+failure on `Settings` via a fetch patch that rejects exactly once,
+confirmed the error message + Reload button render, clicked Reload,
+confirmed it recovers to real settings data. `Plan.test.tsx`/
+`Grocery.test.tsx` gained matching coverage (mock a rejected fetch once,
+resolved the next time, click Reload, assert recovery); `Grocery.test.tsx`
+also gained a link-target assertion for the new empty-state Plan link.
+Home/Pantry/Pick/RecipeDetail have no dedicated test files at all
+(true before this session too — only Grocery/Plan/AddRecipe/App/router
+have colocated tests among the touched pages) — relied on the Settings
+live-verification pass as the representative case for the identical
+mechanical pattern, plus `tsc`/the full suite staying green.
+
+### 2. `/api/recipes` ETag/304
+
+Picked up an explicitly deferred item from the last follow-up session
+("`/api/recipes`'s payload size was never actually measured, and an
+ETag/304 path... was cut from scope"). Measured this session: ~19KB
+gzipped for the raw D1 rows of all 232 recipes (before JSON key-name
+overhead and real `hero_image_key` strings, so real-world is a bit
+higher, comfortably under the file's old unmeasured "~40KB" guess) —
+the payload itself isn't bloated, the actual problem was zero
+conditional-request support, so every visit re-sent the whole body even
+when nothing changed.
+
+`listRecipes` (`workers/api/src/routes/recipes.ts`) now hashes the
+*serialized response body* (SHA-1, `crypto.subtle.digest`) into an
+`ETag`, and returns a bodyless `304` when the client's `If-None-Match`
+matches — deliberately not a proxy signal off `recipes.updated_at`
+(a real trigger-maintained column, `trg_recipes_updated_at`): tracing
+`recipe.set_hero_image` (ops.ts) showed a hero-photo swap between two
+already-uploaded photos only touches the `images` table (no `updated_at`
+column of its own), which a table-timestamp-based hash would have
+silently missed, serving a stale 304 that hides a real photo change.
+Hashing the actual body sidesteps needing to enumerate every table the
+summary depends on. `fetchRecipes` (`src/lib/api.ts`) caches the last
+ETag + parsed body in a module-level variable (not IndexedDB — losing it
+on reload just costs one full fetch, never staleness) and sends
+`If-None-Match` on repeat calls. Live-verified via `read_network_requests`
+against real local data: a second in-session fetch of `/api/recipes`
+came back `304 Not Modified`.
+
+### 3. Route-level code splitting
+
+`npm run build` showed one 365KB/105KB-gzip JS bundle for the whole app
+— confirmed, not assumed. `src/App.tsx` now lazy-loads every page except
+`Home` (the default landing route, kept eager) via `React.lazy`, wrapped
+in one `<Suspense fallback={null}>` nested inside the existing route-
+keyed `ErrorBoundary` (so a chunk-load failure is caught the same way
+any other render error already is). Rebuilt: main bundle dropped to
+270KB/85KB gzip, with each screen split into its own small chunk
+(Settings 2.3KB gzip, Plan 2.6KB, Pantry 2.2KB, AddRecipe 3.0KB, Pick
+3.8KB, RecipeLibrary 4.0KB, Grocery 4.1KB, RecipeDetail 6.4KB).
+`vite-plugin-pwa`'s `injectManifest` precache picked up every new chunk
+automatically (18 entries/416KB vs. the old 8 entries/410KB — no config
+change needed). Live-verified: navigated to Settings, Pantry, Recipes,
+and a recipe detail page against the real local library and confirmed
+each lazy chunk loads and renders correctly.
+
+Also fixed in passing: a harmless-but-noisy Tailwind/lightningcss build
+warning (`Unexpected token Delim('.')` on a bogus `.top-[env(...)]`
+rule) traced to an abbreviated `top-[env(...)]` example inside a
+`RecipeLibrary.tsx` comment — Tailwind's content scanner is regex-based
+and doesn't know it's inside a comment, so it tried to generate CSS for
+the literal ellipsis. Reworded to spell out the real class name instead
+of abbreviating it; confirmed the real `top-[env(safe-area-inset-top)]`
+class still compiles correctly (it already did — this was pure log
+noise, never a real missing style) and the warning is gone from a clean
+build.
+
+### Verification method note
+
+Live verification used the same local-dev auth-bypass pattern as the
+prior design-critique sessions (see the `design-critique-auth-bypass-
+workflow` memory) — a narrow `IMPECCABLE_DEV_BYPASS` short-circuit added
+to `requireSession` and the `GET /api/session` handler, set via an
+appended (never read) `.dev.vars` line, `wrangler dev` restarted to pick
+it up. Fully reverted before this session ended: both code short-
+circuits removed, the `.dev.vars` line stripped via `sed` (never
+`cat`/`Read`), `Env.IMPECCABLE_DEV_BYPASS` type removed, server
+restarted, and the revert verified with real requests
+(`credentials: 'omit'` fetches to `/api/recipes` and `/api/session`
+both came back unauthenticated after the restart settled — an initial
+check immediately after restart showed a stale `200`, worth remembering
+if a future session hits the same thing: give `wrangler dev` a moment
+after a restart before trusting an immediate post-revert check).
+
+### Explicitly out of scope this session (confirmed with Sebastian)
+
+- **Install onboarding** — reviewed, not touched. `InstallBanner.tsx`
+  already covers persistent-not-blocking prompting, a real Android
+  install button, iOS instructions, and browser-tab-mode detection; R10's
+  mitigation is in place from Phase 2B.
+- **Thumbnail pipeline** — reviewed, not touched. Code-complete
+  (`scripts/images.ts`, `photo.ts`, right-sized `srcSet`s, immutable R2
+  cache headers). The remaining gap — 147 of 233 recipes still show
+  placeholder art (remote-checked this session: `86/233` have a real
+  image) — is photo curation, not code; already the intended state per
+  PRD R2, and already unblocked by Phase 4's in-app camera capture.
+
+### What the next session needs to know
+
+- Local dev D1's `images` table is still empty (unchanged from the note
+  in this file's previous entry) — re-run `npm run images:upload`
+  locally before any future session needs to verify anything
+  image-related live, including the broken-image fallback this session
+  couldn't prove against real data.
+- Not deployed this session — everything above is verified locally
+  (`wrangler dev` + real local D1/R2 data) and via the full test suite,
+  but `npm run deploy` wasn't run. Confirm with Sebastian before
+  deploying.
+- The ETag work only covers `/api/recipes` — `/api/recipes/:slug` (the
+  detail endpoint) has no conditional-request support yet; not flagged
+  as broken, just not extended there this session.

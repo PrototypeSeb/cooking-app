@@ -232,10 +232,25 @@ export async function submitPasscode(passcode: string): Promise<boolean> {
   }
 }
 
+// §8.4a follow-up: `fetchRecipes` has no offline cache (see the class
+// comment above), so every visit to Recipes is a real network round trip
+// even when the library hasn't changed since the last one. Module-level,
+// not React state — RecipeLibrary unmounts/remounts across navigation, but
+// the point of this cache is to survive exactly that. In-memory only (not
+// IndexedDB): losing it on a full reload just costs one full fetch, same
+// as today, never staleness.
+let lastRecipesETag: string | null = null
+let lastRecipesBody: RecipeSummary[] | null = null
+
 export async function fetchRecipes(): Promise<RecipeSummary[]> {
-  const res = await apiFetch('/api/recipes', undefined, SLOW_READ_TIMEOUT_MS)
+  const headers = lastRecipesETag ? { 'If-None-Match': lastRecipesETag } : undefined
+  const res = await apiFetch('/api/recipes', { headers }, SLOW_READ_TIMEOUT_MS)
+  if (res.status === 304 && lastRecipesBody) return lastRecipesBody
   if (!res.ok) throw new Error(`Failed to load recipes: ${res.status}`)
-  return res.json()
+  const body = (await res.json()) as RecipeSummary[]
+  lastRecipesETag = res.headers.get('ETag')
+  lastRecipesBody = body
+  return body
 }
 
 export async function fetchRecipeDetail(slug: string): Promise<RecipeDetail | null> {

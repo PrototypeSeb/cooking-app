@@ -60,12 +60,17 @@ describe('Plan — pool vs. day-grid layout', () => {
     expect(screen.getAllByText('Nothing here yet.')).toHaveLength(8)
   })
 
-  it('shows a load error with no plan data', async () => {
-    vi.spyOn(api, 'fetchPlan').mockRejectedValue(new Error('network down'))
+  it('shows a load error with no plan data, and Reload recovers once the fetch succeeds', async () => {
+    const fetchPlan = vi.spyOn(api, 'fetchPlan').mockRejectedValueOnce(new Error('network down')).mockResolvedValueOnce(makePlan([]))
 
     render(<Plan onUnauthorized={vi.fn()} />)
 
     expect(await screen.findByText(/Couldn't load your plan/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Reload' }))
+
+    await waitFor(() => expect(screen.getByText('Plan')).toBeInTheDocument())
+    expect(screen.queryByText(/Couldn't load your plan/)).not.toBeInTheDocument()
+    expect(fetchPlan).toHaveBeenCalledTimes(2)
   })
 })
 

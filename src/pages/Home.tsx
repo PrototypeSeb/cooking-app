@@ -53,6 +53,7 @@ export function Home({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [removedUndo, setRemovedUndo] = useState<RemovedPlanEntry[]>([])
 
   const load = useCallback(() => {
+    setError(false)
     Promise.all([fetchPlan(), fetchGroceryList()])
       .then(([p, g]) => {
         setPlan(p)
@@ -96,7 +97,18 @@ export function Home({ onUnauthorized }: { onUnauthorized: () => void }) {
   }
 
   if (error) {
-    return <p className="p-6 text-center text-sm text-neutral-500">Couldn't load your plan. Check your connection and reload.</p>
+    return (
+      <div className="flex flex-col items-center gap-3 p-6 text-center">
+        <p className="text-sm text-neutral-500">Couldn't load your plan.</p>
+        <button
+          type="button"
+          onClick={load}
+          className="rounded-lg border border-neutral-300 bg-neutral-0 px-4 py-2 text-sm font-medium text-neutral-700 hover:border-accent-400 hover:text-accent-700"
+        >
+          Reload
+        </button>
+      </div>
+    )
   }
   if (plan === undefined) {
     // §8.4a: with fetchPlan/fetchGroceryList now cache-first (see api.ts),

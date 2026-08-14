@@ -1,8 +1,10 @@
+import { useState } from 'react'
 import { imageUrl, type RecipeSummary } from '../lib/api'
 import { Link } from '../router'
 import { RecipePlaceholderArt } from './RecipePlaceholderArt'
 
 export function RecipeCard({ recipe }: { recipe: RecipeSummary }) {
+  const [imageFailed, setImageFailed] = useState(false)
   return (
     <Link
       to={`/recipes/${recipe.slug}`}
@@ -20,7 +22,7 @@ export function RecipeCard({ recipe }: { recipe: RecipeSummary }) {
             Draft
           </span>
         )}
-        {recipe.heroImageKey ? (
+        {recipe.heroImageKey && !imageFailed ? (
           <img
             // §8.4a: this tile renders at well under 200px on a phone — the
             // 640px `card` variant (measured p50 ~69KB across the real
@@ -35,6 +37,11 @@ export function RecipeCard({ recipe }: { recipe: RecipeSummary }) {
             alt=""
             loading="lazy"
             decoding="async"
+            // A failed/slow load on a weak connection otherwise shows a
+            // broken-image icon on the single most repeated element in the
+            // library grid — fall back to the same placeholder art an
+            // unphotographed recipe already uses.
+            onError={() => setImageFailed(true)}
             className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
           />
         ) : (
