@@ -5,6 +5,26 @@
  * Grocery alongside the existing library/detail routes and the bottom
  * tab bar (§7.2) that navigates between them. Phase 3 adds Pick (§6.4),
  * Pantry (§6.6) and Settings (§6.4.1's off switch + the rotation editor).
+ *
+ * `navDepth` / `canGoBack()` (Phase 6, Fix A): Recipe Detail's back control
+ * needs to know whether `window.history.back()` actually has an in-app
+ * screen to land on, or whether the detail page was opened cold (a deep
+ * link, a PWA home-screen launch, or a plain reload) — in which case
+ * `back()` would either land outside the app or do nothing, and the
+ * fallback has to be an explicit `navigate('/recipes')` instead.
+ * `document.referrer` and `history.length` were both considered and
+ * rejected: `document.referrer` is frequently empty for perfectly ordinary
+ * in-app navigation inside an installed PWA (no real browser chrome driving
+ * it), and `history.length` doesn't reset on reload and isn't scoped to
+ * this app's own navigation, so it overcounts. A depth counter avoids both
+ * problems by construction — it lives in this module's memory, so any cold
+ * load starts it at 0, and it only moves in response to navigation this
+ * router itself performed. `navigate()` already dispatches a *synthetic*
+ * `popstate` to update `route` (real `pushState` doesn't fire one) — that
+ * synthetic dispatch must NOT also decrement the counter it just
+ * incremented, so `suppressNextPopDepthChange` marks it as already
+ * accounted for. Only a *real* `popstate` (browser back/forward gesture, or
+ * `window.history.back()`) decrements.
  */
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 
@@ -38,9 +58,24 @@ export function useRoute(): Route {
   return useContext(RouteContext)
 }
 
+let navDepth = 0
+let suppressNextPopDepthChange = false
+
 export function navigate(path: string) {
+  navDepth += 1
+  suppressNextPopDepthChange = true
   window.history.pushState(null, '', path)
   window.dispatchEvent(new PopStateEvent('popstate'))
+}
+
+/**
+ * True once `navigate()` has pushed at least one in-app entry that hasn't
+ * since been popped — i.e. there's somewhere in-app for
+ * `window.history.back()` to land. See the module docblock above for why
+ * this exists instead of `document.referrer`/`history.length`.
+ */
+export function canGoBack(): boolean {
+  return navDepth > 0
 }
 
 export function RouterProvider({ children }: { children: ReactNode }) {
@@ -51,7 +86,16 @@ export function RouterProvider({ children }: { children: ReactNode }) {
       window.history.replaceState(null, '', '/home')
       setRoute({ name: 'home' })
     }
-    const onPopState = () => setRoute(parsePath(window.location.pathname))
+    const onPopState = () => {
+      if (suppressNextPopDepthChange) {
+        // navigate()'s own synthetic dispatch — already accounted for by
+        // the increment in navigate() itself, so this is not a real pop.
+        suppressNextPopDepthChange = false
+      } else {
+        navDepth = Math.max(0, navDepth - 1)
+      }
+      setRoute(parsePath(window.location.pathname))
+    }
     window.addEventListener('popstate', onPopState)
     return () => window.removeEventListener('popstate', onPopState)
   }, [])

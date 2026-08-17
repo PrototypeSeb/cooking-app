@@ -62,3 +62,49 @@ describe('RecipePickerSheet — default list', () => {
     expect(screen.queryByText('Recently added')).not.toBeInTheDocument()
   })
 })
+
+/**
+ * iOS Safari keyboard-covers-the-search-field bug: the sheet must size
+ * itself off `window.visualViewport` (via useVisualViewport), not the
+ * layout viewport, so its header/search input stay on screen above the
+ * keyboard. jsdom has no `visualViewport` at all — RecipePickerSheet's own
+ * tests above implicitly cover that fallback path already, since every one
+ * of them renders with no `visualViewport` present and passes. These add
+ * the present-`visualViewport` case and confirm the search input itself is
+ * always there to type into.
+ */
+describe('RecipePickerSheet — keyboard-safe sizing', () => {
+  const originalVisualViewport = window.visualViewport
+
+  afterEach(() => {
+    Object.defineProperty(window, 'visualViewport', {
+      value: originalVisualViewport,
+      configurable: true,
+    })
+  })
+
+  it('renders the search input, visible and ready to type into', async () => {
+    vi.spyOn(api, 'fetchRecipes').mockResolvedValue([])
+
+    render(<RecipePickerSheet slot="dinner" onClose={vi.fn()} onPicked={vi.fn()} />)
+
+    expect(await screen.findByPlaceholderText('Search recipes…')).toBeInTheDocument()
+  })
+
+  it('sizes the overlay and sheet from a mocked visualViewport, e.g. a shrunk-by-keyboard height', async () => {
+    const fakeVisualViewport = Object.assign(new EventTarget(), { height: 320, offsetTop: 12 })
+    Object.defineProperty(window, 'visualViewport', { value: fakeVisualViewport, configurable: true })
+    vi.spyOn(api, 'fetchRecipes').mockResolvedValue([])
+
+    render(<RecipePickerSheet slot="dinner" onClose={vi.fn()} onPicked={vi.fn()} />)
+    const input = await screen.findByPlaceholderText('Search recipes…')
+
+    // Overlay div is the search input's great-grandparent: input -> p-4 div -> sheet -> overlay.
+    const overlay = input.parentElement?.parentElement?.parentElement as HTMLElement
+    expect(overlay.style.top).toBe('12px')
+    expect(overlay.style.height).toBe('320px')
+
+    const sheet = input.parentElement?.parentElement as HTMLElement
+    expect(sheet.style.maxHeight).toBe('256px') // 80% of the mocked 320px visual viewport
+  })
+})

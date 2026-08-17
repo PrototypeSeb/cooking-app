@@ -73,3 +73,71 @@ export function RecipeCard({ recipe }: { recipe: RecipeSummary }) {
     </Link>
   )
 }
+
+/**
+ * Dense one-row-per-recipe alternative to the card grid (Fix 3, user
+ * request alongside the placeholder-art change): a photo-light library is
+ * faster to scan as text than as a grid of mostly-identical tiles. Same
+ * link target and the same metadata as `RecipeCard`, just laid out
+ * horizontally with a small leading thumbnail that stays a supporting
+ * element rather than the focus — the title is what's being scanned here,
+ * so unlike the card it's never clamped/truncated.
+ */
+export function RecipeListRow({ recipe }: { recipe: RecipeSummary }) {
+  const [imageFailed, setImageFailed] = useState(false)
+  return (
+    <Link
+      to={`/recipes/${recipe.slug}`}
+      // min-h-11 (44px) is the ≥44px touch-target floor — with the
+      // thumbnail, gap, and padding, real rows already clear that, but a
+      // very short title (e.g. "Rice") shouldn't be allowed to shrink the
+      // row below it.
+      className="flex min-h-11 items-center gap-3 rounded-lg bg-neutral-0 p-2 ring-1 ring-neutral-200 transition-shadow hover:shadow-sm hover:shadow-neutral-900/10"
+    >
+      <div className="h-12 w-12 shrink-0 overflow-hidden rounded-md bg-neutral-100">
+        {recipe.heroImageKey && !imageFailed ? (
+          <img
+            src={imageUrl(recipe.heroImageKey, 'thumb')}
+            alt=""
+            loading="lazy"
+            decoding="async"
+            onError={() => setImageFailed(true)}
+            className="h-full w-full object-cover"
+          />
+        ) : (
+          <RecipePlaceholderArt title={recipe.title} cuisine={recipe.cuisine} compact />
+        )}
+      </div>
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+          <h3 className="text-sm leading-snug font-medium text-neutral-800">{recipe.title}</h3>
+          {/* Same condition as RecipeCard's overlay badge — see that
+              component's comment. An overlay reads fine on a photo-sized
+              tile; at 48px it would just cover the thumbnail, so this is
+              an inline pill next to the title instead. */}
+          {!recipe.recipeVerified && recipe.hasRecipe && (
+            <span className="shrink-0 rounded-full border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-800">
+              Draft
+            </span>
+          )}
+        </div>
+        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-neutral-500">
+          {recipe.cookTimeMinutes !== null ? (
+            <span>{recipe.cookTimeMinutes} min</span>
+          ) : (
+            <span className="text-neutral-600">Time unknown</span>
+          )}
+          {recipe.cuisine && (
+            <>
+              <span aria-hidden className="text-neutral-300">
+                ·
+              </span>
+              <span>{recipe.cuisine}</span>
+            </>
+          )}
+          {!recipe.hasRecipe && <span className="text-neutral-600 italic">No recipe written yet</span>}
+        </div>
+      </div>
+    </Link>
+  )
+}

@@ -4,7 +4,30 @@ Mobile-first PWA replacing a Notion meal-planning system for a two-person
 household. Full spec: `docs/PRD.md` — read the relevant section before
 building a feature. Do not re-derive decisions already logged there (§13).
 
-## Current state (2026-08-14)
+## Current state (2026-08-17)
+
+**Phase 6 (field-report fix pass) shipped and deployed** — eleven issues
+Sebastian reported from real daily use, fixed in one pass. Read the newest
+entry in docs/PROGRESS.md before touching any of: `pick/shortlist.ts`
+(new 3-per-cuisine dinner cap + a greedy ingredient-crossover bonus, both
+first-guess numbers), `src/pages/Pick.tsx` (its `kept` state and the
+server-side reroll pin are now deliberately SEPARATE — re-collapsing them
+is the exact bug that pass fixed), `routes/ops.ts` (`recipe.delete` is a
+**hard** delete, knowingly overriding the "every destructive action is
+undoable" convention below at the user's explicit direction), or
+`Grocery.tsx` (resolved items now collapse into a "My Cart" drawer).
+
+Also new: `src/lib/useVisualViewport.ts`, which every bottom sheet with a
+text input must use — iOS Safari's keyboard shrinks only the visual
+viewport, so a `fixed` bottom-anchored sheet otherwise sits underneath it.
+
+**That pass was test-verified but NOT eye-verified** (3693 tests green;
+the local-dev auth bypass was blocked by the permission classifier and
+correctly reverted rather than routed around). The safe-area header fix
+and the iOS keyboard fix cannot be verified anywhere but real hardware —
+a real-device pass is the highest-value next action.
+
+## Earlier state (2026-08-14)
 
 **Phases 0–4 are code-complete and deployed live**
 (https://cooking-app-api.smorontablanco.workers.dev, passcode-gated).

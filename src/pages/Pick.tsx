@@ -73,17 +73,19 @@ function Stepper({ label, value, onChange, max = 10 }: { label: string; value: n
 
 function CardTile({
   card,
-  onToggleLock,
+  kept,
+  onToggleKeep,
   onReroll,
   busy,
 }: {
   card: PickCard
-  onToggleLock: () => void
+  kept: boolean
+  onToggleKeep: () => void
   onReroll: () => void
   busy: boolean
 }) {
   return (
-    <div className={`flex gap-3 rounded-lg border p-2.5 ${card.locked ? 'border-accent-600 bg-accent-50' : 'border-neutral-200 bg-neutral-0'}`}>
+    <div className={`flex gap-3 rounded-lg border p-2.5 ${kept ? 'border-accent-600 bg-accent-50' : 'border-neutral-200 bg-neutral-0'}`}>
       <Link to={`/recipes/${card.slug}`} className="h-16 w-16 shrink-0 overflow-hidden rounded-md bg-neutral-100">
         {card.heroImageKey ? (
           <img src={imageUrl(card.heroImageKey, 'thumb')} alt="" className="h-full w-full object-cover" />
@@ -112,15 +114,15 @@ function CardTile({
       <div className="flex shrink-0 flex-col gap-1">
         <button
           type="button"
-          onClick={onToggleLock}
-          aria-pressed={card.locked}
+          onClick={onToggleKeep}
+          aria-pressed={kept}
           className={`rounded-full px-2.5 py-3.5 text-xs font-medium ${
-            card.locked ? 'bg-accent-600 text-white' : 'bg-neutral-100 text-neutral-600 hover:bg-neutral-200'
+            kept ? 'bg-accent-600 text-white' : 'bg-neutral-100 text-neutral-600 hover:bg-neutral-200'
           }`}
         >
-          {card.locked ? 'Kept' : 'Keep'}
+          {kept ? 'Kept' : 'Keep'}
         </button>
-        {!card.locked && (
+        {!kept && (
           <button
             type="button"
             onClick={onReroll}
@@ -156,10 +158,22 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [equipment, setEquipment] = useState<string[]>([])
   const [avoid, setAvoid] = useState<number[]>([])
 
-  // Locked cards and rerolled-away recipes are the only state that has to
+  // Kept cards and rerolled-away recipes are the only state that has to
   // survive between calls — the shortlist itself is recomputed server-side
   // from them every time (see routes/pick.ts).
-  const [locked, setLocked] = useState<{ slot: PickSlot; recipeId: number }[]>([])
+  //
+  // `kept` holds ONLY the recipes the user explicitly tapped Keep on — it is
+  // the single source of truth for every card's Kept/Keep UI (see `isKept`
+  // below). It is a *different* thing from the `locked` field sent on a
+  // `requestPick` call: that field is a call-time pin list used to freeze
+  // every other card in place for a reroll (see `reroll`'s comment). A
+  // reroll's pin list must never be written into `kept` — do that and every
+  // card the user never touched renders as "Kept" the moment a sibling card
+  // is swapped, because the server dutifully echoes `locked: true` back on
+  // each pinned card. That is the bug this comment exists to prevent: keep
+  // "what the user chose" and "what this one request pinned" as two
+  // variables, always.
+  const [kept, setKept] = useState<{ slot: PickSlot; recipeId: number }[]>([])
   const [excluded, setExcluded] = useState<number[]>([])
 
   const [acceptedNudge, setAcceptedNudge] = useState(false)
@@ -192,7 +206,7 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
         onSpecial,
         equipment,
         avoid,
-        locked,
+        locked: kept,
         exclude: excluded,
         ...overrides,
       }
@@ -206,41 +220,54 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
         setBusy(false)
       }
     },
-    [dinners, lunches, batchPrep, cuisines, useEffortMix, lowCount, projectCount, useUp, onSpecial, equipment, avoid, locked, excluded, onUnauthorized],
+    [dinners, lunches, batchPrep, cuisines, useEffortMix, lowCount, projectCount, useUp, onSpecial, equipment, avoid, kept, excluded, onUnauthorized],
   )
 
-  function toggleLock(card: PickCard) {
-    setLocked((prev) =>
-      prev.some((l) => l.recipeId === card.recipeId)
-        ? prev.filter((l) => l.recipeId !== card.recipeId)
+  // The only place `kept` is written to from user action — this is what
+  // decides a card's Kept/Keep state (see `isKept`), never `card.locked`
+  // from the server response.
+  function toggleKeep(card: PickCard) {
+    setKept((prev) =>
+      prev.some((k) => k.recipeId === card.recipeId)
+        ? prev.filter((k) => k.recipeId !== card.recipeId)
         : [...prev, { slot: card.slot, recipeId: card.recipeId }],
     )
-    setResult((prev) =>
-      prev === null
-        ? prev
-        : { ...prev, cards: prev.cards.map((c) => (c.recipeId === card.recipeId ? { ...c, locked: !c.locked } : c)) },
-    )
+  }
+
+  // A card reads as "Kept" only if the user explicitly tapped Keep on it —
+  // never from `card.locked`, which the server also sets true on every card
+  // pinned by a reroll (see `kept`'s comment above and `reroll` below).
+  function isKept(card: PickCard) {
+    return kept.some((k) => k.recipeId === card.recipeId)
   }
 
   /**
    * §6.4's "reroll any single card without losing the others." Everything
-   * currently on screen except the rejected card is locked for the next
-   * call, the rejected one is excluded, and a fresh seed is sent — so only
-   * that one position can change.
+   * currently on screen except the rejected card is pinned for this one
+   * server call via the request's `locked` field, the rejected one is
+   * excluded, and a fresh seed is sent — so only that one position can
+   * change.
+   *
+   * That pin list is deliberately NOT written into `kept`. `kept` is the
+   * user's explicit Keep choices and drives the UI; the pin list is a
+   * call-time-only override that tells the server "hold everything else
+   * steady while you replace this one." Merging the two was the original
+   * bug: writing the pin list into the same state that drives the Kept
+   * badge made every card the user never tapped Keep on light up as
+   * "Kept" after a single Swap.
    */
   async function reroll(card: PickCard) {
     if (result === null) return
-    const keep = result.cards
+    const pinned = result.cards
       .filter((c) => c.recipeId !== card.recipeId)
       .map((c) => ({ slot: c.slot, recipeId: c.recipeId }))
     const nextExcluded = [...excluded, card.recipeId]
-    setLocked(keep)
     setExcluded(nextExcluded)
-    await run({ locked: keep, exclude: nextExcluded, seed: Math.floor(Math.random() * 1_000_000) })
+    await run({ locked: pinned, exclude: nextExcluded, seed: Math.floor(Math.random() * 1_000_000) })
   }
 
   async function surprise() {
-    setLocked([])
+    setKept([])
     setExcluded([])
     await run({ surprise: true, locked: [], exclude: [], seed: Math.floor(Math.random() * 1_000_000) })
   }
@@ -392,7 +419,7 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
         <button
           type="button"
           onClick={() => {
-            setLocked([])
+            setKept([])
             setExcluded([])
             run({ locked: [], exclude: [], seed: Math.floor(Math.random() * 1_000_000) })
           }}
@@ -426,7 +453,14 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
               <section key={slot} className="flex flex-col gap-2">
                 <h2 className="text-sm font-medium text-neutral-700">{SLOT_LABELS[slot]}</h2>
                 {cards.map((card) => (
-                  <CardTile key={card.recipeId} card={card} busy={busy} onToggleLock={() => toggleLock(card)} onReroll={() => reroll(card)} />
+                  <CardTile
+                    key={card.recipeId}
+                    card={card}
+                    kept={isKept(card)}
+                    busy={busy}
+                    onToggleKeep={() => toggleKeep(card)}
+                    onReroll={() => reroll(card)}
+                  />
                 ))}
               </section>
             )

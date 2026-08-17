@@ -4,6 +4,11 @@
  * when they held it back ("a dead-end tab is worse than no tab").
  * Thumb-first (§7.1 principle 2) — fixed to the bottom third on phone.
  *
+ * Left-to-right order is Recipes, Pantry, Home, Plan, Grocery — Home sits
+ * dead centre by direct user request, for thumb-reachability: it's the
+ * tab reached most often, so it gets the position requiring the least
+ * thumb travel on a one-handed phone grip.
+ *
  * Pick and Settings are deliberately NOT tabs. Guided pick is a Saturday
  * ritual reached from Home's quick actions, not a destination you live in;
  * giving it permanent real estate would push all five other tabs narrower
@@ -13,11 +18,11 @@ import type { Route } from '../router'
 import { navigate } from '../router'
 
 const TABS: Array<{ route: Route['name']; path: string; label: string; icon: string }> = [
-  { route: 'home', path: '/home', label: 'Home', icon: '⌂' },
   { route: 'library', path: '/recipes', label: 'Recipes', icon: '▤' },
+  { route: 'pantry', path: '/pantry', label: 'Pantry', icon: '▣' },
+  { route: 'home', path: '/home', label: 'Home', icon: '⌂' },
   { route: 'plan', path: '/plan', label: 'Plan', icon: '▦' },
   { route: 'grocery', path: '/grocery', label: 'Grocery', icon: '☑' },
-  { route: 'pantry', path: '/pantry', label: 'Pantry', icon: '▣' },
 ]
 
 export function TabBar({ current }: { current: Route['name'] }) {

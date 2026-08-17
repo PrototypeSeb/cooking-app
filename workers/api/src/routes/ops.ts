@@ -459,6 +459,72 @@ const recipeSetHeroImage: Handler = async (db, payload) => {
   ]
 }
 
+/**
+ * §6.8 follow-up (Phase 6, Fix B). The user was asked explicitly about the
+ * delete model and chose **hard delete with confirm**, knowingly
+ * overriding CLAUDE.md's "every destructive action is undoable" — recipes
+ * created only for testing (an "Untitled recipe", a draft Chicken Tikka
+ * Masala) had no way to leave the library at all. Do NOT "fix" this back
+ * to a soft-delete/tombstone without asking the user again; this was a
+ * deliberate, informed choice, not an oversight.
+ *
+ * Every table that references `recipes(id)` is enumerated below and
+ * cleaned up EXPLICITLY, rather than leaning on the schema's `ON DELETE
+ * CASCADE` declarations (recipe_ingredients, recipe_steps,
+ * recipe_components.recipe_id, images, breakfast_rotation,
+ * breakfast_suggestions all have one). This codebase doesn't otherwise
+ * depend on cross-connection FK enforcement — 0002/0003 only ever toggle
+ * `PRAGMA foreign_keys` around a same-migration table rebuild, never as a
+ * standing assumption an application write can lean on — and an explicit
+ * delete is directly testable the way an implicit cascade isn't.
+ *
+ * `recipe_components.component_recipe_id` has NO cascade in the schema at
+ * all (a recipe used as someone else's Requires-component link must not
+ * silently disappear out from under that other recipe) — deleted
+ * explicitly here too, in both directions, per this op's own explicit
+ * "delete everywhere" semantics.
+ *
+ * `recipes.parent_recipe_id` is deliberately NOT cascaded: deleting a
+ * parent must not take its clones down with it (§6.8's lineage). Children
+ * are re-parented to NULL instead — the UPDATE runs before the DELETE, so
+ * no child row is ever left pointing at an id that no longer exists.
+ *
+ * `grocery_item_sources.recipe_id` references `recipes(id)` with no
+ * cascade — cleaned up here so deleting a recipe doesn't leave a dangling
+ * source row behind (the same orphaned-FK-reference class of bug
+ * documented in docs/PROGRESS.md for this table, avoided the same way:
+ * explicit cleanup, not an assumption about cascade). `grocery_items`
+ * itself has no column referencing `recipes` or `meal_plan_entries` at all
+ * (checked against migrations 0001/0003), so it needs no cleanup of its
+ * own — only the source rows that cite the deleted recipe.
+ *
+ * R2 image objects are NOT deleted here. This file only ever touches D1,
+ * and the op log has no R2 binding — the `images` ROWS are gone below, but
+ * their R2 objects are orphaned. Accepted for now; not pretending
+ * otherwise (see workers/api/src/routes/photos.ts for the R2 write path
+ * this op has no access to).
+ */
+const recipeDelete: Handler = async (db, payload) => {
+  const { recipeId } = payload as { recipeId: number }
+  if (!Number.isFinite(recipeId)) throw new Error('recipeId is required')
+  return [
+    db.prepare(`DELETE FROM recipe_ingredients WHERE recipe_id = ?;`).bind(recipeId),
+    db.prepare(`DELETE FROM recipe_steps WHERE recipe_id = ?;`).bind(recipeId),
+    db.prepare(`DELETE FROM recipe_components WHERE recipe_id = ? OR component_recipe_id = ?;`).bind(recipeId, recipeId),
+    db.prepare(`DELETE FROM component_stock WHERE recipe_id = ?;`).bind(recipeId),
+    db.prepare(`DELETE FROM images WHERE recipe_id = ?;`).bind(recipeId),
+    db.prepare(`DELETE FROM meal_plan_entries WHERE recipe_id = ?;`).bind(recipeId),
+    db.prepare(`DELETE FROM grocery_item_sources WHERE recipe_id = ?;`).bind(recipeId),
+    db.prepare(`DELETE FROM breakfast_rotation WHERE recipe_id = ?;`).bind(recipeId),
+    db.prepare(`DELETE FROM breakfast_suggestions WHERE recipe_id = ?;`).bind(recipeId),
+    // Children re-parented to NULL before the recipe itself is deleted —
+    // must run first, or a clone would (briefly, and if FK enforcement is
+    // ever on) point at an id that's already gone.
+    db.prepare(`UPDATE recipes SET parent_recipe_id = NULL WHERE parent_recipe_id = ?;`).bind(recipeId),
+    db.prepare(`DELETE FROM recipes WHERE id = ?;`).bind(recipeId),
+  ]
+}
+
 // ── dispatch ────────────────────────────────────────────────────────────
 
 const HANDLERS: Record<string, Handler> = {
@@ -481,6 +547,7 @@ const HANDLERS: Record<string, Handler> = {
   'recipe.clone': recipeClone,
   'recipe.update': recipeUpdate,
   'recipe.set_hero_image': recipeSetHeroImage,
+  'recipe.delete': recipeDelete,
 }
 
 function isDuplicateOpError(err: unknown): boolean {

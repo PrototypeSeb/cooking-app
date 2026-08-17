@@ -1,11 +1,17 @@
 import { useEffect, useState } from 'react'
 import { fetchRecipes, imageUrl, submitOp, type RecipeSummary, type Slot } from '../lib/api'
+import { useVisualViewport } from '../lib/useVisualViewport'
 
 /** Minimal recipe search for adding a meal into a specific Plan slot. */
 export function RecipePickerSheet({ slot, onClose, onPicked }: { slot: Slot; onClose: () => void; onPicked: () => void }) {
   const [recipes, setRecipes] = useState<RecipeSummary[]>([])
   const [query, setQuery] = useState('')
   const [adding, setAdding] = useState<number | null>(null)
+  // iOS Safari shrinks only the *visual* viewport for the keyboard, never
+  // the layout viewport `fixed` is measured against — without this, the
+  // keyboard covers this sheet's header/search input. See
+  // src/lib/useVisualViewport.ts for the full explanation.
+  const { height: viewportHeight, offsetTop: viewportOffsetTop } = useVisualViewport()
 
   useEffect(() => {
     fetchRecipes().then(setRecipes)
@@ -31,8 +37,14 @@ export function RecipePickerSheet({ slot, onClose, onPicked }: { slot: Slot; onC
   }
 
   return (
-    <div className="fixed inset-0 z-30 flex flex-col justify-end bg-neutral-900/40 sm:items-center sm:justify-center">
-      <div className="flex max-h-[80svh] w-full flex-col rounded-t-2xl bg-neutral-0 sm:max-w-md sm:rounded-2xl">
+    <div
+      className="fixed inset-x-0 z-30 flex flex-col justify-end bg-neutral-900/40 sm:items-center sm:justify-center"
+      style={{ top: viewportOffsetTop, height: viewportHeight }}
+    >
+      <div
+        className="flex w-full flex-col rounded-t-2xl bg-neutral-0 sm:max-w-md sm:rounded-2xl"
+        style={{ maxHeight: viewportHeight * 0.8 }}
+      >
         <div className="flex items-center justify-between border-b border-neutral-200 p-4">
           <h2 className="text-sm font-medium text-neutral-700">Add a recipe</h2>
           <button type="button" onClick={onClose} className="text-sm text-neutral-500 hover:text-neutral-700">

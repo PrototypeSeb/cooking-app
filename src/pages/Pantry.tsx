@@ -34,6 +34,23 @@ const STATUS_LABELS: Record<PantryItem['status'], string> = {
 
 const STATUS_ORDER: PantryItem['status'][] = ['in_stock', 'low', 'out_of_stock']
 
+/**
+ * Real-use finding (screenshot attached): three text pills ("Have it" /
+ * "Running low" / "Out") plus the expand affordance ate nearly the whole
+ * row width, truncating ingredient names to 3–4 characters — a functional
+ * failure in a 389-ingredient library where near-duplicates ("Unsweetened",
+ * "Small") are told apart *by* the truncated part of the name. Replaced
+ * with a fullness metaphor (filled / half / empty) that reads without a
+ * legend, plus a once-per-category column header (below) so the symbols
+ * are decoded once instead of guessed at per row. The status semantics,
+ * STATUS_ORDER, and the submitOp payload are all unchanged.
+ */
+const STATUS_GLYPHS: Record<PantryItem['status'], string> = {
+  in_stock: '●',
+  low: '◐',
+  out_of_stock: '○',
+}
+
 function ItemRow({ item, onChanged }: { item: PantryItem; onChanged: () => void }) {
   const [busy, setBusy] = useState(false)
   const [expanded, setExpanded] = useState(false)
@@ -76,24 +93,53 @@ function ItemRow({ item, onChanged }: { item: PantryItem; onChanged: () => void 
             {expanded ? '−' : '+'}
           </span>
         </button>
-        <div className="flex shrink-0 gap-2">
-          {STATUS_ORDER.map((status) => (
-            <button
-              key={status}
-              type="button"
-              onClick={() => setStatus(status)}
-              aria-pressed={item.status === status}
-              // py-3, not -1, and neutral-600 not -500: this is the screen's
-              // most-repeated interaction (three pills × every row) and
-              // -500 measured ~3.3:1 against the inactive-pill background,
-              // under WCAG AA's 4.5:1.
-              className={`rounded-full px-2 py-3 text-[11px] font-medium ${
-                item.status === status ? 'bg-accent-600 text-white' : 'bg-neutral-100 text-neutral-600 hover:bg-neutral-200'
-              }`}
-            >
-              {STATUS_LABELS[status]}
-            </button>
-          ))}
+        <div className="flex shrink-0 gap-1.5">
+          {/* Symbol-only tri-state control. The 44×44 button box IS the
+              touch target (this is still the screen's most-repeated
+              interaction, three controls × every row) — real box-model
+              sizing, not a pill stretched by text, so it stays constant
+              regardless of label length and never overlaps its neighbors
+              (44px box + 6px gap = zero overlap, so a one-handed mis-tap
+              can't land on the wrong status). The *visible* glyph inside
+              is a small circle, independently sized/colored from the
+              button, which is what actually shrank: previously the whole
+              pill was the visible element; now only a ~24px dot is.
+              Selected state is never color-only: active also gets a
+              ring, bold weight, and a larger dot (28px vs 24px) so it
+              reads correctly in grayscale or bright glare.
+              Contrast, measured against WCAG's formula:
+                inactive dot: neutral-600 (#6c6459) on neutral-100
+                  (#f3f1ec) = 5.16:1 — clears 4.5:1 (this is the same
+                  color pairing the old pills used, already vetted after
+                  a prior bug here: neutral-500 measured ~3.3:1 and
+                  failed; -600 is the fix, kept).
+                active dot: white on accent-600 (#4a6939) = 6.23:1 —
+                  clears 4.5:1 (unchanged from the old pill's active
+                  state). */}
+          {STATUS_ORDER.map((status) => {
+            const active = item.status === status
+            return (
+              <button
+                key={status}
+                type="button"
+                onClick={() => setStatus(status)}
+                aria-pressed={active}
+                aria-label={`${STATUS_LABELS[status]} — ${item.name}`}
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full"
+              >
+                <span
+                  aria-hidden
+                  className={`flex items-center justify-center rounded-full leading-none ${
+                    active
+                      ? 'h-7 w-7 text-sm font-bold text-white ring-2 ring-accent-800 ring-offset-1 ring-offset-neutral-0 bg-accent-600'
+                      : 'h-6 w-6 border border-neutral-300 bg-neutral-100 text-xs font-normal text-neutral-600'
+                  }`}
+                >
+                  {STATUS_GLYPHS[status]}
+                </span>
+              </button>
+            )
+          })}
         </div>
       </div>
 
@@ -115,6 +161,31 @@ function ItemRow({ item, onChanged }: { item: PantryItem; onChanged: () => void 
         </div>
       )}
     </li>
+  )
+}
+
+/**
+ * The user's own fix for the space problem: "basic symbols above the
+ * rightmost columns" — decode the three glyph columns once per category
+ * instead of per row. Mirrors ItemRow's layout (a flexible spacer where
+ * the name sits, then a fixed 44px-per-column group with the same 6px
+ * gap) so the header cells land visually centered over the buttons below.
+ */
+function StatusColumnHeaders() {
+  return (
+    <div className="flex items-center justify-between gap-2 px-1 pb-1">
+      <span className="min-w-0 flex-1" />
+      <div className="flex shrink-0 gap-1.5">
+        {STATUS_ORDER.map((status) => (
+          <span
+            key={status}
+            className="w-11 shrink-0 text-center text-[9px] font-medium leading-tight text-neutral-600"
+          >
+            {STATUS_LABELS[status]}
+          </span>
+        ))}
+      </div>
+    </div>
   )
 }
 
@@ -207,6 +278,7 @@ function CategoryBlock({ category, onChanged }: { category: PantryCategory; onCh
               </button>
             </div>
           )}
+          <StatusColumnHeaders />
           <ul>
             {category.items.map((item) => (
               <ItemRow key={item.ingredientId} item={item} onChanged={onChanged} />

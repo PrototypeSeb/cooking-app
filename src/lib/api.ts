@@ -627,6 +627,12 @@ export type OpType =
   | 'recipe.clone'
   | 'recipe.update'
   | 'recipe.set_hero_image'
+  // Phase 6, from live use: test/draft recipes accumulated in the library
+  // with no front-end way to remove them. This one is a HARD delete —
+  // knowingly overriding CLAUDE.md's "every destructive action is undoable"
+  // convention, confirmed with the user. See the handler's docblock in
+  // workers/api/src/routes/ops.ts before changing it back.
+  | 'recipe.delete'
 
 export async function submitOp(type: OpType, payload: Record<string, unknown>): Promise<boolean> {
   return enqueueOp(type, payload)

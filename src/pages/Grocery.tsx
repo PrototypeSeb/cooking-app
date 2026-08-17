@@ -12,6 +12,7 @@ import {
 import { formatAmount } from '../lib/format'
 import { clusterByName, groupByStoreAndAisle, STORE_ORDER } from '../lib/grocery-groups'
 import { getCachedGroceryList, subscribeCacheChanged } from '../lib/offline/cache'
+import { useVisualViewport } from '../lib/useVisualViewport'
 import { Link } from '../router'
 import { WhySheet } from '../components/WhySheet'
 import { QuickAdd } from '../components/QuickAdd'
@@ -28,6 +29,12 @@ const SHOPPERS = [
 function SubstitutePicker({ onPick, onClose }: { onPick: (ingredient: IngredientSearchResult) => void; onClose: () => void }) {
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<IngredientSearchResult[]>([])
+  // Same iOS keyboard bug the Plan tab's RecipePickerSheet hit, reported
+  // live: this sheet is `fixed` + bottom-anchored with an autofocused input,
+  // so the software keyboard — which shrinks only the VISUAL viewport, never
+  // the layout viewport `fixed` is measured against — covers the very field
+  // being typed into. See useVisualViewport.ts for the full explanation.
+  const { height: viewportHeight, offsetTop: viewportOffsetTop } = useVisualViewport()
 
   useEffect(() => {
     if (query.trim().length < 3) {
@@ -44,8 +51,16 @@ function SubstitutePicker({ onPick, onClose }: { onPick: (ingredient: Ingredient
   }, [query])
 
   return (
-    <div className="fixed inset-0 z-40 flex flex-col justify-end bg-neutral-900/40 sm:items-center sm:justify-center" onClick={onClose}>
-      <div className="flex max-h-[70svh] w-full flex-col rounded-t-2xl bg-neutral-0 sm:max-w-sm sm:rounded-2xl" onClick={(e) => e.stopPropagation()}>
+    <div
+      className="fixed inset-x-0 z-40 flex flex-col justify-end bg-neutral-900/40 sm:items-center sm:justify-center"
+      style={{ top: viewportOffsetTop, height: viewportHeight }}
+      onClick={onClose}
+    >
+      <div
+        className="flex w-full flex-col rounded-t-2xl bg-neutral-0 sm:max-w-sm sm:rounded-2xl"
+        style={{ maxHeight: viewportHeight * 0.7 }}
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="flex items-center justify-between border-b border-neutral-200 p-4">
           <h2 className="text-sm font-medium text-neutral-700">Substituting with…</h2>
           <button type="button" onClick={onClose} className="text-sm text-neutral-500">
@@ -224,6 +239,71 @@ function ItemRow({
   )
 }
 
+/**
+ * Renders `items` as same-name clusters (see `clusterByName`'s header for
+ * why a single-line "Ginger" and a three-line "Bell Pepper" both need to
+ * render correctly from the same loop) into `<li>`s for a parent `<ul>`.
+ * Shared between the aisle groups and the "My Cart" drawer below so the
+ * clustering behaviour — and its regression history — lives in exactly one
+ * place rather than being copy-pasted per section.
+ */
+function ItemCluster({
+  items,
+  shopperId,
+  onChanged,
+  onWhy,
+  onShowIngredient,
+}: {
+  items: GroceryItem[]
+  shopperId: number | null
+  onChanged: () => void
+  onWhy: (item: GroceryItem) => void
+  onShowIngredient: (ingredientId: number | null) => void
+}) {
+  return (
+    <>
+      {clusterByName(items).map((cluster) =>
+        cluster.items.length === 1 ? (
+          <ItemRow
+            key={cluster.items[0].id}
+            item={cluster.items[0]}
+            shopperId={shopperId}
+            onChanged={onChanged}
+            onWhy={() => onWhy(cluster.items[0])}
+          />
+        ) : (
+          // Same ingredient, multiple lines that §5.3 forbids merging
+          // (different units, or one couldn't be parsed at all) — grouped
+          // under one heading so it reads as "Ginger: three amounts"
+          // instead of three unrelated rows that happen to share a name.
+          <li key={`${cluster.name}-${cluster.items[0].id}`} className="py-1.5">
+            {cluster.items[0].ingredientId !== null ? (
+              // The one place on this screen where the name is a label
+              // about the *ingredient*, not about a line — sends straight
+              // to §6.9's detail popup rather than the per-line WhySheet
+              // the individual rows below use.
+              <button
+                type="button"
+                onClick={() => onShowIngredient(cluster.items[0].ingredientId)}
+                className="pt-0.5 pb-1 text-sm font-medium text-neutral-800 hover:underline"
+              >
+                {cluster.name}
+              </button>
+            ) : (
+              <p className="pt-0.5 pb-1 text-sm font-medium text-neutral-800">{cluster.name}</p>
+            )}
+            <ul className="flex flex-col divide-y divide-neutral-100 border-l-2 border-neutral-100 pl-3">
+              {cluster.items.map((item) => (
+                <ItemRow key={item.id} item={item} shopperId={shopperId} onChanged={onChanged} onWhy={() => onWhy(item)} hideName />
+              ))}
+            </ul>
+          </li>
+        ),
+      )}
+    </>
+  )
+}
+
 type RebuildError = 'timeout' | 'failed'
 
 export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
@@ -235,6 +315,7 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [ingredientModalId, setIngredientModalId] = useState<number | null>(null)
   const [quickAddOpen, setQuickAddOpen] = useState(false)
   const [stapleOpen, setStapleOpen] = useState(false)
+  const [cartOpen, setCartOpen] = useState(false)
   const [shopModeStores, setShopModeStores] = useState<Set<string> | null>(null)
   const [shopperId, setShopperId] = useState<number | null>(null)
 
@@ -327,12 +408,40 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
     )
   }
 
+  // Deliberately computed from list.items *unfiltered by resolved status*
+  // (only the store filter narrows it, and even that doesn't apply here —
+  // see below). These chips answer "which stores does today's trip
+  // involve," a fixed fact about the list, not "which stores still have
+  // work left." Dropping a chip the instant its last item gets bought
+  // would shrink this row mid-trip for no real gain — the aisle/cart split
+  // below already tells the shopper what's left — and would make a row
+  // that's meant to stay put jitter while everything under it changes.
   const storesPresent = [...new Set(list.items.map((i) => i.store ?? 'Other'))].sort(
     (a, b) => STORE_ORDER.indexOf(a) - STORE_ORDER.indexOf(b),
   )
-  const visibleItems = shopModeStores === null ? list.items : list.items.filter((i) => shopModeStores.has(i.store ?? 'Other'))
-  const groups = groupByStoreAndAisle(visibleItems)
+  const filteredItems = shopModeStores === null ? list.items : list.items.filter((i) => shopModeStores.has(i.store ?? 'Other'))
+  // Bought/skipped items leave the aisle groups entirely — they live in
+  // "My Cart" below instead. groupByStoreAndAisle only ever creates a
+  // store/aisle entry for items actually passed to it, so filtering to
+  // `needed` first is sufficient on its own to keep an all-resolved aisle
+  // or store from rendering as an empty husk — no separate "is this group
+  // empty" check needed.
+  const neededItems = filteredItems.filter((i) => i.status === 'needed')
+  const groups = groupByStoreAndAisle(neededItems)
   const neededCount = list.items.filter((i) => i.status === 'needed').length
+
+  // Staples were never filtered by shopModeStores before this change, so
+  // resolved staples are pulled into the cart unconditionally (from
+  // list.staples, not filteredItems) to keep that pre-existing behaviour.
+  const neededStaples = list.staples.filter((i) => i.status === 'needed')
+  const resolvedStaples = list.staples.filter((i) => i.status !== 'needed')
+
+  // One "My Cart" drawer for the whole screen — the user explicitly asked
+  // for a single drawer, not one per section. A resolved staple reads the
+  // same to a shopper mid-aisle as any other resolved item: something now
+  // physically in the cart. A second "done" location just for staples
+  // would mean checking two places to see everything that's been bought.
+  const cartItems = [...filteredItems.filter((i) => i.status !== 'needed'), ...resolvedStaples]
 
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-4 pt-4 pb-24 sm:px-6">
@@ -431,6 +540,17 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
         </p>
       )}
 
+      {/* Everything on the list is resolved: no aisle groups, no staples
+          left to check. Without this, the screen between the filter chips
+          and the collapsed cart would just be blank, which reads as broken
+          rather than done (CLAUDE.md: "if a screen needs explaining, it's
+          a bug"). */}
+      {list.items.length > 0 && groups.length === 0 && neededStaples.length === 0 && (
+        <p className="rounded-xl border border-dashed border-neutral-300 p-5 text-center text-sm text-neutral-500">
+          Everything's in My Cart — you're ready to check out.
+        </p>
+      )}
+
       {groups.map((storeGroup) => (
         <section key={storeGroup.store} className="flex flex-col gap-3">
           <h2 className="flex items-center gap-2 text-sm font-medium text-neutral-700">
@@ -445,62 +565,59 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
                   ~2.36:1, under the 3:1 non-text floor. */}
               <p className="pb-1 text-xs font-medium tracking-wide text-neutral-600 uppercase">{aisleGroup.aisle}</p>
               <ul className="divide-y divide-neutral-100">
-                {clusterByName(aisleGroup.items).map((cluster) =>
-                  cluster.items.length === 1 ? (
-                    <ItemRow
-                      key={cluster.items[0].id}
-                      item={cluster.items[0]}
-                      shopperId={shopperId}
-                      onChanged={load}
-                      onWhy={() => setWhyItem(cluster.items[0])}
-                    />
-                  ) : (
-                    // Same ingredient, multiple lines that §5.3 forbids
-                    // merging (different units, or one couldn't be parsed
-                    // at all) — grouped under one heading so it reads as
-                    // "Ginger: three amounts" instead of three unrelated
-                    // rows that happen to share a name.
-                    <li key={`${cluster.name}-${cluster.items[0].id}`} className="py-1.5">
-                      {cluster.items[0].ingredientId !== null ? (
-                        // The one place on this screen where the name is a
-                        // label about the *ingredient*, not about a line —
-                        // sends straight to §6.9's detail popup rather than
-                        // the per-line WhySheet the individual rows below use.
-                        <button
-                          type="button"
-                          onClick={() => setIngredientModalId(cluster.items[0].ingredientId)}
-                          className="pt-0.5 pb-1 text-sm font-medium text-neutral-800 hover:underline"
-                        >
-                          {cluster.name}
-                        </button>
-                      ) : (
-                        <p className="pt-0.5 pb-1 text-sm font-medium text-neutral-800">{cluster.name}</p>
-                      )}
-                      <ul className="flex flex-col divide-y divide-neutral-100 border-l-2 border-neutral-100 pl-3">
-                        {cluster.items.map((item) => (
-                          <ItemRow key={item.id} item={item} shopperId={shopperId} onChanged={load} onWhy={() => setWhyItem(item)} hideName />
-                        ))}
-                      </ul>
-                    </li>
-                  ),
-                )}
+                <ItemCluster
+                  items={aisleGroup.items}
+                  shopperId={shopperId}
+                  onChanged={load}
+                  onWhy={(item) => setWhyItem(item)}
+                  onShowIngredient={(id) => setIngredientModalId(id)}
+                />
               </ul>
             </div>
           ))}
         </section>
       ))}
 
-      {list.staples.length > 0 && (
+      {/* Only still-needed staples render here — a resolved staple moves
+          into "My Cart" below like any other resolved item (see the
+          cartItems comment above for why there's one drawer, not two). */}
+      {neededStaples.length > 0 && (
         <section className="flex flex-col gap-2 rounded-xl border border-neutral-200 p-3">
           <button type="button" onClick={() => setStapleOpen((v) => !v)} className="flex items-center justify-between text-left">
-            <h2 className="text-sm font-medium text-neutral-700">Staples you may be out of ({list.staples.length})</h2>
+            <h2 className="text-sm font-medium text-neutral-700">Staples you may be out of ({neededStaples.length})</h2>
             <span className="text-neutral-400">{stapleOpen ? '−' : '+'}</span>
           </button>
           {stapleOpen && (
             <ul className="divide-y divide-neutral-100">
-              {list.staples.map((item) => (
+              {neededStaples.map((item) => (
                 <ItemRow key={item.id} item={item} shopperId={shopperId} onChanged={load} onWhy={() => setWhyItem(item)} />
               ))}
+            </ul>
+          )}
+        </section>
+      )}
+
+      {/* Collapsed by default, matching the staples disclosure's visual
+          language above rather than inventing a second pattern. Undo
+          inside here calls the same `setStatus('needed')` / onChanged=load
+          path as every other row — the item just re-derives its way back
+          into neededItems/neededStaples on the next render, no special
+          "move it back" logic needed. */}
+      {cartItems.length > 0 && (
+        <section className="flex flex-col gap-2 rounded-xl border border-neutral-200 p-3">
+          <button type="button" onClick={() => setCartOpen((v) => !v)} className="flex items-center justify-between text-left">
+            <h2 className="text-sm font-medium text-neutral-700">My Cart ({cartItems.length})</h2>
+            <span className="text-neutral-400">{cartOpen ? '−' : '+'}</span>
+          </button>
+          {cartOpen && (
+            <ul className="divide-y divide-neutral-100">
+              <ItemCluster
+                items={cartItems}
+                shopperId={shopperId}
+                onChanged={load}
+                onWhy={(item) => setWhyItem(item)}
+                onShowIngredient={(id) => setIngredientModalId(id)}
+              />
             </ul>
           )}
         </section>
