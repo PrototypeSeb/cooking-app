@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { searchIngredients, submitOp, type IngredientSearchResult } from '../lib/api'
+import { useVisualViewport } from '../lib/useVisualViewport'
 
 /**
  * F9 (§6.9) — quick ingredient lookup & add. "Type three characters →
@@ -13,6 +14,9 @@ export function QuickAdd({ onClose, onAdded }: { onClose: () => void; onAdded: (
   const [results, setResults] = useState<IngredientSearchResult[]>([])
   const [adding, setAdding] = useState<number | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  // Same fixed-overlay-under-the-keyboard bug as RecipePickerSheet — see
+  // src/lib/useVisualViewport.ts.
+  const { height: viewportHeight, offsetTop: viewportOffsetTop } = useVisualViewport()
 
   useEffect(() => {
     inputRef.current?.focus()
@@ -42,8 +46,14 @@ export function QuickAdd({ onClose, onAdded }: { onClose: () => void; onAdded: (
   }
 
   return (
-    <div className="fixed inset-0 z-30 flex flex-col justify-end bg-neutral-900/40 sm:items-center sm:justify-center">
-      <div className="flex max-h-[80svh] w-full flex-col rounded-t-2xl bg-neutral-0 sm:max-w-md sm:rounded-2xl">
+    <div
+      className="fixed inset-x-0 z-30 flex flex-col justify-end bg-neutral-900/40 sm:items-center sm:justify-center"
+      style={{ top: viewportOffsetTop, height: viewportHeight }}
+    >
+      <div
+        className="flex w-full flex-col rounded-t-2xl bg-neutral-0 sm:max-w-md sm:rounded-2xl"
+        style={{ maxHeight: viewportHeight * 0.8 }}
+      >
         <div className="flex items-center justify-between border-b border-neutral-200 p-4">
           <h2 className="text-sm font-medium text-neutral-700">Quick add</h2>
           <button type="button" onClick={onClose} className="text-sm text-neutral-500 hover:text-neutral-700">

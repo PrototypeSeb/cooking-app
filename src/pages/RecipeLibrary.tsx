@@ -12,9 +12,9 @@ import {
   type RecipeFilters,
   type SortOption,
 } from '../lib/recipe-filters'
-import { RecipeCard } from '../components/RecipeCard'
+import { RecipeCard, RecipeListRow } from '../components/RecipeCard'
 import { FilterSheet } from '../components/FilterSheet'
-import { SkeletonCard } from '../components/Skeleton'
+import { SkeletonCard, SkeletonRow } from '../components/Skeleton'
 
 const SORT_LABELS: Record<SortOption, string> = {
   recent: 'Recently added',
@@ -44,7 +44,14 @@ function countActiveFilters(f: RecipeFilters): number {
 // shouldn't survive into next Saturday looking like a stale default.
 const FILTERS_STORAGE_KEY = 'cooking-app:recipe-filters'
 const SORT_STORAGE_KEY = 'cooking-app:recipe-sort'
+// Fix 3: dense list mode alongside the existing grid. Same sessionStorage
+// rationale/key family as the two above — a tab-switch shouldn't lose the
+// choice, but it's not a setting worth surviving into next week looking
+// stale.
+const VIEW_STORAGE_KEY = 'cooking-app:recipe-view'
 const SORT_OPTIONS: SortOption[] = ['recent', 'leastCooked', 'mostCooked', 'az']
+
+type ViewMode = 'grid' | 'list'
 
 function loadStoredFilters(): RecipeFilters {
   try {
@@ -63,12 +70,18 @@ function loadStoredSort(): SortOption {
   return (SORT_OPTIONS as string[]).includes(raw ?? '') ? (raw as SortOption) : 'recent'
 }
 
+function loadStoredViewMode(): ViewMode {
+  const raw = sessionStorage.getItem(VIEW_STORAGE_KEY)
+  return raw === 'list' ? 'list' : 'grid'
+}
+
 export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [recipes, setRecipes] = useState<RecipeSummary[] | null>(null)
   const [error, setError] = useState<'offline' | 'other' | false>(false)
   const [slow, setSlow] = useState(false)
   const [filters, setFilters] = useState<RecipeFilters>(loadStoredFilters)
   const [sortBy, setSortBy] = useState<SortOption>(loadStoredSort)
+  const [viewMode, setViewMode] = useState<ViewMode>(loadStoredViewMode)
   const [sheetOpen, setSheetOpen] = useState(false)
 
   function loadRecipes() {
@@ -104,6 +117,14 @@ export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }
       // Same tradeoff as above.
     }
   }, [sortBy])
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(VIEW_STORAGE_KEY, viewMode)
+    } catch {
+      // Same tradeoff as above.
+    }
+  }, [viewMode])
 
   // §8.4a: this read has no cache to fail fast into (fetchRecipes now waits
   // up to SLOW_READ_TIMEOUT_MS, 12s, rather than the old 4s), so a slow-but-
@@ -146,8 +167,30 @@ export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }
           Tailwind's content scanner is regex-based and doesn't know this is
           a comment, so a truncated arbitrary-value-shaped fragment gets
           read as its own class and produces a harmless but noisy invalid
-          CSS build warning.) */}
-      <div className="sticky top-[env(safe-area-inset-top)] z-10 -mx-4 flex flex-col gap-3 bg-neutral-50/95 px-4 pt-2 pb-3 backdrop-blur-sm sm:-mx-6 sm:px-6">
+          CSS build warning.)
+
+          Follow-up real-device finding: sticking the header AT the safe-area
+          boundary (instead of at 0) fixed the header's own position, but it
+          opened a new gap — nothing was painting the band from the true
+          viewport top down to that boundary. Once stuck, that's a
+          `safe-area-inset-top`-tall strip with no background of its own;
+          `body`'s padding-top covers the *unstuck* layout position, but that
+          padding scrolls away with the rest of the document, so scrolled
+          card titles passed straight through the strip and rendered under
+          the status bar / Dynamic Island. Fixed by growing the sticky
+          element's own paint area upward with a `::before` rather than
+          moving `top` again: `position: sticky` is itself a positioned
+          element, so it already establishes the containing block an
+          `absolute` pseudo-element needs — no extra `relative` required.
+          The pseudo sits immediately above the header (`bottom-full`) and
+          is exactly `env(safe-area-inset-top)` tall, so in the stuck state
+          it lines up flush with the viewport's true top edge, and in the
+          unstuck state it just paints an extra sliver inside this
+          container's own `pt-4`, which is already the page background
+          color — no visible seam, no added layout height (it's `absolute`,
+          so it can't push the header down and double-space it). Same
+          background token as the header so the two are indistinguishable. */}
+      <div className="sticky top-[env(safe-area-inset-top)] z-10 -mx-4 flex flex-col gap-3 bg-neutral-50/95 px-4 pt-2 pb-3 backdrop-blur-sm before:absolute before:inset-x-0 before:bottom-full before:h-[env(safe-area-inset-top)] before:bg-neutral-50/95 before:backdrop-blur-sm before:content-[''] sm:-mx-6 sm:px-6">
         {/* §6.8's entry point. Deliberately NOT a sixth tab: five is already
             the limit §7.2 set, and adding a recipe is an errand, not a place
             you live in. */}
@@ -201,6 +244,31 @@ export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }
               </option>
             ))}
           </select>
+          {/* Fix 3: icon-only so it doesn't compete for width with the
+              search input on this already-tight row — the label lives in
+              `aria-label` instead of on-screen text. One button that flips
+              between the two icons (rather than a two-button segmented
+              control) to keep the footprint as small as the Filters
+              button next to it. */}
+          <button
+            type="button"
+            onClick={() => setViewMode(viewMode === 'grid' ? 'list' : 'grid')}
+            aria-label={viewMode === 'grid' ? 'Switch to list view' : 'Switch to grid view'}
+            className="shrink-0 rounded-lg border border-neutral-300 bg-neutral-0 p-3 text-neutral-700 hover:border-neutral-400"
+          >
+            {viewMode === 'grid' ? (
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M2 4h12M2 8h12M2 12h12" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+              </svg>
+            ) : (
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <rect x="2" y="2" width="5" height="5" rx="1" fill="currentColor" />
+                <rect x="9" y="2" width="5" height="5" rx="1" fill="currentColor" />
+                <rect x="2" y="9" width="5" height="5" rx="1" fill="currentColor" />
+                <rect x="9" y="9" width="5" height="5" rx="1" fill="currentColor" />
+              </svg>
+            )}
+          </button>
         </div>
       </div>
 
@@ -232,11 +300,19 @@ export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }
           {slow && (
             <p className="pb-2 text-center text-xs text-neutral-400">Still loading — this can take a moment on a slow connection.</p>
           )}
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5" aria-busy="true" aria-label="Loading recipes">
-            {Array.from({ length: 10 }, (_, i) => (
-              <SkeletonCard key={i} />
-            ))}
-          </div>
+          {viewMode === 'grid' ? (
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5" aria-busy="true" aria-label="Loading recipes">
+              {Array.from({ length: 10 }, (_, i) => (
+                <SkeletonCard key={i} />
+              ))}
+            </div>
+          ) : (
+            <div className="flex flex-col gap-2" aria-busy="true" aria-label="Loading recipes">
+              {Array.from({ length: 10 }, (_, i) => (
+                <SkeletonRow key={i} />
+              ))}
+            </div>
+          )}
         </>
       )}
 
@@ -253,10 +329,18 @@ export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }
         </div>
       )}
 
-      {results.length > 0 && (
+      {results.length > 0 && viewMode === 'grid' && (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
           {results.map((recipe) => (
             <RecipeCard key={recipe.id} recipe={recipe} />
+          ))}
+        </div>
+      )}
+
+      {results.length > 0 && viewMode === 'list' && (
+        <div className="flex flex-col gap-2">
+          {results.map((recipe) => (
+            <RecipeListRow key={recipe.id} recipe={recipe} />
           ))}
         </div>
       )}

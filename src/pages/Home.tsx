@@ -195,11 +195,24 @@ export function Home({ onUnauthorized }: { onUnauthorized: () => void }) {
         </button>
       </section>
 
-      <section className="flex flex-col gap-2">
-        <h2 className="text-sm font-medium text-neutral-700">Freezer &amp; fridge</h2>
-        <FreezerStrip items={plan.freezer} />
-      </section>
+      {/* §6.4 guided pick — the Saturday ritual, and the phase's exit
+          criterion ("Sebastian stops opening Notion to choose meals"), so it
+          gets the primary action rather than sitting among the secondary
+          quick actions above. Moved up above "Freezer & fridge" (and ahead
+          of the per-slot sections below it) per direct user feedback: this
+          button and the week's picked meals must be referenceable at the
+          top of the screen, without scrolling. */}
+      <button
+        type="button"
+        onClick={() => navigate('/pick')}
+        className={`rounded-lg bg-accent-600 px-4 py-3 text-sm font-medium text-white hover:bg-accent-700 ${FOCUS_RING}`}
+      >
+        Pick this week's meals
+      </button>
 
+      {/* Moved up above "Freezer & fridge" alongside the pick button above,
+          same direct feedback: "This Week's Meals" needs to be easy to
+          reference at the very top of the screen. */}
       <section className="flex flex-col gap-3">
         {SLOT_ORDER.map((slot) => {
           const entries = bySlot.get(slot) ?? []
@@ -245,17 +258,13 @@ export function Home({ onUnauthorized }: { onUnauthorized: () => void }) {
         )}
       </section>
 
-      {/* §6.4 guided pick — the Saturday ritual, and the phase's exit
-          criterion ("Sebastian stops opening Notion to choose meals"), so it
-          gets the primary action rather than sitting among the secondary
-          quick actions below. */}
-      <button
-        type="button"
-        onClick={() => navigate('/pick')}
-        className={`rounded-lg bg-accent-600 px-4 py-3 text-sm font-medium text-white hover:bg-accent-700 ${FOCUS_RING}`}
-      >
-        Pick this week's meals
-      </button>
+      {/* Freezer & fridge moved down below the week's picked meals per
+          direct user feedback (see comments above): the plan is what needs
+          to be referenceable without scrolling, not this. */}
+      <section className="flex flex-col gap-2">
+        <h2 className="text-sm font-medium text-neutral-700">Freezer &amp; fridge</h2>
+        <FreezerStrip items={plan.freezer} />
+      </section>
 
       {quickAddOpen && (
         <QuickAdd

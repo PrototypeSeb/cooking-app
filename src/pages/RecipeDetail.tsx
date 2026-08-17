@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { fetchRecipeDetail, imageUrl, OfflineError, submitOp, UnauthorizedError, type RecipeDetail as RecipeDetailType, type RecipeIngredientView } from '../lib/api'
 import { formatAmount, scaleAmount } from '../lib/format'
-import { Link, navigate } from '../router'
+import { canGoBack, Link, navigate } from '../router'
 import { uniqueSlug } from '../lib/slug'
 import { RecipePlaceholderArt } from '../components/RecipePlaceholderArt'
 import { AddToPlanSheet } from '../components/AddToPlanSheet'
@@ -68,6 +68,48 @@ function IngredientLine({
   )
 }
 
+/**
+ * Fix A: prefers real in-app history (`window.history.back()`) so the user
+ * lands back on whichever screen actually opened this recipe — Pick, Plan,
+ * Home, or Library — rather than always landing on the library regardless
+ * of where they came from. Falls back to the library route only when
+ * `canGoBack()` (router.tsx) reports there's no in-app history to return
+ * to: a deep link, a PWA home-screen launch straight into a recipe, or a
+ * plain reload of this page.
+ */
+function handleBack() {
+  if (canGoBack()) window.history.back()
+  else navigate('/recipes')
+}
+
+/**
+ * Floats over the hero image rather than sitting inline below it — the
+ * user's complaint was specifically about needing to get back to Pick/Plan
+ * *before* scrolling past the photo to find any other affordance.
+ * `bg-black/50` + a white icon reads against both a real photo (any
+ * brightness/color) and RecipePlaceholderArt's light neutral-100 card — an
+ * outline-only button would wash out against the placeholder's pale
+ * background. `h-11 w-11` (44px) matches the tap-target floor this
+ * codebase already converged on elsewhere (see the servings +/- buttons
+ * below, PlanEntryCard's kebab). `lg:hidden`: at the `lg:` breakpoint
+ * App.tsx already renders the library beside the detail pane in a two-pane
+ * layout, so a back control here would be redundant chrome.
+ */
+function BackButton() {
+  return (
+    <button
+      type="button"
+      onClick={handleBack}
+      aria-label="Back"
+      className="absolute top-3 left-3 z-10 flex h-11 w-11 items-center justify-center rounded-full bg-black/50 text-white backdrop-blur-sm hover:bg-black/60 lg:hidden"
+    >
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className="h-5 w-5" aria-hidden="true">
+        <path d="M15 18l-6-6 6-6" />
+      </svg>
+    </button>
+  )
+}
+
 function NoRecipeYet({ ingredients }: { ingredients: RecipeIngredientView[] }) {
   return (
     <div className="rounded-xl border border-dashed border-neutral-300 bg-neutral-50 p-5">
@@ -100,6 +142,28 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
   const [cookModeOpen, setCookModeOpen] = useState(false)
   const [ingredientModalId, setIngredientModalId] = useState<number | null>(null)
   const [imageFailed, setImageFailed] = useState(false)
+  const [confirmingDelete, setConfirmingDelete] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
+
+  /**
+   * Fix B: hard delete, with an explicit, informed override of CLAUDE.md's
+   * "every destructive action is undoable" convention — see the
+   * `recipe.delete` handler in workers/api/src/routes/ops.ts for the full
+   * record of that decision. Requires `confirmingDelete` first (an in-page
+   * panel below, not `window.confirm` or a typed-text challenge), and goes
+   * through the ordinary op log like every other mutation on this page —
+   * same idempotency, same offline-queue behavior as `handleClone` above.
+   */
+  async function handleDelete() {
+    if (!recipe) return
+    setDeleting(true)
+    setDeleteError(null)
+    const ok = await submitOp('recipe.delete', { recipeId: recipe.id })
+    setDeleting(false)
+    if (ok) navigate('/recipes')
+    else setDeleteError("Couldn't delete that recipe.")
+  }
 
   /**
    * §6.8's clone & vary. Goes through the ordinary op log like every other
@@ -181,7 +245,10 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
     // slow connection, where this state shows far more often and longer.
     return (
       <div className="mx-auto w-full max-w-2xl pb-24" aria-busy="true" aria-label="Loading recipe">
-        <SkeletonBlock className="aspect-4/3 w-full sm:rounded-b-2xl" />
+        <div className="relative">
+          <BackButton />
+          <SkeletonBlock className="aspect-4/3 w-full sm:rounded-b-2xl" />
+        </div>
         <div className="flex flex-col gap-4 px-4 pt-5 sm:px-6">
           <SkeletonText className="h-7 w-3/4" />
           <SkeletonText className="w-1/3" />
@@ -210,7 +277,8 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
 
   return (
     <article className="mx-auto w-full max-w-2xl pb-24">
-      <div className="aspect-4/3 w-full overflow-hidden bg-neutral-100 sm:rounded-b-2xl">
+      <div className="relative aspect-4/3 w-full overflow-hidden bg-neutral-100 sm:rounded-b-2xl">
+        <BackButton />
         {recipe.heroImageKey && !imageFailed ? (
           <img
             // §8.4a: this box tops out at `max-w-2xl` (672px) even on
@@ -411,6 +479,58 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
             )}
           </>
         )}
+
+        {/* Fix B: deliberately last on the page and visually subordinate
+            (no border/background until opened) — a destructive errand, not
+            a peer of Add to plan / Cook / Clone above, where a mis-tap
+            would be far more likely and far more costly. */}
+        <section className="border-t border-neutral-100 pt-4">
+          {confirmingDelete ? (
+            <div className="flex flex-col gap-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-900">
+              {/* Says the grocery-list part out loud rather than letting it
+                  surprise the shopper: `grocery_items` has no recipe column
+                  (migration 0003), so deleting a recipe removes its
+                  `grocery_item_sources` rows but leaves any already-generated
+                  line on the current list until the next "Rebuild from plan".
+                  Self-healing, but not invisible — so it gets said. */}
+              <p>
+                Permanently delete "{recipe.title}"? This can't be undone, and it will also be removed from any meal
+                plan it's currently in. Anything it already put on the grocery list stays there until you rebuild.
+              </p>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setConfirmingDelete(false)}
+                  className="rounded-md px-3 py-3 text-sm font-medium text-neutral-600 hover:bg-neutral-100"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={deleting}
+                  onClick={handleDelete}
+                  className="rounded-md bg-red-600 px-3 py-3 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50"
+                >
+                  {deleting ? 'Deleting…' : 'Delete recipe'}
+                </button>
+              </div>
+              {deleteError && <p className="text-red-700">{deleteError}</p>}
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setConfirmingDelete(true)}
+              // neutral-600, not -400: -400 on this background measures
+              // ~2.5:1, under WCAG AA's 4.5:1 — the same token fixed across
+              // Home/Grocery/Pantry/RecipeDetail in the critique pass.
+              // Subordinate to the primary actions by placement and weight,
+              // not by being too faint to read.
+              className="inline-flex min-h-11 items-center text-sm text-neutral-600 hover:text-red-600"
+            >
+              Delete recipe
+            </button>
+          )}
+        </section>
       </div>
 
       {cookModeOpen && <CookMode title={recipe.title} steps={recipe.steps} onClose={() => setCookModeOpen(false)} />}

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { buildShortlist, type ShortlistRequest } from './shortlist'
+import type { DietaryRule, RuleIngredient } from '../grocery/rules'
+import { buildShortlist, MAX_DINNERS_PER_CUISINE, type ShortlistRequest } from './shortlist'
 import { DEFAULT_INPUTS, type Candidate } from './types'
 
 const NOW = new Date('2026-08-07T12:00:00Z')
@@ -22,6 +23,10 @@ function candidate(over: Partial<Candidate> = {}): Candidate {
     requiredComponents: [],
     ...over,
   }
+}
+
+function ingredient(id: number, containsAllergens: string[] = []): RuleIngredient {
+  return { id, containsAllergens }
 }
 
 function request(over: Partial<ShortlistRequest> = {}): ShortlistRequest {
@@ -208,6 +213,271 @@ describe('surprise me (§6.4 — "pure randomizer, no inputs")', () => {
     const result = buildShortlist(
       request({ candidates, inputs: { ...DEFAULT_INPUTS, dinners: 2, lunches: 0, batchPrep: 0 }, surprise: true }),
     )
+    expect(result.cards.map((c) => c.candidate.recipeId)).toEqual([2])
+  })
+})
+
+describe('cuisine cap (Change 1 — max dinners per cuisine)', () => {
+  /**
+   * 12 Greek dinners + 20 more spread across 4 other cuisines (5 each), all
+   * otherwise identical. The cap (3) applies per cuisine, so with only 2
+   * cuisines in the pool a 9-dinner request could never be filled without
+   * relaxing it (max 3+3=6) — that's a different scenario, covered by its
+   * own test below. This library has enough cuisine diversity that a
+   * 9-dinner ask can be filled while respecting the cap for every cuisine,
+   * which is what most of these tests want to isolate.
+   */
+  function cuisineLibrary(): Candidate[] {
+    const fillerCuisines = ['American', 'Mexican', 'Italian', 'Thai']
+    return [
+      ...Array.from({ length: 12 }, (_, i) => candidate({ recipeId: i + 1, cuisine: 'Greek' })),
+      ...fillerCuisines.flatMap((cuisine, ci) =>
+        Array.from({ length: 5 }, (_, i) => candidate({ recipeId: 100 + ci * 10 + i, cuisine })),
+      ),
+    ]
+  }
+
+  it('caps a single-cuisine chip at MAX_DINNERS_PER_CUISINE instead of returning nine of one cuisine (the reported bug)', () => {
+    const result = buildShortlist(
+      request({
+        candidates: cuisineLibrary(),
+        inputs: { ...DEFAULT_INPUTS, dinners: 9, lunches: 0, batchPrep: 0, cuisines: ['Greek'] },
+      }),
+    )
+    expect(result.cards).toHaveLength(9)
+    expect(result.shortfalls).toEqual([])
+    const greek = result.cards.filter((c) => c.candidate.cuisine === 'Greek')
+    expect(greek.length).toBeLessThanOrEqual(MAX_DINNERS_PER_CUISINE)
+  })
+
+  it('applies even with no cuisine chip selected at all', () => {
+    const result = buildShortlist(request({ candidates: cuisineLibrary(), inputs: { ...DEFAULT_INPUTS, dinners: 9, lunches: 0, batchPrep: 0 } }))
+    const greek = result.cards.filter((c) => c.candidate.cuisine === 'Greek')
+    expect(greek.length).toBeLessThanOrEqual(MAX_DINNERS_PER_CUISINE)
+  })
+
+  it('does not apply to lunches', () => {
+    const candidates = Array.from({ length: 6 }, (_, i) => candidate({ recipeId: i + 1, cuisine: 'Greek', mealType: 'Main' }))
+    const result = buildShortlist(
+      request({ candidates, inputs: { ...DEFAULT_INPUTS, dinners: 0, lunches: 5, batchPrep: 0 } }),
+    )
+    expect(result.cards.filter((c) => c.slot === 'lunch')).toHaveLength(5)
+    expect(result.cards.every((c) => c.candidate.cuisine === 'Greek')).toBe(true)
+  })
+
+  it('does not apply to batch prep', () => {
+    const candidates = Array.from({ length: 6 }, (_, i) =>
+      candidate({ recipeId: i + 1, cuisine: 'Greek', isComponent: true }),
+    )
+    const result = buildShortlist(
+      request({ candidates, inputs: { ...DEFAULT_INPUTS, dinners: 0, lunches: 0, batchPrep: 5 } }),
+    )
+    expect(result.cards.filter((c) => c.slot === 'batch_prep')).toHaveLength(5)
+    expect(result.cards.every((c) => c.candidate.cuisine === 'Greek')).toBe(true)
+  })
+
+  it('exempts cuisine: null candidates from the cap', () => {
+    const candidates = Array.from({ length: 10 }, (_, i) => candidate({ recipeId: i + 1, cuisine: null }))
+    const result = buildShortlist(
+      request({ candidates, inputs: { ...DEFAULT_INPUTS, dinners: 5, lunches: 0, batchPrep: 0 } }),
+    )
+    expect(result.cards).toHaveLength(5)
+    expect(result.shortfalls).toEqual([])
+  })
+
+  it('preserves every locked card even when locks alone exceed the cap', () => {
+    const candidates = cuisineLibrary()
+    const locked = [1, 2, 3, 4].map((recipeId) => ({ slot: 'dinner' as const, recipeId }))
+    const result = buildShortlist(
+      request({ candidates, inputs: { ...DEFAULT_INPUTS, dinners: 4, lunches: 0, batchPrep: 0 }, locked }),
+    )
+    const lockedCards = result.cards.filter((c) => c.locked)
+    expect(lockedCards).toHaveLength(4)
+    expect(lockedCards.map((c) => c.candidate.recipeId).sort()).toEqual([1, 2, 3, 4])
+    expect(lockedCards.every((c) => c.candidate.cuisine === 'Greek')).toBe(true)
+  })
+
+  it('relaxes the cap as a last resort rather than reporting a shortfall when the pool cannot fill the slot otherwise', () => {
+    // Only one cuisine exists in the whole pool — the cap alone would allow
+    // just 3 of 5 requested dinners; relaxation must still fill all 5.
+    const candidates = Array.from({ length: 5 }, (_, i) => candidate({ recipeId: i + 1, cuisine: 'Greek' }))
+    const result = buildShortlist(
+      request({ candidates, inputs: { ...DEFAULT_INPUTS, dinners: 5, lunches: 0, batchPrep: 0 } }),
+    )
+    expect(result.cards).toHaveLength(5)
+    expect(result.shortfalls).toEqual([])
+  })
+
+  it('caps within the effort-mix tiered path too, not only the backfill path', () => {
+    // 12 Greek + 20 more spread across 4 other cuisines, alternating effort
+    // tiers so both `low` and `project` tiers are cuisine-mixed and there's
+    // enough non-Greek headroom under the cap to fill 9 dinners.
+    const fillerCuisines = ['American', 'Mexican', 'Italian', 'Thai']
+    const candidates = [
+      ...Array.from({ length: 12 }, (_, i) =>
+        candidate({ recipeId: i + 1, cuisine: 'Greek', cookTimeMinutes: i % 2 === 0 ? 25 : 150 }),
+      ),
+      ...fillerCuisines.flatMap((cuisine, ci) =>
+        Array.from({ length: 5 }, (_, i) =>
+          candidate({ recipeId: 100 + ci * 10 + i, cuisine, cookTimeMinutes: i % 2 === 0 ? 25 : 150 }),
+        ),
+      ),
+    ]
+    const result = buildShortlist(
+      request({
+        candidates,
+        inputs: { ...DEFAULT_INPUTS, dinners: 9, lunches: 0, batchPrep: 0, cuisines: ['Greek'], effortMix: { low: 3, project: 3 } },
+      }),
+    )
+    expect(result.cards).toHaveLength(9)
+    const greek = result.cards.filter((c) => c.candidate.cuisine === 'Greek')
+    expect(greek.length).toBeLessThanOrEqual(MAX_DINNERS_PER_CUISINE)
+  })
+})
+
+describe('ingredient crossover (Change 2)', () => {
+  it('prefers the candidate sharing more ingredients with an already-picked card, all else equal', () => {
+    const anchor = candidate({
+      recipeId: 1,
+      cuisine: 'French', // guarantees this is picked first (cuisineMatch dwarfs staleness ties)
+      ingredients: [ingredient(1), ingredient(2)],
+    })
+    const overlapping = candidate({
+      recipeId: 2,
+      cuisine: null,
+      ingredients: [ingredient(1), ingredient(2)], // shares both with anchor
+    })
+    const disjoint = candidate({
+      recipeId: 3,
+      cuisine: null,
+      ingredients: [ingredient(3)], // shares nothing with anchor
+    })
+
+    const result = buildShortlist(
+      request({
+        candidates: [anchor, overlapping, disjoint],
+        inputs: { ...DEFAULT_INPUTS, dinners: 2, lunches: 0, batchPrep: 0, cuisines: ['French'] },
+      }),
+    )
+
+    const ids = result.cards.map((c) => c.candidate.recipeId)
+    expect(ids).toContain(1)
+    expect(ids).toContain(2)
+    expect(ids).not.toContain(3)
+  })
+
+  it('seeds the basket from locked cards, and carries it across slots', () => {
+    // Locked dinner establishes the basket; two lunch candidates tie on
+    // everything else, but only one overlaps the locked dinner's ingredients.
+    const lockedDinner = candidate({ recipeId: 1, ingredients: [ingredient(10), ingredient(11)] })
+    const overlappingLunch = candidate({
+      recipeId: 2,
+      mealType: 'Main',
+      cuisine: null,
+      ingredients: [ingredient(10), ingredient(11)],
+    })
+    const disjointLunch = candidate({ recipeId: 3, mealType: 'Main', cuisine: null, ingredients: [ingredient(99)] })
+
+    const result = buildShortlist(
+      request({
+        candidates: [lockedDinner, overlappingLunch, disjointLunch],
+        inputs: { ...DEFAULT_INPUTS, dinners: 1, lunches: 1, batchPrep: 0 },
+        locked: [{ slot: 'dinner', recipeId: 1 }],
+      }),
+    )
+
+    const lunchCard = result.cards.find((c) => c.slot === 'lunch')
+    expect(lunchCard?.candidate.recipeId).toBe(2)
+  })
+
+  it('is skipped entirely in surprise mode', () => {
+    // With crossover active this would be heavily skewed toward whichever
+    // candidate is picked first; surprise-me must stay a uniform draw.
+    const anchor = candidate({ recipeId: 1, ingredients: [ingredient(1), ingredient(2)] })
+    const overlapping = candidate({ recipeId: 2, ingredients: [ingredient(1), ingredient(2)] })
+    const disjoint = candidate({ recipeId: 3, ingredients: [ingredient(9)] })
+
+    const seen = new Set<number>()
+    for (let seed = 0; seed < 30; seed++) {
+      const result = buildShortlist(
+        request({
+          candidates: [anchor, overlapping, disjoint],
+          inputs: { ...DEFAULT_INPUTS, dinners: 1, lunches: 0, batchPrep: 0 },
+          seed,
+          surprise: true,
+        }),
+      )
+      seen.add(result.cards[0].candidate.recipeId)
+    }
+    // A uniform draw over 3 candidates across 30 seeds should surface more
+    // than just the anchor + its one overlapping twin.
+    expect(seen.size).toBeGreaterThan(1)
+  })
+})
+
+describe('determinism (same seed → same shortlist)', () => {
+  it('produces an identical shortlist across two calls with cap and crossover both active', () => {
+    const candidates = [
+      ...Array.from({ length: 12 }, (_, i) =>
+        candidate({ recipeId: i + 1, cuisine: 'Greek', ingredients: [ingredient(i), ingredient(i + 1)] }),
+      ),
+      ...Array.from({ length: 8 }, (_, i) => candidate({ recipeId: 100 + i, cuisine: 'American' })),
+    ]
+    const req = request({
+      candidates,
+      inputs: { ...DEFAULT_INPUTS, dinners: 9, lunches: 0, batchPrep: 0, cuisines: ['Greek'] },
+      seed: 42,
+    })
+
+    const a = buildShortlist(req)
+    const b = buildShortlist(req)
+    expect(a.cards.map((c) => ({ recipeId: c.candidate.recipeId, score: c.score }))).toEqual(
+      b.cards.map((c) => ({ recipeId: c.candidate.recipeId, score: c.score })),
+    )
+  })
+})
+
+describe('D6 hard rules still filter before scoring (regression)', () => {
+  it('never lets the cuisine cap relaxation or the crossover bonus promote a never_recommend candidate', () => {
+    const rules: DietaryRule[] = [{ ruleType: 'never_recommend', ingredientId: null, scope: 'peanuts' }]
+
+    // `banned` has every incentive to win: it matches the selected cuisine
+    // chip (the largest weight) AND shares ingredients with the locked
+    // card (the crossover bonus) — and it is peanut-tagged.
+    const banned = candidate({
+      recipeId: 1,
+      cuisine: 'Thai',
+      ingredients: [ingredient(1), ingredient(2), ingredient(50, ['peanuts'])],
+    })
+    const lockedDinner = candidate({ recipeId: 2, cuisine: 'Thai', ingredients: [ingredient(1), ingredient(2)] })
+    const fallback = candidate({ recipeId: 3, cuisine: null, ingredients: [] })
+
+    const result = buildShortlist(
+      request({
+        candidates: [banned, lockedDinner, fallback],
+        inputs: { ...DEFAULT_INPUTS, dinners: 2, lunches: 0, batchPrep: 0, cuisines: ['Thai'] },
+        locked: [{ slot: 'dinner', recipeId: 2 }],
+        rules,
+      }),
+    )
+
+    expect(result.cards.map((c) => c.candidate.recipeId)).not.toContain(1)
+    expect(result.cards.map((c) => c.candidate.recipeId)).toEqual(expect.arrayContaining([2, 3]))
+  })
+
+  it('still restricts a solo_lunch_only ingredient to lunch even with the cap and crossover active', () => {
+    const rules: DietaryRule[] = [{ ruleType: 'solo_lunch_only', ingredientId: 42, scope: null }]
+    const porkDinner = candidate({ recipeId: 1, cuisine: null, ingredients: [ingredient(42)] })
+    const fallback = candidate({ recipeId: 2, cuisine: null, ingredients: [] })
+
+    const result = buildShortlist(
+      request({
+        candidates: [porkDinner, fallback],
+        inputs: { ...DEFAULT_INPUTS, dinners: 1, lunches: 0, batchPrep: 0 },
+        rules,
+      }),
+    )
+
     expect(result.cards.map((c) => c.candidate.recipeId)).toEqual([2])
   })
 })
