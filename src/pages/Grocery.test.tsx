@@ -249,3 +249,152 @@ describe('Grocery — "My Cart" drawer', () => {
     await waitFor(() => expect(screen.getAllByText('Ginger').length).toBeGreaterThanOrEqual(2))
   })
 })
+
+describe('Grocery — collapsible store sections (By Store view)', () => {
+  afterEach(() => {
+    sessionStorage.clear()
+  })
+
+  it('collapsing a store hides its items but keeps the header, now showing the still-needed count', async () => {
+    const base = makeList().items[0]
+    const list = makeList({
+      items: [
+        { ...base, id: 1, name: 'Bacon', store: 'Food Lion', aisle: 'Meat', status: 'needed' },
+        { ...base, id: 2, name: 'Chips', store: 'Aldi', aisle: 'Middle Aisles', status: 'needed' },
+      ],
+    })
+    vi.spyOn(api, 'fetchGroceryList').mockResolvedValue(list)
+
+    render(<Grocery onUnauthorized={vi.fn()} />)
+    expect(await screen.findByText('Bacon')).toBeInTheDocument()
+    expect(screen.getByText('Chips')).toBeInTheDocument()
+
+    const foodLionHeader = screen.getByRole('button', { name: 'Collapse Food Lion' })
+    fireEvent.click(foodLionHeader)
+
+    // Its item is gone, but the header itself — and the other store's
+    // section — are still on screen.
+    expect(screen.queryByText('Bacon')).not.toBeInTheDocument()
+    expect(screen.getByText('Chips')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Expand Food Lion, 1 needed' })).toBeInTheDocument()
+  })
+
+  it('persists the collapsed set across a remount via sessionStorage', async () => {
+    const base = makeList().items[0]
+    const list = makeList({
+      items: [{ ...base, id: 1, name: 'Bacon', store: 'Food Lion', aisle: 'Meat', status: 'needed' }],
+    })
+    vi.spyOn(api, 'fetchGroceryList').mockResolvedValue(list)
+
+    const { unmount } = render(<Grocery onUnauthorized={vi.fn()} />)
+    expect(await screen.findByText('Bacon')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse Food Lion' }))
+    expect(screen.queryByText('Bacon')).not.toBeInTheDocument()
+    unmount()
+
+    render(<Grocery onUnauthorized={vi.fn()} />)
+    await screen.findByRole('button', { name: 'Expand Food Lion, 1 needed' })
+    // Still collapsed after remount — Bacon never reappears.
+    expect(screen.queryByText('Bacon')).not.toBeInTheDocument()
+  })
+})
+
+describe('Grocery — By Section view', () => {
+  afterEach(() => {
+    sessionStorage.clear()
+  })
+
+  it('switching to By Section groups by aisle across stores, with no store headers, and shows each item\'s usual store', async () => {
+    const base = makeList().items[0]
+    const list = makeList({
+      items: [
+        { ...base, id: 1, name: 'Bacon', store: 'Food Lion', aisle: 'Meat', status: 'needed' },
+        { ...base, id: 2, name: 'Chorizo', store: 'Aldi', aisle: 'Meat', status: 'needed' },
+      ],
+    })
+    vi.spyOn(api, 'fetchGroceryList').mockResolvedValue(list)
+
+    render(<Grocery onUnauthorized={vi.fn()} />)
+    await screen.findByText('Bacon')
+
+    fireEvent.click(screen.getByRole('button', { name: 'By Section' }))
+
+    // One "Meat" aisle heading covering both stores' items — no separate
+    // "Food Lion" / "Aldi" store headers anywhere on screen.
+    expect(await screen.findByRole('heading', { name: 'Meat' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Food Lion' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Aldi' })).not.toBeInTheDocument()
+    expect(screen.getByText('Bacon')).toBeInTheDocument()
+    expect(screen.getByText('Chorizo')).toBeInTheDocument()
+    // Each item still shows which store it's normally from, as a quiet
+    // secondary label, even though the aisle group ignores store.
+    expect(screen.getByText(/usually Food Lion/)).toBeInTheDocument()
+    expect(screen.getByText(/usually Aldi/)).toBeInTheDocument()
+  })
+
+  it('collapsing an aisle in By Section mode hides its items and shows the needed count', async () => {
+    const base = makeList().items[0]
+    const list = makeList({
+      items: [{ ...base, id: 1, name: 'Bacon', store: 'Food Lion', aisle: 'Meat', status: 'needed' }],
+    })
+    vi.spyOn(api, 'fetchGroceryList').mockResolvedValue(list)
+
+    render(<Grocery onUnauthorized={vi.fn()} />)
+    await screen.findByText('Bacon')
+    fireEvent.click(screen.getByRole('button', { name: 'By Section' }))
+    await screen.findByRole('heading', { name: 'Meat' })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse Meat' }))
+
+    expect(screen.queryByText('Bacon')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Expand Meat, 1 needed' })).toBeInTheDocument()
+  })
+
+  it('the My Cart drawer still partitions resolved items correctly in By Section mode', async () => {
+    const base = makeList().items[0]
+    const list = makeList({
+      items: [
+        { ...base, id: 1, name: 'Bacon', store: 'Food Lion', aisle: 'Meat', status: 'needed' },
+        { ...base, id: 2, name: 'Eggs', store: 'Aldi', aisle: 'Dairy', status: 'bought' },
+      ],
+    })
+    vi.spyOn(api, 'fetchGroceryList').mockResolvedValue(list)
+
+    render(<Grocery onUnauthorized={vi.fn()} />)
+    await screen.findByText('Bacon')
+    fireEvent.click(screen.getByRole('button', { name: 'By Section' }))
+    await screen.findByRole('heading', { name: 'Meat' })
+
+    // Resolved item is in the drawer, not in an aisle group.
+    expect(screen.queryByText('Eggs')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /My Cart \(1\)/ })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /My Cart \(1\)/ }))
+    expect(await screen.findByText('Eggs')).toBeInTheDocument()
+    // Still-needed Bacon stays in its aisle group, unaffected.
+    expect(screen.getByText('Bacon')).toBeInTheDocument()
+  })
+
+  it('clusters a same-name item across two different stores into one heading in By Section mode', async () => {
+    const base = makeList().items[0]
+    const list = makeList({
+      items: [
+        { ...base, id: 1, name: 'Butter', store: 'Food Lion', aisle: 'Dairy', amountTotal: 1, unit: 'cup', status: 'needed' },
+        { ...base, id: 2, name: 'Butter', store: 'Aldi', aisle: 'Dairy', amountTotal: 2, unit: 'tbsp', status: 'needed' },
+      ],
+    })
+    vi.spyOn(api, 'fetchGroceryList').mockResolvedValue(list)
+
+    render(<Grocery onUnauthorized={vi.fn()} />)
+    // In By Store (default) view, Food Lion's and Aldi's Butter render as
+    // two separate, unclustered rows — wait for both before switching.
+    await waitFor(() => expect(screen.getAllByText('Butter')).toHaveLength(2))
+    fireEvent.click(screen.getByRole('button', { name: 'By Section' }))
+
+    // One clustered "Butter" heading, not two disconnected rows — same
+    // clustering guarantee as the By Store view, now spanning stores.
+    await waitFor(() => expect(screen.getAllByText('Butter')).toHaveLength(1))
+    expect(screen.getByText(/usually Food Lion/)).toBeInTheDocument()
+    expect(screen.getByText(/usually Aldi/)).toBeInTheDocument()
+  })
+})

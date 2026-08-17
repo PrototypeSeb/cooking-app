@@ -48,5 +48,15 @@ export default defineConfig({
     environment: 'jsdom',
     globals: true,
     setupFiles: './src/test-setup.ts',
+    // `.claude/worktrees/` holds detached-HEAD git worktrees from earlier
+    // agent sessions. They are gitignored (.git/info/exclude), so they never
+    // reach a commit — but vitest's default excludes only cover
+    // node_modules/dist, so it was collecting a STALE SECOND COPY of many
+    // test files from old commits and counting them in the totals. Those
+    // copies pass against their own old code, which makes the inflated
+    // number look harmless while actually reporting on code that is not
+    // what is about to ship. Excluded so the suite only ever describes the
+    // working tree.
+    exclude: ['**/node_modules/**', '**/dist/**', '**/.claude/worktrees/**'],
   },
 })

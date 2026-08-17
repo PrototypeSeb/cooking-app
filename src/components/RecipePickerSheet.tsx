@@ -6,7 +6,12 @@ import { useVisualViewport } from '../lib/useVisualViewport'
 export function RecipePickerSheet({ slot, onClose, onPicked }: { slot: Slot; onClose: () => void; onPicked: () => void }) {
   const [recipes, setRecipes] = useState<RecipeSummary[]>([])
   const [query, setQuery] = useState('')
-  const [adding, setAdding] = useState<number | null>(null)
+  const [addingId, setAddingId] = useState<number | null>(null)
+  // Recipe ids added this session. Keyed by recipe id (not list position) so
+  // a row that scrolls out of `results` — because the query changed and it
+  // no longer matches, then a later query brings it back — is still shown
+  // checked. A plain "last added id" wouldn't survive that round trip.
+  const [addedIds, setAddedIds] = useState<Set<number>>(new Set())
   // iOS Safari shrinks only the *visual* viewport for the keyboard, never
   // the layout viewport `fixed` is measured against — without this, the
   // keyboard covers this sheet's header/search input. See
@@ -29,11 +34,31 @@ export function RecipePickerSheet({ slot, onClose, onPicked }: { slot: Slot; onC
     .slice(0, 12)
   const results = q.length === 0 ? recent : recipes.filter((r) => !r.isComponent && r.title.toLowerCase().includes(q)).slice(0, 30)
 
-  async function handlePick(recipe: RecipeSummary) {
-    setAdding(recipe.id)
+  // Multi-add (direct user feedback): tapping a row adds that recipe and
+  // leaves the sheet open — search text intact — so the next recipe can be
+  // found and added without re-opening the sheet from "+ dinner" each time.
+  async function handleAdd(recipe: RecipeSummary) {
+    if (addedIds.has(recipe.id) || addingId !== null) return
+    setAddingId(recipe.id)
     const ok = await submitOp('plan.add_entry', { recipeId: recipe.id, slot, assignedDate: null })
-    setAdding(null)
-    if (ok) onPicked()
+    setAddingId(null)
+    if (ok) setAddedIds((prev) => new Set(prev).add(recipe.id))
+    // `ok` here only means "queued" (see api.ts's submitOp contract) — never
+    // "server confirmed", and it never carries the new entry's id back. That
+    // is exactly why the checkbox below is one-way: without a real entry id
+    // there is nothing safe to submit `plan.remove_entry` for, and guessing
+    // would risk deleting the wrong plan entry. See the row rendering below.
+  }
+
+  // "Close" while nothing was added (matches the pre-existing contract:
+  // dismiss with no change). Once at least one recipe was added, dismissing
+  // means "I'm done adding" — call `onPicked`, whose existing contract in
+  // Plan.tsx is "close the sheet and reload the plan". `onPicked` is
+  // intentionally never called per-add (that was the old one-add-and-close
+  // behavior); it fires exactly once, on dismissal, iff addedIds is non-empty.
+  function handleDismiss() {
+    if (addedIds.size > 0) onPicked()
+    else onClose()
   }
 
   return (
@@ -47,8 +72,8 @@ export function RecipePickerSheet({ slot, onClose, onPicked }: { slot: Slot; onC
       >
         <div className="flex items-center justify-between border-b border-neutral-200 p-4">
           <h2 className="text-sm font-medium text-neutral-700">Add a recipe</h2>
-          <button type="button" onClick={onClose} className="text-sm text-neutral-500 hover:text-neutral-700">
-            Close
+          <button type="button" onClick={handleDismiss} className="text-sm font-medium text-accent-600 hover:text-accent-700">
+            {addedIds.size > 0 ? `Done (${addedIds.size} added)` : 'Close'}
           </button>
         </div>
         <div className="p-4">
@@ -69,21 +94,59 @@ export function RecipePickerSheet({ slot, onClose, onPicked }: { slot: Slot; onC
             <p className="px-2 py-4 text-center text-sm text-neutral-400">Start typing to search.</p>
           )}
           {q.length > 0 && results.length === 0 && <p className="px-2 py-4 text-center text-sm text-neutral-500">No matches.</p>}
-          {results.map((recipe) => (
-            <button
-              key={recipe.id}
-              type="button"
-              disabled={adding !== null}
-              onClick={() => handlePick(recipe)}
-              className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left hover:bg-neutral-50 disabled:opacity-50"
-            >
-              <div className="h-10 w-10 shrink-0 overflow-hidden rounded-md bg-neutral-100">
-                {recipe.heroImageKey && <img src={imageUrl(recipe.heroImageKey, 'thumb')} alt="" className="h-full w-full object-cover" />}
+          {results.map((recipe) => {
+            const added = addedIds.has(recipe.id)
+            const busy = addingId === recipe.id
+            const disabled = added || addingId !== null
+            return (
+              // The whole row is the checkbox — not just a small square next
+              // to it — because this is a rapid-add flow: after the redesign
+              // above (checking a row keeps the sheet open) the row gets
+              // tapped many times per visit, and a narrow hit target would
+              // turn "tap the next result" into "hunt for the checkbox". A
+              // real `role="checkbox"` (not a bare styled div) with
+              // `aria-checked` and the recipe title as its accessible name
+              // keeps this a genuine checkbox for assistive tech even though
+              // it's one element, not an <input> + label pair.
+              <div
+                key={recipe.id}
+                role="checkbox"
+                aria-checked={added}
+                aria-label={recipe.title}
+                aria-disabled={disabled || undefined}
+                tabIndex={0}
+                onClick={() => handleAdd(recipe)}
+                onKeyDown={(e) => {
+                  if (e.key === ' ' || e.key === 'Enter') {
+                    e.preventDefault()
+                    handleAdd(recipe)
+                  }
+                }}
+                className={`flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-accent-400 ${
+                  disabled ? 'cursor-default' : 'cursor-pointer hover:bg-neutral-50'
+                } ${busy ? 'opacity-50' : ''}`}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`flex h-5 w-5 shrink-0 items-center justify-center rounded border-2 ${
+                    added ? 'border-accent-600 bg-accent-600 text-white' : 'border-neutral-300 bg-neutral-0'
+                  }`}
+                >
+                  {added && (
+                    <svg viewBox="0 0 16 16" className="h-3 w-3" fill="none" stroke="currentColor" strokeWidth="2.5">
+                      <path d="M3 8.5L6.5 12L13 4.5" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                  )}
+                </span>
+                <div className="h-10 w-10 shrink-0 overflow-hidden rounded-md bg-neutral-100">
+                  {recipe.heroImageKey && <img src={imageUrl(recipe.heroImageKey, 'thumb')} alt="" className="h-full w-full object-cover" />}
+                </div>
+                <span className="min-w-0 flex-1 truncate text-sm text-neutral-800">{recipe.title}</span>
+                {busy && <span className="shrink-0 text-xs text-neutral-400">Adding…</span>}
+                {added && !busy && <span className="shrink-0 text-xs font-medium text-accent-600">Added</span>}
               </div>
-              <span className="min-w-0 flex-1 truncate text-sm text-neutral-800">{recipe.title}</span>
-              {adding === recipe.id && <span className="shrink-0 text-xs text-neutral-400">Adding…</span>}
-            </button>
-          ))}
+            )
+          })}
         </div>
       </div>
     </div>

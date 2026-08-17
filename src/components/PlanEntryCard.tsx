@@ -57,6 +57,7 @@ export function PlanEntryCard({
   weekDates,
   draggable = false,
   onRemoved,
+  showDayChip = true,
 }: {
   entry: PlanEntry
   onChanged: () => void
@@ -68,6 +69,12 @@ export function PlanEntryCard({
   /** Called after a successful remove so the parent can offer Undo — the
    * row itself is about to unmount, so it can't hold that state itself. */
   onRemoved?: (removed: RemovedPlanEntry) => void
+  /** Default true so Home (which groups by slot, not by assignment, and has
+   * no section of its own already saying the day) is unchanged. Plan's own
+   * DropSections pass false: whether a row sits in the "Unassigned" pool or
+   * under a "Tue" day heading, the section label already says exactly what
+   * the chip would repeat — see Plan.tsx's DropSection call sites. */
+  showDayChip?: boolean
 }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [movePickerOpen, setMovePickerOpen] = useState(false)
@@ -131,11 +138,19 @@ export function PlanEntryCard({
         <button
           type="button"
           aria-label={`Drag to move ${entry.recipeTitle}`}
-          className="flex h-11 w-11 shrink-0 cursor-grab touch-none items-center justify-center rounded-md text-neutral-300 hover:bg-neutral-50 hover:text-neutral-500 active:cursor-grabbing"
+          // Height stays the full 44px (the surrounding row is 44px+ tall
+          // and a drag affordance benefits from vertical reach); only the
+          // width is trimmed — the complaint was horizontal crowding on a
+          // one-column phone layout, not the target's height.
+          // text-neutral-500, not -300: -300 on neutral-0 measures ~1.6:1;
+          // -500 on neutral-0 measures ~3.7:1, clearing WCAG 1.4.11's 3:1
+          // non-text-contrast floor for a graphical/icon control (the
+          // aria-label, not this glyph, carries the accessible name).
+          className="flex h-11 w-7 shrink-0 cursor-grab touch-none items-center justify-center rounded-md text-neutral-500 hover:bg-neutral-50 hover:text-neutral-700 active:cursor-grabbing"
           {...listeners}
           {...attributes}
         >
-          <span aria-hidden className="text-base leading-none">
+          <span aria-hidden className="text-xs leading-none">
             ⠿
           </span>
         </button>
@@ -152,16 +167,18 @@ export function PlanEntryCard({
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-medium text-neutral-800">{entry.recipeTitle}</p>
           <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-neutral-500">
-            <span
-              className={`rounded-full px-1.5 py-0.5 font-medium ${
-                // neutral-600, not -500: -500 on neutral-100 measures ~3.3:1,
-                // under WCAG AA's 4.5:1 — this is the exact signal telling a
-                // user a meal still needs a day, not decorative.
-                entry.assignedDate ? 'bg-accent-100 text-accent-700' : 'bg-neutral-100 text-neutral-600'
-              }`}
-            >
-              {dayChipLabel(entry.assignedDate)}
-            </span>
+            {showDayChip && (
+              <span
+                className={`rounded-full px-1.5 py-0.5 font-medium ${
+                  // neutral-600, not -500: -500 on neutral-100 measures ~3.3:1,
+                  // under WCAG AA's 4.5:1 — this is the exact signal telling a
+                  // user a meal still needs a day, not decorative.
+                  entry.assignedDate ? 'bg-accent-100 text-accent-700' : 'bg-neutral-100 text-neutral-600'
+                }`}
+              >
+                {dayChipLabel(entry.assignedDate)}
+              </span>
+            )}
             {showSlot && <span>{SLOT_LABELS[entry.slot]}</span>}
             {entry.status === 'cooked' && <span className="text-accent-600">✓ cooked</span>}
           </div>

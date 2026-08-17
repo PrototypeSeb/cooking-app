@@ -2581,7 +2581,18 @@ defaults — do not "correct" them back:
 
 ### Verification — read this before trusting the above
 
-Full suite green: **3693 tests across 227 files**, plus a clean
+Full suite green — but **the count reported at the time (3693 tests across
+227 files) was wrong, inflated roughly 4.5x**, and the corrected figure is
+**811 tests across 51 files**. Cause, found during the Phase 7 pass: four
+detached-HEAD git worktrees under `.claude/worktrees/` left over from
+earlier agent sessions. They are gitignored so they never reach a commit,
+but `vite.config.ts` had no vitest `exclude` for them, so the runner was
+collecting a stale second copy of many test files from old commits. Those
+copies passed against their own old code, which is what made the inflated
+number look unremarkable. Everything really did pass both before and after
+— no Phase 6 conclusion changes — but the number overstated coverage, and
+it is also baked into commit `883db60`'s message, which cannot now be
+corrected. Fixed in Phase 7 by adding an explicit vitest `exclude`. Plus a clean
 `npm run build` and no new lint warnings. Every fix got new colocated
 test coverage, including a direct assertion of the reported Keep/Swap
 symptom and the nine-Greek-dinners symptom.
@@ -2625,3 +2636,159 @@ on Sebastian's phone.
   `only-export-components` warnings on `router.tsx`/`CookMode.tsx`
   (`canGoBack` adds a fourth of the same kind to `router.tsx` — an
   existing architectural tradeoff in that file, not a new problem).
+
+---
+
+## Phase 7 — second field-report pass, quick wins (2026-08-17)
+
+Six of seven issues from Sebastian's review of the Phase 6 patch. The
+seventh (in-app ingredient cleanup) is deliberately held for its own pass —
+see "Held for Phase 8" below. He chose that split when asked.
+
+### What shipped
+
+- **Recipes header controls (item 1)** — the grid/list toggle added in
+  Phase 6 squeezed the search field to near-nothing. Sort and Filters are
+  now 44px icon-only buttons (two-arrow sort glyph, funnel glyph), search
+  takes the remaining width. The sort control is still a **real native
+  `<select>`**, absolutely positioned at `opacity-0` over the icon, so iOS
+  keeps its OS picker and keyboard/screen-reader behaviour for free. Losing
+  the visible sort value cost something real, so it is bought back two
+  ways: the `aria-label` carries the current value ("Sort: Recently added"),
+  and an accent dot marks any non-default sort — otherwise "why is my
+  library in a weird order" becomes unanswerable.
+- **Pick session survives navigation (item 2)** — `Pick` is a lazy route
+  component, so navigating away unmounted it and every `useState` reset;
+  tapping a recipe to look at it and coming back wiped an in-progress
+  shortlist. Now persisted to `sessionStorage` under one versioned key
+  (`cooking-app:pick-session:v1`), cleared on `accept()` (those meals are
+  in the plan; restoring the shortlist would invite double-adding) and on
+  Start over / Surprise me. `busy`/`error`/`offline` are deliberately NOT
+  persisted — a restored session must never come back stuck on "Thinking…".
+  - **A real race was found and fixed while testing this:** clearing the
+    key inside the Start-over handler raced the persist effect. React
+    batches the handler's other `setState` calls into the same commit, the
+    effect reruns on that commit, and it rewrites storage with the still-
+    stale `result` — silently undoing the clear. Fixed with a
+    skip-next-write ref, documented inline. Worth knowing before anyone
+    "simplifies" that ref away.
+- **Multi-add from Plan's "+ Dinner" (item 3)** — rows in
+  `RecipePickerSheet` are now `role="checkbox"` and adding no longer closes
+  the sheet, so several meals can be added in one visit. The dismiss button
+  becomes "Done (N added)".
+  - **Known limitation, deliberate:** checking is **one-way**. `submitOp`
+    returns `Promise<boolean>` meaning "queued", not "server confirmed",
+    and never returns the created `meal_plan_entries` id — so there is no
+    id it could safely hand to `plan.remove_entry`. Un-checking was built
+    as a no-op with the row reading "Added" rather than guessing an id and
+    risking deleting an unrelated plan entry. Removing a mistaken add is
+    still one tap from the Plan screen. Making this reversible means
+    teaching the op layer to return created ids; that is a real change to
+    the offline-queue contract, not a tweak.
+- **Plan card density (item 4)** — the redundant day chip is gone from
+  both the unassigned pool AND the seven per-day columns (a card under the
+  "Tue" heading was printing "Tue" again). Driven by a `showDayChip` prop
+  defaulting to `true`, so **Home is unchanged** — Home has no unassigned
+  pool and groups by slot, so "Unassigned" there is genuinely informative.
+  The drag handle went from 44x44 to 28px wide with full height kept, and
+  its glyph from `neutral-300` (~1.6:1 — effectively invisible, which is
+  why nobody noticed it was decorative-weight) to `neutral-500` (~3.7:1,
+  clearing WCAG 1.4.11's 3:1 floor for a graphical control).
+- **Collapsible stores + By Store / By Section (items 5 and 7)** — store
+  sections collapse, with the needed count on the collapsed header so a
+  collapsed store is not opaque, persisted in `sessionStorage`. A new
+  `groupByAisle` in `grocery-groups.ts` powers a By Section view that
+  ignores store boundaries entirely (his reason: buying a Food Lion item at
+  Aldi because he is already there), with each row keeping a quiet "usually
+  Food Lion" caption. Collapsing works in both views.
+  - The collapse buttons carry explicit `aria-label`s ("Collapse Food
+    Lion") because the "Shopping today" filter chips render the same store
+    name as their own button text — without distinct accessible names,
+    neither a screen reader nor a test can tell "filter to Food Lion" from
+    "collapse Food Lion".
+  - Same-name items from different stores **do** cluster together in
+    Section view: store was never part of `clusterByName`'s identity, only
+    a grouping key that Section view demotes to a caption.
+
+### A reporting error corrected this pass — read this
+
+**The test counts reported during Phase 6 were inflated roughly 4.5x.**
+Four detached-HEAD git worktrees under `.claude/worktrees/`, left from
+earlier agent sessions, were being collected by vitest: they are gitignored
+(so they never reach a commit) but `vite.config.ts` carried no vitest
+`exclude`, and the runner counted a stale second copy of many test files
+from old commits. Those copies pass against their own old code, which is
+exactly why an inflated total looked unremarkable rather than suspicious.
+
+- Reported at the time: 3693 tests / 227 files. **Actual: 811 / 51.**
+- Nothing about Phase 6's conclusions changes — every test genuinely
+  passed, before and after. What was wrong was the *stated coverage*.
+- The wrong figure is baked into commit `883db60`'s message and cannot be
+  corrected there; the Phase 6 entry above now carries the correction.
+- Fixed properly: `vite.config.ts` now sets an explicit vitest `exclude`
+  covering `**/.claude/worktrees/**`, so the suite only ever describes the
+  working tree.
+- **The worktrees themselves were left in place, not deleted.** They are
+  not this session's to remove — one carries its own branch
+  (`claude/stoic-nobel-f5cec4`) and may hold unfinished work. If they are
+  genuinely dead, `git worktree remove` is the cleanup, and it should be a
+  deliberate decision rather than a side effect of a test-config fix.
+
+### Verification
+
+**811 tests across 51 files, all passing**, clean `npm run build`, no new
+lint warnings. Every change carries new colocated coverage.
+
+**Still no live browser verification, and this is now a standing
+constraint rather than a one-off.** The local-dev auth bypass that previous
+sessions used is blocked by the permission classifier (see the Phase 6
+entry, and the superseded `design-critique-auth-bypass-workflow` memory).
+Do not keep re-attempting it. Anything genuinely visual or device-specific
+has to go to Sebastian for a real-device pass; say so plainly rather than
+implying it was seen.
+
+### Held for Phase 8 — in-app ingredient cleanup (his item 6)
+
+Scoped and agreed but NOT built this pass. The investigation that shaped
+it is the important part:
+
+**"Chinese Chives or scallions" is not a bad ingredient record — it is not
+an ingredient at all.** Queried against the live remote D1: there are
+**261 `recipe_ingredients` rows with `ingredient_id IS NULL`, across 151
+distinct `display_text` values** — raw importer text like `warm water`,
+`Thinly sliced scallions`, `cornstarch mixed with 1 tablespoon water`,
+`Reserved water`. They flow to the grocery list as name-only lines with no
+store and no aisle, which is also the real answer to his "any remaining
+useful items are unsorted": an unmatched line has nothing to sort *by*.
+(For contrast, `Chives` id 21 and `Green Onion` id 343 are both real,
+separate ingredient rows — that one is a genuine merge.)
+
+So the agreed build has two distinct jobs, not one:
+
+1. **Link unmatched text to an existing ingredient** (151 items) — the
+   bulk of the pain. Reuse `import/match.ts`'s fuzzy matcher to *suggest* a
+   target; nothing auto-applies (his choice).
+2. **Merge one real ingredient record into another**, repointing every
+   reference and preserving recipe amounts.
+
+Decided with him: a dedicated cleanup screen off Settings queuing all 151,
+**plus** merge/store/aisle editing inline in the existing ingredient popup;
+suggested-match-with-confirm rather than auto-apply; and a never-buy flag
+covering both real ingredients and unmatched text lines, which also hides
+those ingredients from the Pantry screen.
+
+**Three hazards to handle carefully when building it:**
+- **Allergen safety is a D6 hard-rule concern.** If a source ingredient
+  carries allergens the target lacks, a naive merge silently drops that
+  fact and could defeat "no peanuts, ever". The merge must union
+  `contains_allergens` and repoint `household_rules` onto the target.
+- **`pantry_state.ingredient_id` is a PRIMARY KEY**, so merging two
+  ingredients that both have pantry rows is a genuine conflict, not a
+  simple UPDATE. Decide which row wins and drop the other.
+- `ingredients.substitutes` is a JSON array of ingredient ids — merging
+  has to rewrite those arrays and dedupe, and the merged-away name is worth
+  adding to the target's `aliases` so future imports match it.
+
+The never-buy flag needs **migration 0008 plus `npm run db:migrate:remote`
+at deploy time** — the first schema change since 0007, and easy to forget
+because no other recent work has needed one.

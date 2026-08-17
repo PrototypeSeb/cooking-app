@@ -66,6 +66,13 @@ function DropSection({
             draggable
             weekDates={weekDates}
             onRemoved={onRemoved}
+            // Every DropSection here — the pool and each of the 7 day
+            // columns — already labels itself with exactly what the day
+            // chip would repeat ("Unassigned", "Tue", …), so the chip is
+            // dropped for all of them. The "✓ cooked" marker and slot
+            // label are independent flags inside PlanEntryCard and keep
+            // rendering unchanged.
+            showDayChip={false}
           />
         ))}
         {removed.map((r) => (

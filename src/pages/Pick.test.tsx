@@ -1,8 +1,11 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Pick } from './Pick'
 import * as api from '../lib/api'
 import type { PickCard, PickOptions, PickResult } from '../lib/api'
+
+// Must match PICK_SESSION_STORAGE_KEY in Pick.tsx.
+const PICK_SESSION_KEY = 'cooking-app:pick-session:v1'
 
 function card(overrides: Partial<PickCard> = {}): PickCard {
   return {
@@ -35,6 +38,10 @@ const cardB = card({ recipeId: 2, slug: 'card-b', title: 'Card B' })
 const cardC = card({ recipeId: 3, slug: 'card-c', title: 'Card C' })
 const cardD = card({ recipeId: 4, slug: 'card-d', title: 'Card D' })
 const cardE = card({ recipeId: 5, slug: 'card-e', title: 'Card E' })
+
+beforeEach(() => {
+  sessionStorage.clear()
+})
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -161,5 +168,101 @@ describe('Pick — Keep vs. reroll pin are separate concerns', () => {
     expect(
       Array.from(cardARow!.querySelectorAll('button')).some((b) => b.textContent === 'Swap'),
     ).toBe(false)
+  })
+})
+
+describe('Pick — session persistence across unmount/remount', () => {
+  it('restores the shortlist and a Kept card after unmount/remount', async () => {
+    vi.spyOn(api, 'fetchPickOptions').mockResolvedValue(makeOptions())
+    const requestPick = vi.spyOn(api, 'requestPick').mockResolvedValueOnce(makeResult([cardA, cardB]))
+
+    const { unmount } = render(<Pick onUnauthorized={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Show me options' }))
+    expect(await screen.findByText('Card A')).toBeInTheDocument()
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Keep' })[0]) // Card A
+    expect(screen.getByRole('button', { name: 'Kept' })).toBeInTheDocument()
+
+    const callsBeforeRemount = requestPick.mock.calls.length
+
+    unmount()
+
+    // Simulate the round trip through Recipe Detail and back: a fresh
+    // mount, options refetched (per spec — not persisted), no new
+    // requestPick call expected — the shortlist comes back from storage.
+    vi.spyOn(api, 'fetchPickOptions').mockResolvedValue(makeOptions())
+    render(<Pick onUnauthorized={vi.fn()} />)
+
+    expect(await screen.findByText('Card A')).toBeInTheDocument()
+    expect(screen.getByText('Card B')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Kept' })).toBeInTheDocument()
+    expect(requestPick.mock.calls.length).toBe(callsBeforeRemount)
+  })
+
+  it('a restored session does not come back stuck busy', async () => {
+    vi.spyOn(api, 'fetchPickOptions').mockResolvedValue(makeOptions())
+    vi.spyOn(api, 'requestPick').mockResolvedValueOnce(makeResult([cardA]))
+
+    const { unmount } = render(<Pick onUnauthorized={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Show me options' }))
+    await screen.findByText('Card A')
+    unmount()
+
+    vi.spyOn(api, 'fetchPickOptions').mockResolvedValue(makeOptions())
+    render(<Pick onUnauthorized={vi.fn()} />)
+
+    await screen.findByText('Card A')
+    expect(screen.getByRole('button', { name: 'Start over' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Thinking…' })).not.toBeInTheDocument()
+  })
+
+  it('accept() clears the persisted session', async () => {
+    vi.spyOn(api, 'fetchPickOptions').mockResolvedValue(makeOptions())
+    vi.spyOn(api, 'requestPick').mockResolvedValueOnce(makeResult([cardA]))
+    vi.spyOn(api, 'submitOp').mockResolvedValue({} as never)
+
+    const { unmount } = render(<Pick onUnauthorized={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Show me options' }))
+    await screen.findByText('Card A')
+
+    fireEvent.click(screen.getByRole('button', { name: /Add \d+ to this week/ }))
+    await waitFor(() => expect(api.submitOp).toHaveBeenCalled())
+    expect(sessionStorage.getItem(PICK_SESSION_KEY)).toBeNull()
+
+    unmount()
+
+    vi.spyOn(api, 'fetchPickOptions').mockResolvedValue(makeOptions())
+    render(<Pick onUnauthorized={vi.fn()} />)
+
+    await screen.findByRole('button', { name: 'Show me options' })
+    expect(screen.queryByText('Card A')).not.toBeInTheDocument()
+  })
+
+  it('"Start over" clears the persisted session before the new request lands', async () => {
+    vi.spyOn(api, 'fetchPickOptions').mockResolvedValue(makeOptions())
+    const requestPick = vi.spyOn(api, 'requestPick').mockResolvedValueOnce(makeResult([cardA]))
+
+    render(<Pick onUnauthorized={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Show me options' }))
+    await screen.findByText('Card A')
+    expect(sessionStorage.getItem(PICK_SESSION_KEY)).not.toBeNull()
+
+    requestPick.mockResolvedValueOnce(makeResult([cardB]))
+    fireEvent.click(screen.getByRole('button', { name: 'Start over' }))
+
+    // Cleared synchronously in the click handler, before the new
+    // requestPick call resolves and re-persists the fresh session.
+    expect(sessionStorage.getItem(PICK_SESSION_KEY)).toBeNull()
+
+    await screen.findByText('Card B')
+  })
+
+  it('falls back to defaults when the stored session is corrupt', async () => {
+    sessionStorage.setItem(PICK_SESSION_KEY, '{not valid json')
+    vi.spyOn(api, 'fetchPickOptions').mockResolvedValue(makeOptions())
+
+    expect(() => render(<Pick onUnauthorized={vi.fn()} />)).not.toThrow()
+    expect(await screen.findByRole('button', { name: 'Show me options' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Kept' })).not.toBeInTheDocument()
   })
 })

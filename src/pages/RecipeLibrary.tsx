@@ -212,38 +212,83 @@ export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }
             onChange={(e) => setFilters({ ...filters, query: e.target.value })}
             className="min-w-0 flex-1 rounded-lg border border-neutral-300 bg-neutral-0 px-3 py-3 text-sm text-neutral-800 outline-none focus:border-accent-500 focus:ring-2 focus:ring-accent-200"
           />
+          {/* Icon-only (design-critique follow-up, 2026-08-17): the view
+              toggle that landed an hour before this shrank the search input
+              to near-nothing, so "Filters" text goes away and the funnel
+              glyph (three stacked lines, each shorter than the last) takes
+              its place. The count badge is the only on-screen signal that
+              filters are active now that the word "Filters" is gone, so it
+              survives unchanged. Fixed 44×44 box (not px-3/py-3 sized to a
+              text baseline) so the icon-only target still clears the 44px
+              tap-target floor. Icon color is text-neutral-700 on
+              neutral-0 — the same pairing already used for this button
+              and the view toggle next to it, measured previously at
+              ~8.5:1, well over WCAG AA's 4.5:1. */}
           <button
             type="button"
             onClick={() => setSheetOpen(true)}
-            className="relative shrink-0 rounded-lg border border-neutral-300 bg-neutral-0 px-3 py-3 text-sm font-medium text-neutral-700 hover:border-neutral-400"
+            aria-label="Filters"
+            className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-neutral-300 bg-neutral-0 text-neutral-700 hover:border-neutral-400"
           >
-            Filters
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M2 4h12M4 8h8M6 12h4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+            </svg>
             {countActiveFilters(filters) > 0 && (
               <span className="absolute -top-1.5 -right-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-accent-600 text-[10px] text-white">
                 {countActiveFilters(filters)}
               </span>
             )}
           </button>
-          {/* Real bug: a bare `shrink-0` <select> never yields width to its
-              flex siblings — native selects size to their content's
-              intrinsic width by default, and the longest option here
-              ("Least recently cooked") is wide enough that it squeezed the
-              search input down to a single visible character. A capped
-              width lets the closed control truncate (the open dropdown
-              still shows every option in full) while actually participating
-              in the flex layout instead of opting out of it. */}
-          <select
-            value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as SortOption)}
-            aria-label="Sort recipes"
-            className="w-28 shrink-0 truncate rounded-lg border border-neutral-300 bg-neutral-0 px-2 py-3 text-sm text-neutral-700 sm:w-40"
-          >
-            {(Object.keys(SORT_LABELS) as SortOption[]).map((opt) => (
-              <option key={opt} value={opt}>
-                {SORT_LABELS[opt]}
-              </option>
-            ))}
-          </select>
+          {/* Icon-only sort control, same follow-up. The old bug (comment
+              this replaces): a bare `shrink-0` <select> never yields width
+              to its flex siblings — native selects size to their content's
+              intrinsic width, and "Least recently cooked" was wide enough
+              to squeeze the search input to one visible character. That bug
+              can't come back here even though the <select> itself is still
+              a real, fully-functional native control (kept per spec so iOS
+              gets the OS picker, not a hand-rolled menu) — it's absolutely
+              positioned with `inset-0` inside a fixed 44×44 wrapper, so its
+              box comes from the wrapper, never from its own option text.
+              The select sits on top (for hit-testing/the native picker) but
+              is `opacity-0`; the glyph + indicator dot painted in the div
+              underneath show through since there's nothing opaque above
+              them. aria-label carries the live sort value ("Sort: Recently
+              added", etc.) since it's no longer visible as text — that's
+              the actual accessible name a screen reader announces, the
+              visual glyph is aria-hidden. The small accent-600 dot is the
+              visual equivalent of the Filters badge: it only appears when
+              sortBy isn't the 'recent' default, so "why is my library in a
+              weird order" stays answerable without reading text. accent-600
+              against the neutral-0 button background measures ~6.2:1
+              (same token pairing already vetted elsewhere in this codebase
+              as white-on-accent-600 at 6.23:1) — clears the 3:1 floor for
+              non-text UI components. */}
+          <div className="relative h-11 w-11 shrink-0">
+            <div
+              aria-hidden="true"
+              className="pointer-events-none flex h-11 w-11 items-center justify-center rounded-lg border border-neutral-300 bg-neutral-0 text-neutral-700"
+            >
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+                <path d="M4.5 2v10.5M4.5 2L2 4.5M4.5 2L7 4.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                <path d="M11.5 14V3.5M11.5 14L9 11.5M11.5 14L14 11.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </div>
+            {sortBy !== 'recent' && (
+              <span aria-hidden="true" className="pointer-events-none absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full bg-accent-600" />
+            )}
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as SortOption)}
+              aria-label={`Sort: ${SORT_LABELS[sortBy]}`}
+              className="absolute inset-0 h-11 w-11 cursor-pointer opacity-0"
+            >
+              {(Object.keys(SORT_LABELS) as SortOption[]).map((opt) => (
+                <option key={opt} value={opt}>
+                  {SORT_LABELS[opt]}
+                </option>
+              ))}
+            </select>
+          </div>
           {/* Fix 3: icon-only so it doesn't compete for width with the
               search input on this already-tight row — the label lives in
               `aria-label` instead of on-screen text. One button that flips
