@@ -36,6 +36,10 @@ describe('parsePath', () => {
     expect(parsePath('/grocery')).toEqual({ name: 'grocery' })
   })
 
+  it('parses the cleanup path', () => {
+    expect(parsePath('/cleanup')).toEqual({ name: 'cleanup' })
+  })
+
   it('falls back to home for the home path itself', () => {
     expect(parsePath('/home')).toEqual({ name: 'home' })
   })

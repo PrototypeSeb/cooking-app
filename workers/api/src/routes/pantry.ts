@@ -73,9 +73,21 @@ export async function getPantry(db: D1Database, now = new Date()): Promise<Respo
   const [rows, componentStock, settings] = await Promise.all([
     db
       .prepare(
+        // Phase 8 (migration 0008) — `never_purchase = 1` is an explicit
+        // household decision that this ingredient is not something they
+        // ever shop for; it hides the row from Pantry entirely, same as it
+        // already hides the row from grocery generation
+        // (grocery/generate.ts's isNeverPurchased). This is a product
+        // decision, not an inference: a never-buy ingredient (e.g. one
+        // that's always on hand, or a mislinked master row someone flagged
+        // to stop seeing) has no useful "in stock / out of stock" state to
+        // track here. This filter also changes the per-category counts
+        // below — that's correct, not a side effect to work around: a
+        // hidden row must not be counted toward "12 out of stock" either.
         `SELECT p.ingredient_id, i.name, i.ingredient_type, p.status, p.last_purchased_at, p.last_audited_at,
                 p.manual_override, i.sourcing_type, i.usage_frequency, i.default_store
            FROM pantry_state p JOIN ingredients i ON i.id = p.ingredient_id
+          WHERE i.never_purchase = 0
           ORDER BY i.ingredient_type, i.name;`,
       )
       .all<PantryRow>(),

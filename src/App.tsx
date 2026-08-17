@@ -25,6 +25,9 @@ const Pick = lazy(() => import('./pages/Pick').then((m) => ({ default: m.Pick })
 const Pantry = lazy(() => import('./pages/Pantry').then((m) => ({ default: m.Pantry })))
 const Settings = lazy(() => import('./pages/Settings').then((m) => ({ default: m.Settings })))
 const AddRecipe = lazy(() => import('./pages/AddRecipe').then((m) => ({ default: m.AddRecipe })))
+// Phase 8: reached from Settings, not the tab bar — not a daily surface,
+// so it stays lazy like every other secondary screen here.
+const IngredientCleanup = lazy(() => import('./pages/IngredientCleanup').then((m) => ({ default: m.IngredientCleanup })))
 
 type AuthState = 'checking' | 'authenticated' | 'unauthenticated'
 
@@ -61,6 +64,7 @@ function AppRoutes({ onUnauthorized }: { onUnauthorized: () => void }) {
   if (route.name === 'pantry') return <Pantry onUnauthorized={onUnauthorized} />
   if (route.name === 'settings') return <Settings onUnauthorized={onUnauthorized} />
   if (route.name === 'add') return <AddRecipe onUnauthorized={onUnauthorized} />
+  if (route.name === 'cleanup') return <IngredientCleanup onUnauthorized={onUnauthorized} />
   return <Home onUnauthorized={onUnauthorized} />
 }
 

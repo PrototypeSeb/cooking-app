@@ -49,6 +49,10 @@ const baseRow = {
   substitutes: '[]',
   pantry_status: 'in_stock',
   last_purchased_at: '2026-07-20T00:00:00.000Z',
+  // Phase 8 (migration 0008). Unlike sourcing_type/manual_override, this one
+  // is deliberately exposed — the ingredient popup owns its toggle. See
+  // getIngredientDetail's docblock for why that distinction holds.
+  never_purchase: 0,
 }
 
 describe('getIngredientDetail', () => {
@@ -69,6 +73,7 @@ describe('getIngredientDetail', () => {
       usageFrequency: 'Weekly',
       cookingRoles: ['Wet Flavoring'],
       containsAllergens: [],
+      neverPurchase: false,
       pantry: { status: 'in_stock', lastPurchasedAt: '2026-07-20T00:00:00.000Z' },
       substitutes: [],
       usedIn: { count: 0, recipes: [] },

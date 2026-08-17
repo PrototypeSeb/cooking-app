@@ -25,6 +25,8 @@ const baseInput = (over: Partial<GenerateInput>): GenerateInput => ({
   componentInStock: new Set(),
   ingredientMeta: new Map(),
   pantry: new Map(),
+  neverPurchaseIngredients: new Set(),
+  neverPurchaseTexts: new Set(),
   ...over,
 })
 
@@ -214,6 +216,76 @@ describe('buildGroceryLines', () => {
     expect(lines).toHaveLength(2)
     expect(lines).toContainEqual(expect.objectContaining({ ingredientId: 10, source: 'from_meal' }))
     expect(lines).toContainEqual(expect.objectContaining({ ingredientId: 20, source: 'staple' }))
+  })
+})
+
+/**
+ * Phase 8 (migration 0008) — explicit "never buy this" flags, checked in
+ * both directions: an ingredient-id flag AND a display-text flag suppress
+ * a line, but an ordinary unmatched line that ISN'T flagged must keep
+ * appearing — CLAUDE.md's "a grocery item is never dropped because its
+ * quantity failed to parse" rule, which this new filter must never widen
+ * into. See generate.ts's isNeverPurchased doc comment for the full
+ * reasoning on why these two rules read as similar but are opposite.
+ */
+describe('never-purchase filtering (Phase 8)', () => {
+  it('drops a never-purchase INGREDIENT contributed by a planned meal', () => {
+    const rows: RecipeIngredientRow[] = [{ recipeId: 1, ingredientId: 10, displayText: null, amount: 1, unit: 'cup' }]
+    const input = baseInput({
+      entries: [{ recipeId: 1, assignedDate: null }],
+      recipeIngredientsByRecipe: new Map([[1, rows]]),
+      ingredientMeta: new Map([[10, meta({ id: 10 })]]),
+      neverPurchaseIngredients: new Set([10]),
+    })
+    expect(buildMealDrivenLines(input)).toEqual([])
+  })
+
+  it('drops a never-purchase TEXT line, matched on the NORMALIZED key', () => {
+    // The rule is recorded as "Reserved Water" but the recipe line's own
+    // display_text is "reserved  water" (double space, different case) —
+    // exercising normalizeForMatch's actual job, not a coincidental
+    // string-equality match.
+    const rows: RecipeIngredientRow[] = [{ recipeId: 1, ingredientId: null, displayText: 'reserved  water', amount: 1, unit: 'cup' }]
+    const input = baseInput({
+      entries: [{ recipeId: 1, assignedDate: null }],
+      recipeIngredientsByRecipe: new Map([[1, rows]]),
+      neverPurchaseTexts: new Set(['reserved water']), // normalizeForMatch('Reserved Water')
+    })
+    expect(buildMealDrivenLines(input)).toEqual([])
+  })
+
+  it('does not touch a never-purchase-TEXT rule when the ingredient IS linked — text rules only apply to null-ingredient lines', () => {
+    const rows: RecipeIngredientRow[] = [{ recipeId: 1, ingredientId: 10, displayText: 'reserved water', amount: 1, unit: 'cup' }]
+    const input = baseInput({
+      entries: [{ recipeId: 1, assignedDate: null }],
+      recipeIngredientsByRecipe: new Map([[1, rows]]),
+      ingredientMeta: new Map([[10, meta({ id: 10 })]]),
+      neverPurchaseTexts: new Set(['reserved water']),
+    })
+    expect(buildMealDrivenLines(input)).toHaveLength(1)
+  })
+
+  it('drops a never-purchase Auto-Trigger staple from buildStapleLines', () => {
+    const input = baseInput({
+      ingredientMeta: new Map([[10, meta({ id: 10, sourcingType: 'Auto-Trigger' })]]),
+      pantry: new Map([[10, { status: 'out_of_stock', manualOverride: false }]]),
+      neverPurchaseIngredients: new Set([10]),
+    })
+    expect(buildStapleLines(input)).toEqual([])
+  })
+
+  // The regression guard: this filter must never widen into "drop anything
+  // that couldn't be matched." An ordinary unmatched display-text line NOT
+  // present in either never-purchase set still has to produce a name-only
+  // line, exactly as it does without Phase 8 in the picture at all.
+  it('regression guard: an ordinary unmatched display-text line NOT in the never-purchase set still produces a line', () => {
+    const rows: RecipeIngredientRow[] = [{ recipeId: 1, ingredientId: null, displayText: 'warm water', amount: 1, unit: 'cup' }]
+    const input = baseInput({
+      entries: [{ recipeId: 1, assignedDate: null }],
+      recipeIngredientsByRecipe: new Map([[1, rows]]),
+      neverPurchaseTexts: new Set(['reserved water']), // a DIFFERENT text is flagged — this one is not
+    })
+    expect(buildMealDrivenLines(input)).toEqual([expect.objectContaining({ ingredientId: null, displayName: 'warm water' })])
   })
 })
 
@@ -536,5 +608,69 @@ describe('buildMealDrivenLines — one out-of-stock component shared by two meal
     const input = sharedComponentInput(['2026-08-11', '2026-08-13'])
     input.componentInStock = new Set([99])
     expect(buildMealDrivenLines(input).find((l) => l.ingredientId === 20)).toBeUndefined()
+  })
+})
+
+/**
+ * Phase 8 end-to-end: flipping an ingredient to never-purchase needs no
+ * special-cased delete path (see the Phase 8 note on reconcileGroceryItems
+ * above) — it disappears from `computed` on the next rebuild same as any
+ * ingredient dropped from the plan, and the existing "already decided this
+ * trip" rule (bought/skipped survive; needed doesn't) still governs.
+ */
+describe('reconcileGroceryItems — a needed row for a since-flagged never-purchase ingredient', () => {
+  const existingRow = (over: Partial<ExistingGroceryItem> & { id: number }): ExistingGroceryItem => ({
+    ingredientId: 42,
+    displayName: null,
+    unit: 'lb',
+    amountTotal: 2,
+    source: 'from_meal',
+    status: 'needed',
+    store: 'Food Lion',
+    aisle: 'Produce',
+    hasSources: false,
+    ...over,
+  })
+
+  it('is deleted once the ingredient is never-purchase and the plan no longer computes a line for it', () => {
+    // Ingredient 42 used to be planned (hence the existing 'needed' row),
+    // but is now flagged never-purchase — buildMealDrivenLines correctly
+    // computes zero lines for it on this rebuild.
+    const rows: RecipeIngredientRow[] = [{ recipeId: 1, ingredientId: 42, displayText: null, amount: 2, unit: 'lb' }]
+    const input = baseInput({
+      entries: [{ recipeId: 1, assignedDate: null }],
+      recipeIngredientsByRecipe: new Map([[1, rows]]),
+      ingredientMeta: new Map([[42, meta({ id: 42 })]]),
+      neverPurchaseIngredients: new Set([42]),
+    })
+    const computed = buildMealDrivenLines(input)
+    const result = reconcileGroceryItems([existingRow({ id: 1, status: 'needed' })], computed)
+    expect(result.toDeleteIds).toEqual([1])
+  })
+
+  it('leaves a bought row for the same now-never-purchase ingredient alone — "already decided this trip" still wins', () => {
+    const rows: RecipeIngredientRow[] = [{ recipeId: 1, ingredientId: 42, displayText: null, amount: 2, unit: 'lb' }]
+    const input = baseInput({
+      entries: [{ recipeId: 1, assignedDate: null }],
+      recipeIngredientsByRecipe: new Map([[1, rows]]),
+      ingredientMeta: new Map([[42, meta({ id: 42 })]]),
+      neverPurchaseIngredients: new Set([42]),
+    })
+    const computed = buildMealDrivenLines(input)
+    const result = reconcileGroceryItems([existingRow({ id: 1, status: 'bought' })], computed)
+    expect(result.toDeleteIds).toEqual([])
+  })
+
+  it('leaves a skipped row for the same now-never-purchase ingredient alone', () => {
+    const rows: RecipeIngredientRow[] = [{ recipeId: 1, ingredientId: 42, displayText: null, amount: 2, unit: 'lb' }]
+    const input = baseInput({
+      entries: [{ recipeId: 1, assignedDate: null }],
+      recipeIngredientsByRecipe: new Map([[1, rows]]),
+      ingredientMeta: new Map([[42, meta({ id: 42 })]]),
+      neverPurchaseIngredients: new Set([42]),
+    })
+    const computed = buildMealDrivenLines(input)
+    const result = reconcileGroceryItems([existingRow({ id: 1, status: 'skipped' })], computed)
+    expect(result.toDeleteIds).toEqual([])
   })
 })

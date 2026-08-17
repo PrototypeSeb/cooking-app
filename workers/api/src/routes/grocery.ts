@@ -48,17 +48,24 @@ function parseJsonArray(text: string | null): string[] {
   }
 }
 
-async function buildGenerateInput(db: D1Database, planId: number): Promise<GenerateInput> {
-  const [entriesRes, allIngredientsRes, allRecipeIngredientsRes, allComponentLinksRes, componentStockRes, pantryRes] = await Promise.all([
+export async function buildGenerateInput(db: D1Database, planId: number): Promise<GenerateInput> {
+  const [entriesRes, allIngredientsRes, allRecipeIngredientsRes, allComponentLinksRes, componentStockRes, pantryRes, neverPurchaseTextsRes] =
+    await Promise.all([
     db
       .prepare(`SELECT recipe_id, assigned_date FROM meal_plan_entries WHERE plan_id = ? AND status != 'skipped';`)
       .bind(planId)
       .all<{ recipe_id: number; assigned_date: string | null }>(),
-    db.prepare(`SELECT id, default_store, grocery_location, sourcing_type FROM ingredients;`).all<{
+    // never_purchase rides along on this same query rather than as a
+    // separate SELECT — this file already deliberately fetches the full
+    // ingredients table once and maps it in JS; a second query against the
+    // same ~389 rows just for one more column would be a pointless extra
+    // round trip.
+    db.prepare(`SELECT id, default_store, grocery_location, sourcing_type, never_purchase FROM ingredients;`).all<{
       id: number
       default_store: string | null
       grocery_location: string
       sourcing_type: string | null
+      never_purchase: number
     }>(),
     // Small dataset (2253 rows total) — fetched in full and grouped in JS
     // rather than built as a dynamic IN(...) clause per plan.
@@ -80,6 +87,11 @@ async function buildGenerateInput(db: D1Database, planId: number): Promise<Gener
       status: string
       manual_override: number
     }>(),
+    // Phase 8 (migration 0008) — display-text lines the household has
+    // explicitly flagged never-buy. `normalized_text` is already keyed by
+    // `normalizeForMatch` (see generate.ts's isNeverPurchased for why that
+    // matters), so this set is usable as-is with no further normalization.
+    db.prepare(`SELECT normalized_text FROM ingredient_text_rules WHERE action = 'never_purchase';`).all<{ normalized_text: string }>(),
   ])
 
   const recipeIngredientsByRecipe = new Map<number, RecipeIngredientRow[]>()
@@ -105,6 +117,13 @@ async function buildGenerateInput(db: D1Database, planId: number): Promise<Gener
     pantryRes.results.map((r) => [r.ingredient_id, { status: r.status as PantryEntry['status'], manualOverride: r.manual_override === 1 }]),
   )
 
+  // Phase 8 — the two never-purchase sets generate.ts's isNeverPurchased
+  // reads. The ingredient set comes off the same row map built above
+  // (never a second query); the text set is already normalized_text as
+  // stored, so it needs no transformation here.
+  const neverPurchaseIngredients = new Set<number>(allIngredientsRes.results.filter((r) => r.never_purchase === 1).map((r) => r.id))
+  const neverPurchaseTexts = new Set<string>(neverPurchaseTextsRes.results.map((r) => r.normalized_text))
+
   return {
     entries: entriesRes.results.map((r) => ({ recipeId: r.recipe_id, assignedDate: r.assigned_date })),
     recipeIngredientsByRecipe,
@@ -112,6 +131,8 @@ async function buildGenerateInput(db: D1Database, planId: number): Promise<Gener
     componentInStock: new Set(componentStockRes.results.map((r) => r.recipe_id)),
     ingredientMeta,
     pantry,
+    neverPurchaseIngredients,
+    neverPurchaseTexts,
   }
 }
 

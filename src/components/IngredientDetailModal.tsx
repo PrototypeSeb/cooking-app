@@ -1,11 +1,19 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { fetchIngredientDetail, UnauthorizedError, type IngredientDetail } from '../lib/api'
+import {
+  fetchIngredientDetail,
+  searchIngredients,
+  submitOp,
+  UnauthorizedError,
+  type IngredientDetail,
+  type IngredientSearchResult,
+} from '../lib/api'
 import { getCachedIngredientMaster } from '../lib/offline/cache'
+import { useVisualViewport } from '../lib/useVisualViewport'
 import { Link } from '../router'
 
 /**
  * §6.9 — the thing Sebastian says he misses from Notion: tap an ingredient,
- * see its own record. Read-only. Tappable from the grocery list (Grocery.tsx:
+ * see its own record. Tappable from the grocery list (Grocery.tsx:
  * WhySheet's "About X" row, and a same-name cluster's heading) and from a
  * recipe's ingredient list (RecipeDetail.tsx, matched lines only).
  *
@@ -19,6 +27,16 @@ import { Link } from '../router'
  * grocery list. Empty fields (today: `containsAllergens`/`substitutes` for
  * every ingredient, `usageFrequency`/`cookingRoles` for most — see
  * docs/PROGRESS.md) are omitted rather than shown blank.
+ *
+ * Phase 8 (docs/PROGRESS.md's "Held for Phase 8"): read-only used to be the
+ * whole story here. It still is by default — the view below is completely
+ * unchanged, so the shopping-time use (tap an item, read about it) stays
+ * exactly as fast. Editing (store, aisle, never-buy, merge-into-another)
+ * lives behind an explicit "Edit" toggle in the header, and is unavailable
+ * offline (no Edit button in the `offline` state) rather than silently
+ * broken — the offline fallback below has never carried enough of the
+ * record to safely round-trip a write anyway. `sourcing_type`/
+ * `manual_override` still never appear here, in either mode.
  */
 
 const PANTRY_LABELS: Record<string, string> = {
@@ -43,6 +61,10 @@ const ROLE_LABELS: Record<string, string> = {
   Frying: 'For frying',
 }
 
+// The six values 0001_initial_schema.sql's `default_store` CHECK constraint
+// allows — a real `<select>` over exactly those, not a free-text field.
+const STORE_OPTIONS = ['Food Lion', 'GMart', 'Aldi', 'Compare Foods', "Sam's Club", 'Online'] as const
+
 type LoadState = 'loading' | 'ready' | 'offline' | 'error'
 
 interface PartialIngredient {
@@ -64,11 +86,224 @@ function Chip({ children, tone = 'neutral' }: { children: ReactNode; tone?: 'neu
   )
 }
 
+/** Edit mode's own panel — store, aisle, never-buy, and merge-into-another. */
+function EditPanel({ detail, onSaved, onMerged }: { detail: IngredientDetail; onSaved: () => void; onMerged: () => void }) {
+  const [editStore, setEditStore] = useState(detail.defaultStore ?? '')
+  const [editAisles, setEditAisles] = useState<string[]>(detail.groceryLocation)
+  const [aisleInput, setAisleInput] = useState('')
+  const [neverPurchase, setNeverPurchase] = useState(detail.neverPurchase)
+  const [saving, setSaving] = useState(false)
+
+  const [mergeQuery, setMergeQuery] = useState('')
+  const [mergeResults, setMergeResults] = useState<IngredientSearchResult[]>([])
+  const [mergeTarget, setMergeTarget] = useState<IngredientSearchResult | null>(null)
+  const [merging, setMerging] = useState(false)
+
+  useEffect(() => {
+    if (mergeQuery.trim().length < 3) {
+      setMergeResults([])
+      return
+    }
+    let cancelled = false
+    searchIngredients(mergeQuery).then((results) => {
+      if (!cancelled) setMergeResults(results.filter((r) => r.id !== detail.id))
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [mergeQuery, detail.id])
+
+  function addAisle() {
+    const value = aisleInput.trim()
+    if (value && !editAisles.includes(value)) setEditAisles((prev) => [...prev, value])
+    setAisleInput('')
+  }
+
+  async function saveEdits() {
+    setSaving(true)
+    await submitOp('ingredient.update', {
+      ingredientId: detail.id,
+      defaultStore: editStore || null,
+      groceryLocation: editAisles,
+    })
+    if (neverPurchase !== detail.neverPurchase) {
+      await submitOp('ingredient.set_never_purchase', { ingredientId: detail.id, neverPurchase })
+    }
+    setSaving(false)
+    onSaved()
+  }
+
+  async function confirmMerge() {
+    if (!mergeTarget) return
+    setMerging(true)
+    const ok = await submitOp('ingredient.merge', { sourceId: detail.id, targetId: mergeTarget.id })
+    setMerging(false)
+    if (ok) onMerged()
+  }
+
+  return (
+    <div className="flex flex-col gap-4">
+      <label className="flex flex-col gap-1 text-sm text-neutral-700">
+        Default store
+        <select
+          value={editStore}
+          onChange={(e) => setEditStore(e.target.value)}
+          className="rounded-lg border border-neutral-300 bg-neutral-0 px-3 py-2.5 text-sm text-neutral-800 outline-none focus:border-accent-500 focus:ring-2 focus:ring-accent-200"
+        >
+          <option value="">No usual store</option>
+          {STORE_OPTIONS.map((store) => (
+            <option key={store} value={store}>
+              {store}
+            </option>
+          ))}
+        </select>
+      </label>
+
+      <div className="flex flex-col gap-2">
+        <p className="text-sm text-neutral-700">Aisle</p>
+        {editAisles.length > 0 && (
+          <ul className="flex flex-wrap gap-1.5">
+            {editAisles.map((aisle) => (
+              <li key={aisle} className="flex items-center gap-1 rounded-full bg-neutral-100 py-1 pr-1 pl-2.5 text-xs text-neutral-700">
+                {aisle}
+                <button
+                  type="button"
+                  onClick={() => setEditAisles((prev) => prev.filter((a) => a !== aisle))}
+                  aria-label={`Remove ${aisle} from aisles`}
+                  className="flex h-6 w-6 items-center justify-center rounded-full text-neutral-500 hover:bg-neutral-200"
+                >
+                  ✕
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="flex gap-2">
+          <input
+            type="text"
+            value={aisleInput}
+            onChange={(e) => setAisleInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                addAisle()
+              }
+            }}
+            placeholder="Add an aisle…"
+            className="min-w-0 flex-1 rounded-lg border border-neutral-300 bg-neutral-0 px-3 py-2.5 text-sm text-neutral-800 outline-none focus:border-accent-500 focus:ring-2 focus:ring-accent-200"
+          />
+          <button
+            type="button"
+            onClick={addAisle}
+            className="shrink-0 rounded-lg border border-neutral-300 px-3 py-2.5 text-sm font-medium text-neutral-700 hover:border-accent-400 hover:text-accent-700"
+          >
+            Add
+          </button>
+        </div>
+      </div>
+
+      <label className="flex items-start gap-2.5">
+        <input
+          type="checkbox"
+          checked={neverPurchase}
+          onChange={(e) => setNeverPurchase(e.target.checked)}
+          className="mt-0.5 h-4 w-4"
+        />
+        <span className="text-sm text-neutral-700">
+          Never buy this
+          <span className="block text-xs text-neutral-600">Drops it from grocery lists and hides it from the Pantry screen.</span>
+        </span>
+      </label>
+
+      <button
+        type="button"
+        onClick={saveEdits}
+        disabled={saving}
+        className="self-start rounded-lg bg-accent-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-accent-700 disabled:opacity-50"
+      >
+        {saving ? 'Saving…' : 'Save changes'}
+      </button>
+
+      <div className="flex flex-col gap-2 border-t border-neutral-100 pt-4">
+        <p className="text-sm font-medium text-neutral-700">Merge into another ingredient</p>
+        <p className="text-xs text-neutral-600">
+          Deletes "{detail.name}" and repoints its recipes onto the ingredient you pick. Can't be undone.
+        </p>
+        {!mergeTarget ? (
+          <>
+            <input
+              type="search"
+              value={mergeQuery}
+              onChange={(e) => setMergeQuery(e.target.value)}
+              placeholder="Search for an ingredient…"
+              className="w-full rounded-lg border border-neutral-300 bg-neutral-0 px-3 py-2.5 text-sm text-neutral-800 outline-none focus:border-accent-500 focus:ring-2 focus:ring-accent-200"
+            />
+            {mergeQuery.trim().length > 0 && mergeQuery.trim().length < 3 && (
+              <p className="text-xs text-neutral-400">Keep typing…</p>
+            )}
+            {mergeResults.length > 0 && (
+              <ul className="flex flex-col divide-y divide-neutral-100">
+                {mergeResults.map((r) => (
+                  <li key={r.id}>
+                    <button
+                      type="button"
+                      onClick={() => setMergeTarget(r)}
+                      className="block w-full py-2 text-left text-sm text-neutral-800 hover:bg-neutral-50"
+                    >
+                      {r.name}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </>
+        ) : (
+          // Second, explicit confirm step — picking a target above never
+          // submits anything by itself. The merge is a hard delete with no
+          // undo (the same informed override already recorded for
+          // `recipe.delete`, confirmed again for this case specifically),
+          // so this has to name both ingredients and say so plainly rather
+          // than a generic "Are you sure?".
+          <div className="flex flex-col gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+            <p>
+              Merge "{detail.name}" into "{mergeTarget.name}"? Recipes using {detail.name} keep their amounts but will show "
+              {mergeTarget.name}" instead. This can't be undone.
+            </p>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setMergeTarget(null)}
+                className="rounded-md px-3 py-2.5 text-xs font-medium text-neutral-600 hover:bg-neutral-100"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={merging}
+                onClick={confirmMerge}
+                className="rounded-md bg-amber-600 px-3 py-2.5 text-xs font-medium text-white hover:bg-amber-700 disabled:opacity-50"
+              >
+                {merging ? 'Merging…' : "Merge — can't be undone"}
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
 export function IngredientDetailModal({ ingredientId, onClose }: { ingredientId: number; onClose: () => void }) {
   const [detail, setDetail] = useState<IngredientDetail | null>(null)
   const [partial, setPartial] = useState<PartialIngredient | null>(null)
   const [status, setStatus] = useState<LoadState>('loading')
   const [showAllUsedIn, setShowAllUsedIn] = useState(false)
+  const [editing, setEditing] = useState(false)
+  // A text input (aisle add, merge search) can appear in this bottom sheet
+  // once editing is open — see src/lib/useVisualViewport.ts's header for
+  // why a `fixed` bottom sheet has to size against the visual viewport, not
+  // the layout one, once the iOS keyboard is up.
+  const { height: viewportHeight, offsetTop: viewportOffsetTop } = useVisualViewport()
 
   useEffect(() => {
     let cancelled = false
@@ -76,6 +311,7 @@ export function IngredientDetailModal({ ingredientId, onClose }: { ingredientId:
     setDetail(null)
     setPartial(null)
     setShowAllUsedIn(false)
+    setEditing(false)
 
     fetchIngredientDetail(ingredientId)
       .then((d) => {
@@ -126,13 +362,36 @@ export function IngredientDetailModal({ ingredientId, onClose }: { ingredientId:
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [onClose])
 
+  function refetchDetail() {
+    fetchIngredientDetail(ingredientId)
+      .then((d) => setDetail(d))
+      .catch(() => {
+        // A refetch failure right after a successful write leaves the
+        // stale-but-still-basically-correct `detail` on screen rather than
+        // bouncing to an error state — the write itself already succeeded.
+      })
+  }
+
+  function handleSaved() {
+    setEditing(false)
+    refetchDetail()
+  }
+
+  // The merged-away ingredient (this modal's own `ingredientId`) no longer
+  // exists after a successful merge — there's nothing left here to
+  // re-fetch or keep editing, so the modal closes itself.
+  function handleMerged() {
+    onClose()
+  }
+
   const title = detail?.name ?? partial?.name ?? 'Ingredient'
   const usedInRecipes = detail?.usedIn.recipes ?? []
   const visibleUsedIn = showAllUsedIn ? usedInRecipes : usedInRecipes.slice(0, 6)
 
   return (
     <div
-      className="fixed inset-0 z-40 flex flex-col justify-end bg-neutral-900/40 sm:items-center sm:justify-center"
+      className="fixed inset-x-0 z-40 flex flex-col justify-end bg-neutral-900/40 sm:items-center sm:justify-center"
+      style={{ top: viewportOffsetTop, height: viewportHeight }}
       onClick={onClose}
       role="presentation"
     >
@@ -140,103 +399,122 @@ export function IngredientDetailModal({ ingredientId, onClose }: { ingredientId:
         role="dialog"
         aria-modal="true"
         aria-label={`${title} details`}
-        className="flex max-h-[80svh] w-full flex-col rounded-t-2xl bg-neutral-0 pb-[env(safe-area-inset-bottom)] sm:max-w-md sm:rounded-2xl sm:pb-0"
+        className="flex w-full flex-col rounded-t-2xl bg-neutral-0 pb-[env(safe-area-inset-bottom)] sm:max-w-md sm:rounded-2xl sm:pb-0"
+        style={{ maxHeight: viewportHeight * 0.8 }}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-neutral-200 p-4">
           <h2 className="text-base font-medium text-neutral-800">{title}</h2>
-          <button type="button" onClick={onClose} className="text-sm text-neutral-500 hover:text-neutral-700">
-            Close
-          </button>
+          <div className="flex items-center gap-3">
+            {status === 'ready' &&
+              (editing ? (
+                <button type="button" onClick={() => setEditing(false)} className="text-sm text-neutral-500 hover:text-neutral-700">
+                  Cancel
+                </button>
+              ) : (
+                <button type="button" onClick={() => setEditing(true)} className="text-sm font-medium text-accent-600 hover:underline">
+                  Edit
+                </button>
+              ))}
+            <button type="button" onClick={onClose} className="text-sm text-neutral-500 hover:text-neutral-700">
+              Close
+            </button>
+          </div>
         </div>
 
         <div className="flex flex-1 flex-col gap-3 overflow-y-auto p-4">
-          {status === 'loading' && <p className="text-sm text-neutral-400">Loading…</p>}
-
-          {status === 'error' && <p className="text-sm text-neutral-500">Couldn't load this ingredient. Check your connection and try again.</p>}
-
-          {status === 'offline' && partial && (
+          {editing && detail ? (
+            <EditPanel detail={detail} onSaved={handleSaved} onMerged={handleMerged} />
+          ) : (
             <>
-              {partial.defaultStore && <p className="text-sm text-neutral-700">Usually from {partial.defaultStore}</p>}
-              {partial.groceryLocation.length > 0 && <p className="text-sm text-neutral-700">Aisle: {partial.groceryLocation.join(', ')}</p>}
-              {partial.substituteNames.length > 0 && (
-                <p className="text-sm text-neutral-700">Can swap for: {partial.substituteNames.join(' · ')}</p>
-              )}
-              <p className="text-xs text-neutral-400">The rest needs a connection.</p>
-            </>
-          )}
+              {status === 'loading' && <p className="text-sm text-neutral-400">Loading…</p>}
 
-          {status === 'ready' && detail && (
-            <>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {detail.ingredientType && <Chip>{detail.ingredientType}</Chip>}
-                {detail.isSpecialtyStore && <Chip>Specialty trip</Chip>}
-              </div>
+              {status === 'error' && <p className="text-sm text-neutral-500">Couldn't load this ingredient. Check your connection and try again.</p>}
 
-              {detail.defaultStore && <p className="text-sm text-neutral-700">Usually from {detail.defaultStore}</p>}
-              {detail.groceryLocation.length > 0 && <p className="text-sm text-neutral-700">Aisle: {detail.groceryLocation.join(', ')}</p>}
-
-              {(detail.pantry.status || detail.pantry.lastPurchasedAt) && (
-                <p className="text-sm text-neutral-700">
-                  {detail.pantry.status && (PANTRY_LABELS[detail.pantry.status] ?? detail.pantry.status)}
-                  {detail.pantry.status && detail.pantry.lastPurchasedAt && ' — '}
-                  {detail.pantry.lastPurchasedAt && `Last bought ${detail.pantry.lastPurchasedAt.slice(0, 10)}`}
-                </p>
+              {status === 'offline' && partial && (
+                <>
+                  {partial.defaultStore && <p className="text-sm text-neutral-700">Usually from {partial.defaultStore}</p>}
+                  {partial.groceryLocation.length > 0 && <p className="text-sm text-neutral-700">Aisle: {partial.groceryLocation.join(', ')}</p>}
+                  {partial.substituteNames.length > 0 && (
+                    <p className="text-sm text-neutral-700">Can swap for: {partial.substituteNames.join(' · ')}</p>
+                  )}
+                  <p className="text-xs text-neutral-400">The rest needs a connection.</p>
+                </>
               )}
 
-              {detail.usageFrequency && <p className="text-sm text-neutral-700">Used {detail.usageFrequency.toLowerCase()}</p>}
-
-              {detail.cookingRoles.length > 0 && (
-                <div className="flex flex-col gap-1">
-                  <p className="text-xs font-medium tracking-wide text-neutral-400 uppercase">What it's for</p>
-                  <div className="flex flex-wrap gap-1.5">
-                    {detail.cookingRoles.map((role) => (
-                      <Chip key={role}>{ROLE_LABELS[role] ?? role}</Chip>
-                    ))}
+              {status === 'ready' && detail && (
+                <>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {detail.ingredientType && <Chip>{detail.ingredientType}</Chip>}
+                    {detail.isSpecialtyStore && <Chip>Specialty trip</Chip>}
                   </div>
-                </div>
-              )}
 
-              {detail.containsAllergens.length > 0 && (
-                <div className="flex flex-wrap gap-1.5">
-                  {detail.containsAllergens.map((a) => (
-                    <Chip key={a} tone="warning">
-                      Contains {a}
-                    </Chip>
-                  ))}
-                </div>
-              )}
+                  {detail.defaultStore && <p className="text-sm text-neutral-700">Usually from {detail.defaultStore}</p>}
+                  {detail.groceryLocation.length > 0 && <p className="text-sm text-neutral-700">Aisle: {detail.groceryLocation.join(', ')}</p>}
 
-              {detail.substitutes.length > 0 && (
-                <p className="text-sm text-neutral-700">
-                  Can swap for:{' '}
-                  {detail.substitutes
-                    .map((s) => `${s.name}${s.pantryStatus === 'in_stock' ? ' (in stock)' : ''}`)
-                    .join(' · ')}
-                </p>
-              )}
+                  {(detail.pantry.status || detail.pantry.lastPurchasedAt) && (
+                    <p className="text-sm text-neutral-700">
+                      {detail.pantry.status && (PANTRY_LABELS[detail.pantry.status] ?? detail.pantry.status)}
+                      {detail.pantry.status && detail.pantry.lastPurchasedAt && ' — '}
+                      {detail.pantry.lastPurchasedAt && `Last bought ${detail.pantry.lastPurchasedAt.slice(0, 10)}`}
+                    </p>
+                  )}
 
-              <div className="flex flex-col gap-1 border-t border-neutral-100 pt-3">
-                <p className="text-sm font-medium text-neutral-700">
-                  {detail.usedIn.count === 0 ? 'Not used in any saved recipe yet' : `Used in ${detail.usedIn.count} recipe${detail.usedIn.count === 1 ? '' : 's'}`}
-                </p>
-                {visibleUsedIn.length > 0 && (
-                  <ul className="flex flex-col divide-y divide-neutral-100">
-                    {visibleUsedIn.map((r) => (
-                      <li key={r.slug}>
-                        <Link to={`/recipes/${r.slug}`} onClick={onClose} className="block truncate py-1.5 text-sm text-accent-700 hover:underline">
-                          {r.title}
-                        </Link>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                {!showAllUsedIn && detail.usedIn.count > visibleUsedIn.length && (
-                  <button type="button" onClick={() => setShowAllUsedIn(true)} className="self-start text-xs font-medium text-accent-600 hover:underline">
-                    Show all {detail.usedIn.count}
-                  </button>
-                )}
-              </div>
+                  {detail.usageFrequency && <p className="text-sm text-neutral-700">Used {detail.usageFrequency.toLowerCase()}</p>}
+
+                  {detail.cookingRoles.length > 0 && (
+                    <div className="flex flex-col gap-1">
+                      <p className="text-xs font-medium tracking-wide text-neutral-400 uppercase">What it's for</p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {detail.cookingRoles.map((role) => (
+                          <Chip key={role}>{ROLE_LABELS[role] ?? role}</Chip>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {detail.containsAllergens.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {detail.containsAllergens.map((a) => (
+                        <Chip key={a} tone="warning">
+                          Contains {a}
+                        </Chip>
+                      ))}
+                    </div>
+                  )}
+
+                  {detail.substitutes.length > 0 && (
+                    <p className="text-sm text-neutral-700">
+                      Can swap for:{' '}
+                      {detail.substitutes
+                        .map((s) => `${s.name}${s.pantryStatus === 'in_stock' ? ' (in stock)' : ''}`)
+                        .join(' · ')}
+                    </p>
+                  )}
+
+                  <div className="flex flex-col gap-1 border-t border-neutral-100 pt-3">
+                    <p className="text-sm font-medium text-neutral-700">
+                      {detail.usedIn.count === 0 ? 'Not used in any saved recipe yet' : `Used in ${detail.usedIn.count} recipe${detail.usedIn.count === 1 ? '' : 's'}`}
+                    </p>
+                    {visibleUsedIn.length > 0 && (
+                      <ul className="flex flex-col divide-y divide-neutral-100">
+                        {visibleUsedIn.map((r) => (
+                          <li key={r.slug}>
+                            <Link to={`/recipes/${r.slug}`} onClick={onClose} className="block truncate py-1.5 text-sm text-accent-700 hover:underline">
+                              {r.title}
+                            </Link>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {!showAllUsedIn && detail.usedIn.count > visibleUsedIn.length && (
+                      <button type="button" onClick={() => setShowAllUsedIn(true)} className="self-start text-xs font-medium text-accent-600 hover:underline">
+                        Show all {detail.usedIn.count}
+                      </button>
+                    )}
+                  </div>
+                </>
+              )}
             </>
           )}
         </div>

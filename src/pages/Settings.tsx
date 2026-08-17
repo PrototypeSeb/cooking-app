@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
+  fetchCleanupQueue,
   fetchRecipes,
   fetchSettings,
   OfflineError,
@@ -85,6 +86,14 @@ export function Settings({ onUnauthorized }: { onUnauthorized: () => void }) {
   // Same convention as Plan/Home/Grocery's removal undo: not held per-row,
   // since the row that triggers a remove is the row about to unmount.
   const [removedRotation, setRemovedRotation] = useState<Array<{ recipeId: number; title: string }>>([])
+  // Phase 8: the entry point to /cleanup carries an outstanding count so
+  // the work is visible without opening it — but it's a genuinely separate
+  // request from the two above, and a countless link is a completely fine
+  // fallback (the page it links to says the real numbers itself). Kept out
+  // of the Promise.all/catch chain on purpose: a cleanup-count failure must
+  // never turn into a broken Settings screen, so it fails silently to
+  // `null` rather than joining `offline`/`error`.
+  const [cleanupGroups, setCleanupGroups] = useState<number | null>(null)
 
   const load = useCallback(() => {
     setOffline(false)
@@ -99,6 +108,9 @@ export function Settings({ onUnauthorized }: { onUnauthorized: () => void }) {
         else if (err instanceof OfflineError) setOffline(true)
         else setError(true)
       })
+    fetchCleanupQueue()
+      .then((q) => setCleanupGroups(q.totals.groups))
+      .catch(() => setCleanupGroups(null))
   }, [onUnauthorized])
 
   useEffect(load, [load])
@@ -170,6 +182,27 @@ export function Settings({ onUnauthorized }: { onUnauthorized: () => void }) {
           Pantry
         </Link>
       </div>
+
+      {/* Phase 8 entry point. Household-facing wording, not "unmatched
+          recipe_ingredients rows" — CLAUDE.md's "hide the machinery". */}
+      <Link
+        to="/cleanup"
+        className="flex items-center justify-between gap-3 rounded-xl border border-neutral-200 bg-neutral-0 p-4 hover:border-accent-400"
+      >
+        <span className="flex flex-col gap-0.5">
+          <span className="text-sm font-medium text-neutral-800">Ingredient cleanup</span>
+          <span className="text-xs text-neutral-600">
+            {cleanupGroups === null
+              ? "Link recipe ingredients so the grocery list sorts itself"
+              : cleanupGroups === 0
+                ? 'Everything is linked'
+                : `${cleanupGroups} recipe lines aren't linked to an ingredient yet`}
+          </span>
+        </span>
+        <span className="shrink-0 text-neutral-400" aria-hidden>
+          ›
+        </span>
+      </Link>
 
       <section className="flex flex-col gap-3 rounded-xl border border-neutral-200 bg-neutral-0 p-4">
         <h2 className="text-sm font-medium text-neutral-800">Breakfast rotation</h2>

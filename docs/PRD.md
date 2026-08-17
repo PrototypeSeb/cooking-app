@@ -456,6 +456,21 @@ Manual pantry audit still exists — as a one-tap, category-by-category sweep, n
 
 Explicit requirement. Persistent search affordance: type three characters → matching ingredients → tap → on this week's list, routed to the right store and aisle automatically. Must work in under three seconds from a cold app open. Unknown item → create inline with store and aisle.
 
+### 6.9b F9b — Ingredient cleanup (P0, shipped Phase 8)
+
+Added after Sebastian's second field report (item 6). The problem was mis-diagnosed at first as "duplicate ingredient records": queried against live remote D1, the grocery list's junk lines are **261 `recipe_ingredients` rows with `ingredient_id IS NULL`, across 151 distinct `display_text` values** — raw importer text like `warm water`, `Reserved water`, `Thinly sliced scallions`. Those reach the list as name-only lines with no store and no aisle, which is also the real answer to "the remaining useful items are unsorted": an unmatched line has nothing to sort *by*.
+
+So this is two jobs, not one:
+
+1. **Link unmatched text to an existing ingredient** — the bulk of it. `import/match.ts`'s matcher *suggests* a target; **nothing auto-applies**. Linking sets `ingredient_id` and deliberately leaves `display_text` in place, which is what makes it reversible for free and makes the recipe display the real ingredient name (`recipe-mappers.ts` already prefers the joined name).
+2. **Merge one real ingredient record into another** — the minority case (`Chives` id 21 and `Green Onion` id 343 are both genuine rows). Repoints every referencing table, preserves recipe amounts, then hard-deletes the source.
+
+Plus a **never-buy flag** covering both real ingredients and unmatched text lines, which also hides those ingredients from the Pantry screen.
+
+Surfaces: a dedicated cleanup queue off Settings (`/cleanup`), and merge / store / aisle / never-buy editing inline in §6.9's ingredient popup. The queue is **one unpaginated request** batched to 20 client-side, split into "Ready to link" and "Needs a decision" on the matcher's own confidence — see `routes/cleanup.ts` and `pages/IngredientCleanup.tsx` for the full reasoning.
+
+**Never-buy is not a dietary rule and must never reach `pick/constraints.ts`.** "I don't buy this" and "this can never be recommended" are different household facts; the second is D6, with real safety consequences. Enforced by test, both ways.
+
 ### 6.10 F10 — Components as a real pantry (P1)
 
 Elevating components from "mini-meals" to a stocked larder — Sebastian's stated intent.
@@ -776,6 +791,8 @@ Three ways to keep it honest:
 | D-24 | §9.2 AI enrichment deferred past Phase 1; the read-only library ships against the §9.3 transform alone, with an honest "no recipe written yet" state for the ~173 still-blank recipes | Sebastian, after Claude flagged the tradeoff | An empty state is a permanent UI requirement either way (§7.1 principle 5); generating 140 recipes' worth of content would have consumed the whole phase for nothing browsable |
 | D-25 | Visual direction: Restrained/Operate, brief-pinned to Cook Well (§7.4) rather than run through a full concept exploration — deep sage accent, system font stack, light mode only | Sebastian | Confirmed in one round since the brief already named a reference; see `DESIGN.md` |
 | D-26 | §8.4's airplane-mode test stays a required regression (queue/cache machinery is proven and stays as-is), but weak-network performance — not further zero-connectivity hardening — is the priority for new offline-adjacent work (§8.4a) | Sebastian | Notion, what this replaces, always required a connection; the household has usable signal at the store; the offline layer already exists and is cheap to keep as a safety net |
+| D-27 | An ingredient merge (§6.9b) is a **hard delete behind a two-step confirm, with no undo** — knowingly overriding the "every destructive action is undoable" convention | Sebastian, asked directly during Phase 8 planning with the undo-ledger alternative costed | Same informed override already on record for `recipe.delete` (Phase 6). The alternative was a snapshot ledger + an unmerge op; he chose the smaller build. Do not "fix" it back to a soft delete without asking again |
+| D-28 | The merge's own writes are **exempt from §8.4's last-write-wins guard**, unlike every other mutating statement in the codebase | Claude, found in review of Phase 8 | Its final `DELETE FROM ingredients` cannot be LWW-guarded, so guarding only the companion writes makes the merge *partial*: a merge queued offline and delivered after an ordinary store edit would skip the allergen union while still deleting the source — reopening the exact D6 hole that union exists to close. Arrival order is authoritative; the two-step confirm is the protection. See `ingredients/merge.ts` |
 
 **Still open:**
 

@@ -16,7 +16,7 @@
  * grocery/generate.test.ts — this is the only thing standing in its way.
  */
 import { describe, expect, it } from 'vitest'
-import { applyReconciliation } from './grocery'
+import { applyReconciliation, buildGenerateInput } from './grocery'
 import type { ExistingGroceryItem, GeneratedLine } from '../grocery/generate'
 
 interface RecordedStatement {
@@ -162,5 +162,74 @@ describe('applyReconciliation — write traffic scales with batch count, not ite
     expect(sql.some((s) => s.includes('UPDATE grocery_items'))).toBe(true)
     expect(sql.some((s) => s.includes('DELETE FROM grocery_item_sources'))).toBe(true)
     expect(sql.some((s) => s.includes('INSERT INTO grocery_item_sources'))).toBe(true)
+  })
+})
+
+/**
+ * A second, separate fake from `fakeDb()` above — that one is purpose-built
+ * to record WRITE traffic shape (batch vs. single calls) and has no `.all()`
+ * at all. `buildGenerateInput` only ever reads, via `.prepare(sql).all()`
+ * or `.prepare(sql).bind(...).all()`, so this fake routes each query to a
+ * canned result set by matching a distinctive substring of its SQL — good
+ * enough for this file's narrow purpose (see this file's header) without
+ * pretending to be a real query engine.
+ */
+function fakeQueryDb(resultsBySql: Array<{ match: string; results: unknown[] }>): D1Database {
+  const resolve = (sql: string) => resultsBySql.find((r) => sql.includes(r.match))?.results ?? []
+  const makeStatement = (sql: string): unknown => ({
+    bind: (..._args: unknown[]) => makeStatement(sql),
+    all: async () => ({ results: resolve(sql) }),
+  })
+  return { prepare: (sql: string) => makeStatement(sql) } as unknown as D1Database
+}
+
+/**
+ * Phase 8 (migration 0008). `buildGenerateInput` is exported (same idiom as
+ * `applyReconciliation` above) specifically so this can be tested directly
+ * against a fake, without also exercising getOrCreateCurrentPlan/the full
+ * route.
+ */
+describe('buildGenerateInput — Phase 8 never-purchase sets', () => {
+  it('populates neverPurchaseIngredients from ingredients.never_purchase and neverPurchaseTexts from ingredient_text_rules', async () => {
+    const db = fakeQueryDb([
+      { match: 'FROM meal_plan_entries', results: [] },
+      {
+        match: 'FROM ingredients',
+        results: [
+          { id: 1, default_store: 'Food Lion', grocery_location: '[]', sourcing_type: null, never_purchase: 0 },
+          { id: 2, default_store: 'Food Lion', grocery_location: '[]', sourcing_type: null, never_purchase: 1 },
+          { id: 3, default_store: 'Food Lion', grocery_location: '[]', sourcing_type: null, never_purchase: 1 },
+        ],
+      },
+      { match: 'FROM recipe_ingredients', results: [] },
+      { match: 'FROM recipe_components', results: [] },
+      { match: 'FROM component_stock', results: [] },
+      { match: 'FROM pantry_state', results: [] },
+      { match: 'FROM ingredient_text_rules', results: [{ normalized_text: 'reserved water' }, { normalized_text: 'msg' }] },
+    ])
+
+    const input = await buildGenerateInput(db, 1)
+
+    expect(input.neverPurchaseIngredients).toEqual(new Set([2, 3]))
+    expect(input.neverPurchaseTexts).toEqual(new Set(['reserved water', 'msg']))
+  })
+
+  it('the ingredient_text_rules query filters to action = never_purchase in SQL, not in JS', async () => {
+    // Asserted at the SQL level rather than by result shape — this table
+    // also holds action='link' rows, which must never leak into the
+    // never-purchase text set no matter what the fake happens to return.
+    let capturedSql = ''
+    const db = {
+      prepare: (sql: string) => {
+        if (sql.includes('ingredient_text_rules')) capturedSql = sql
+        return {
+          bind: (..._args: unknown[]) => ({ all: async () => ({ results: [] }) }),
+          all: async () => ({ results: [] }),
+        }
+      },
+    } as unknown as D1Database
+
+    await buildGenerateInput(db, 1)
+    expect(capturedSql).toMatch(/action\s*=\s*'never_purchase'/)
   })
 })

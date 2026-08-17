@@ -149,17 +149,33 @@ export interface IngredientSearchRow {
   name: string
   default_store: string | null
   grocery_location: string
+  never_purchase: number
 }
 
-/** F9 (§6.9) — quick ingredient lookup. 3+ characters, name match. */
+/**
+ * F9 (§6.9) — quick ingredient lookup. 3+ characters, name match.
+ *
+ * `never_purchase` (Phase 8) is returned but deliberately never filtered on
+ * here: a never-buy ingredient must stay findable by search — both because
+ * turning the flag back OFF requires finding the ingredient again, and
+ * because the Phase 8 merge picker (linking an unmatched text row to a
+ * real ingredient) needs the complete candidate list, never-buy ones
+ * included.
+ */
 export async function searchIngredients(db: D1Database, query: string): Promise<Response> {
   if (query.trim().length < 3) return Response.json([])
   const { results } = await db
-    .prepare(`SELECT id, name, default_store, grocery_location FROM ingredients WHERE name LIKE ? ORDER BY name LIMIT 20;`)
+    .prepare(`SELECT id, name, default_store, grocery_location, never_purchase FROM ingredients WHERE name LIKE ? ORDER BY name LIMIT 20;`)
     .bind(`%${query.trim()}%`)
     .all<IngredientSearchRow>()
   return Response.json(
-    results.map((r) => ({ id: r.id, name: r.name, defaultStore: r.default_store, groceryLocation: parseJsonArray(r.grocery_location) })),
+    results.map((r) => ({
+      id: r.id,
+      name: r.name,
+      defaultStore: r.default_store,
+      groceryLocation: parseJsonArray(r.grocery_location),
+      neverPurchase: r.never_purchase === 1,
+    })),
   )
 }
 
@@ -175,10 +191,16 @@ interface IngredientMasterRow extends IngredientSearchRow {
  * Small, bounded dataset (same scale as the 232-recipe library payload,
  * see docs/PROGRESS.md's Phase 1 note on that design) — fetched in full,
  * same as `buildGenerateInput` already does for the same table elsewhere.
+ *
+ * `neverPurchase` (Phase 8) rides along here too, for the same never-filter
+ * reasoning as `searchIngredients` above: this is the offline master cache
+ * consumed by `src/lib/offline/cache.ts`, and both the merge picker and the
+ * "turn the flag back off" flow need the full list, never-buy rows
+ * included — everything else about the payload shape is unchanged.
  */
 export async function getAllIngredients(db: D1Database): Promise<Response> {
   const { results } = await db
-    .prepare(`SELECT id, name, default_store, grocery_location, substitutes FROM ingredients ORDER BY name;`)
+    .prepare(`SELECT id, name, default_store, grocery_location, substitutes, never_purchase FROM ingredients ORDER BY name;`)
     .all<IngredientMasterRow>()
   return Response.json(
     results.map((r) => ({
@@ -187,6 +209,7 @@ export async function getAllIngredients(db: D1Database): Promise<Response> {
       defaultStore: r.default_store,
       groceryLocation: parseJsonArray(r.grocery_location),
       substitutes: JSON.parse(r.substitutes) as number[],
+      neverPurchase: r.never_purchase === 1,
     })),
   )
 }
@@ -204,6 +227,7 @@ interface IngredientDetailRow {
   substitutes: string
   pantry_status: string | null
   last_purchased_at: string | null
+  never_purchase: number
 }
 
 interface SubstituteRow {
@@ -230,6 +254,10 @@ interface UsedInRow {
  * `sourcing_type` and `manual_override` are deliberately never selected —
  * §6.6 states outright that both are settings-only, "never visible during
  * planning or shopping," and this modal is reachable from the grocery list.
+ * That reasoning does NOT extend to `never_purchase` (Phase 8, migration
+ * 0008): unlike those two, never_purchase has a client-facing toggle that
+ * lives in exactly this popup (§6.9's ingredient detail view), so it has to
+ * round-trip both ways here — read on GET, written through its own op.
  *
  * `GROUP BY r.id` matters and isn't decorative: `recipe_ingredients` has no
  * uniqueness on `(recipe_id, ingredient_id)` (0001's own comment — divided
@@ -243,7 +271,7 @@ export async function getIngredientDetail(db: D1Database, idParam: string): Prom
   const ingredient = await db
     .prepare(
       `SELECT i.id, i.name, i.ingredient_type, i.grocery_location, i.default_store, i.is_specialty,
-              i.cooking_roles, i.usage_frequency, i.contains_allergens, i.substitutes,
+              i.cooking_roles, i.usage_frequency, i.contains_allergens, i.substitutes, i.never_purchase,
               p.status AS pantry_status, p.last_purchased_at
          FROM ingredients i
          LEFT JOIN pantry_state p ON p.ingredient_id = i.id
@@ -291,6 +319,7 @@ export async function getIngredientDetail(db: D1Database, idParam: string): Prom
     usageFrequency: ingredient.usage_frequency,
     cookingRoles: parseJsonArray(ingredient.cooking_roles),
     containsAllergens: parseJsonArray(ingredient.contains_allergens),
+    neverPurchase: ingredient.never_purchase === 1,
     pantry: { status: ingredient.pantry_status, lastPurchasedAt: ingredient.last_purchased_at },
     substitutes: substitutesResult.results.map((s) => ({ id: s.id, name: s.name, pantryStatus: s.pantry_status })),
     usedIn: {

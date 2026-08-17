@@ -507,6 +507,10 @@ export interface IngredientSearchResult {
   name: string
   defaultStore: string | null
   groceryLocation: string[]
+  // Phase 8: surfaced so the cleanup screen's/modal's search results can be
+  // told apart from a normal ingredient at a glance if ever needed — not
+  // currently rendered differently, but part of the real row shape now.
+  neverPurchase: boolean
 }
 
 export async function searchIngredients(query: string): Promise<IngredientSearchResult[]> {
@@ -543,6 +547,10 @@ export interface IngredientDetail {
   pantry: { status: PantryStatus | null; lastPurchasedAt: string | null }
   substitutes: IngredientSubstituteView[]
   usedIn: { count: number; recipes: IngredientUsedInRecipe[] }
+  // Phase 8: drives the "never buy" checkbox in the modal's new edit mode
+  // (IngredientDetailModal.tsx) — when true, this ingredient is dropped
+  // from grocery lists and hidden from the Pantry screen.
+  neverPurchase: boolean
 }
 
 /**
@@ -569,6 +577,12 @@ export interface IngredientMasterItem {
   defaultStore: string | null
   groceryLocation: string[]
   substitutes: number[]
+  // Phase 8: not read anywhere in the offline path yet (the ingredient
+  // master cache exists for §8.4's store-surface offline set — name, store,
+  // aisle, substitutes — and "never buy" doesn't change any of that), but
+  // the real `/api/ingredients/all` row now carries it, so the type should
+  // too rather than silently dropping a field the server actually sends.
+  neverPurchase: boolean
 }
 
 /**
@@ -633,6 +647,25 @@ export type OpType =
   // convention, confirmed with the user. See the handler's docblock in
   // workers/api/src/routes/ops.ts before changing it back.
   | 'recipe.delete'
+  // Phase 8 (in-app ingredient cleanup — docs/PROGRESS.md's "Held for
+  // Phase 8"). Two distinct jobs, not one: `ingredient.link_text` /
+  // `ingredient.unlink_text` / `text.set_never_purchase` link (or flag) a
+  // *display-text* line that has no `ingredient_id` at all — the bulk of
+  // the 261 affected `recipe_ingredients` rows, 151 distinct texts. That's
+  // different in kind from `ingredient.merge`, which folds one real
+  // ingredient *record* into another (e.g. Chives id 21 into Green Onion id
+  // 343) — a genuine merge, not a text-matching problem. Every one of these
+  // is suggested-match-with-confirm; nothing auto-applies (his choice, see
+  // IngredientCleanup.tsx). `ingredient.merge` is a HARD delete of the
+  // source ingredient row with no undo — the same informed override already
+  // recorded for `recipe.delete` above, confirmed with the user again for
+  // this case specifically.
+  | 'ingredient.link_text'
+  | 'ingredient.unlink_text'
+  | 'text.set_never_purchase'
+  | 'ingredient.set_never_purchase'
+  | 'ingredient.update'
+  | 'ingredient.merge'
 
 export async function submitOp(type: OpType, payload: Record<string, unknown>): Promise<boolean> {
   return enqueueOp(type, payload)
@@ -784,6 +817,53 @@ export interface AppSettings {
 export async function fetchSettings(): Promise<AppSettings> {
   const res = await apiFetch('/api/settings', undefined, SLOW_READ_TIMEOUT_MS)
   if (!res.ok) throw new Error('Failed to load settings')
+  return res.json()
+}
+
+// ── Phase 8: in-app ingredient cleanup (docs/PROGRESS.md's "Held for
+// Phase 8") ──────────────────────────────────────────────────────────────
+//
+// The grocery list's unsorted-looking, no-store, no-aisle lines are 261
+// `recipe_ingredients` rows with `ingredient_id IS NULL`, across 151
+// distinct `display_text` values — not bad ingredient records, unlinked
+// text. `fetchCleanupQueue` is the one request that lists every such group
+// for IngredientCleanup.tsx to work through client-side (20 at a time —
+// batching is purely a rendering concern, not a server one).
+//
+// Modeled on `fetchPantry`/`fetchSettings` above, deliberately NOT a
+// read-through cache: like Pantry and Settings, this is a kitchen-counter
+// surface, not a store surface, so it fails fast with `OfflineError`
+// (through `apiFetch`) and lets the screen say so honestly rather than
+// serving a stale partial queue. To be explicit about the boundary: the
+// grocery list's own offline behaviour (§8.4, P0 — "offline shopping must
+// work fully with no network") is completely untouched by this phase.
+// Nothing here changes `fetchGroceryList`, its cache, or its queue path.
+
+export interface CleanupSuggestion {
+  id: number
+  name: string
+}
+
+export interface CleanupGroup {
+  normalizedText: string
+  sampleText: string
+  lineCount: number
+  /** Capped at 3 by the server — use `lineCount` for the real total. */
+  recipes: Array<{ slug: string; title: string }>
+  confidence: 'exact' | 'alias' | 'contained' | 'ambiguous' | 'none'
+  suggestion: CleanupSuggestion | null
+  alternatives: CleanupSuggestion[]
+}
+
+export interface CleanupQueue {
+  totals: { groups: number; lines: number; suggested: number; undecided: number }
+  /** Sorted `lineCount` DESC then alphabetical; already excludes anything with an existing rule. */
+  groups: CleanupGroup[]
+}
+
+export async function fetchCleanupQueue(): Promise<CleanupQueue> {
+  const res = await apiFetch('/api/cleanup/unmatched', undefined, SLOW_READ_TIMEOUT_MS)
+  if (!res.ok) throw new Error('Failed to load the cleanup queue')
   return res.json()
 }
 
