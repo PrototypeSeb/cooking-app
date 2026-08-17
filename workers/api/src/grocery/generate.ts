@@ -27,6 +27,12 @@
  */
 import { aggregateContributions, lineIdentityKey, type Contribution, type GrocerySource } from './aggregate'
 import { resolveAisle, resolveStore } from './routing'
+// The SAME normalizer import/match.ts uses for matching recipe-ingredient
+// text to a master ingredient — deliberately NOT aggregate.ts's weaker
+// normalizeDisplayName (trim + lowercase only). `ingredient_text_rules`
+// (migration 0008) is keyed by this normalizer, so matching against it with
+// anything else would silently under-match. See isNeverPurchased below.
+import { normalizeForMatch } from '../shared/units'
 
 // Slot (breakfast/lunch/dinner/batch_prep) doesn't affect what ingredients
 // a planned meal contributes — every slot's ingredients go on the list
@@ -71,6 +77,20 @@ export interface GenerateInput {
   componentInStock: Set<number>
   ingredientMeta: Map<number, IngredientMeta>
   pantry: Map<number, PantryEntry>
+  /**
+   * Phase 8 (migration 0008) — real ingredient rows explicitly flagged
+   * `never_purchase = 1`. See `isNeverPurchased` below for what this means
+   * and, importantly, what it does NOT mean.
+   */
+  neverPurchaseIngredients: Set<number>
+  /**
+   * Phase 8 — unmatched `display_text` lines explicitly flagged never-buy
+   * via `ingredient_text_rules` (action = 'never_purchase'). Already
+   * normalized with `normalizeForMatch` by the caller (routes/grocery.ts),
+   * so this set's members are ready to compare directly against
+   * `normalizeForMatch(displayText)` — no further normalization here.
+   */
+  neverPurchaseTexts: Set<string>
 }
 
 export interface GeneratedLine {
@@ -92,14 +112,40 @@ function isPantryExcluded(ingredientId: number | null, pantry: Map<number, Pantr
   return entry.status === 'in_stock' && !entry.manualOverride
 }
 
+/**
+ * Phase 8 (migration 0008) — true when this line is covered by an explicit
+ * household "never buy this" flag: either a real ingredient row
+ * (`ingredients.never_purchase = 1`, matched by id) or, for a line with no
+ * linked ingredient at all, an `ingredient_text_rules` entry recorded
+ * against its normalized display text.
+ *
+ * IMPORTANT — this is NOT the same rule as CLAUDE.md's "a grocery item is
+ * never dropped because its quantity failed to parse. Degrade to a
+ * name-only line." That rule exists to stop the APP from silently losing
+ * something it failed to understand — a parsing shortfall must never be
+ * read as "this isn't a real item." This predicate is the opposite
+ * direction entirely: the household has explicitly told the app, out of
+ * band, "this specific line is not a shopping item" (a staple that's
+ * always on hand, or a junk unmatched-text row that was never really an
+ * ingredient in the first place). A parse failure must always still
+ * produce a line; this flag must always suppress one. They read as similar
+ * ("something is missing from the list") but are opposite in cause and
+ * intent, which is exactly why a future reader could plausibly conflate
+ * them and "fix" one by breaking the other — hence spelling it out here.
+ */
+function isNeverPurchased(ingredientId: number | null, displayText: string | null, input: GenerateInput): boolean {
+  if (ingredientId !== null) return input.neverPurchaseIngredients.has(ingredientId)
+  return input.neverPurchaseTexts.has(normalizeForMatch(displayText ?? ''))
+}
+
 function ingredientRowsToContributions(
   rows: RecipeIngredientRow[],
   source: 'from_meal' | 'from_component',
   assignedDate: string | null,
-  pantry: Map<number, PantryEntry>,
+  input: GenerateInput,
 ): Contribution[] {
   return rows
-    .filter((row) => !isPantryExcluded(row.ingredientId, pantry))
+    .filter((row) => !isPantryExcluded(row.ingredientId, input.pantry) && !isNeverPurchased(row.ingredientId, row.displayText, input))
     .map((row) => ({
       recipeId: row.recipeId,
       source,
@@ -135,7 +181,7 @@ export function buildMealDrivenLines(input: GenerateInput): GeneratedLine[] {
   for (const entry of input.entries) {
     // Step 1: this meal's own ingredients.
     const ownRows = input.recipeIngredientsByRecipe.get(entry.recipeId) ?? []
-    contributions.push(...ingredientRowsToContributions(ownRows, 'from_meal', entry.assignedDate, input.pantry))
+    contributions.push(...ingredientRowsToContributions(ownRows, 'from_meal', entry.assignedDate, input))
 
     // Step 2 / D4: required components not currently in stock. The day
     // chip is carried through from the PARENT meal's assignedDate (§6.5.1
@@ -183,7 +229,7 @@ export function buildMealDrivenLines(input: GenerateInput): GeneratedLine[] {
    */
   for (const [componentRecipeId, assignedDate] of neededComponents) {
     const componentRows = input.recipeIngredientsByRecipe.get(componentRecipeId) ?? []
-    contributions.push(...ingredientRowsToContributions(componentRows, 'from_component', assignedDate, input.pantry))
+    contributions.push(...ingredientRowsToContributions(componentRows, 'from_component', assignedDate, input))
   }
 
   // Step 6: aggregate.
@@ -212,6 +258,11 @@ export function buildStapleLines(input: GenerateInput): GeneratedLine[] {
     if (entry.status !== 'out_of_stock' && entry.status !== 'low') continue
     const meta = input.ingredientMeta.get(ingredientId)
     if (meta?.sourcingType !== 'Auto-Trigger') continue
+    // Phase 8 — a staple the household has explicitly flagged never-buy
+    // stops surfacing here, same predicate as the meal-driven path above.
+    // A staple line is always ingredientId-keyed (never display-text-only),
+    // so this only ever checks the ingredient-id half of isNeverPurchased.
+    if (isNeverPurchased(ingredientId, null, input)) continue
     lines.push({
       ingredientId,
       displayName: null,
@@ -272,6 +323,15 @@ export interface ReconcileResult {
  *     made this trip.
  *   - A `needed` item that no longer matches any computed line is
  *     removed, so the list keeps honestly reflecting the current plan.
+ *
+ * Phase 8 note: an ingredient (or text) newly flagged never-purchase needs
+ * NO special handling here. `isNeverPurchased` already stops it from
+ * appearing in `computed` on the next rebuild, so its existing `needed`
+ * row simply falls into the ordinary "no longer matches" branch above and
+ * gets deleted like any other dropped-from-the-plan line — a `bought` or
+ * `skipped` row for it is left alone by the same existing rule. Documented
+ * so nobody goes looking for a never-purchase-specific delete path that
+ * was never added on purpose.
  */
 // Only 'staple' gets its own identity namespace — from_meal and
 // from_component deliberately share one, since a single ingredient

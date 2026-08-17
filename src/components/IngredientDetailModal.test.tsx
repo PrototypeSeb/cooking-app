@@ -19,6 +19,7 @@ function makeDetail(overrides: Partial<IngredientDetail> = {}): IngredientDetail
     pantry: { status: null, lastPurchasedAt: null },
     substitutes: [],
     usedIn: { count: 0, recipes: [] },
+    neverPurchase: false,
     ...overrides,
   }
 }
@@ -100,7 +101,7 @@ describe('IngredientDetailModal', () => {
 
   it('falls back to the cached ingredient master, offline, with an honest "needs a connection" note', async () => {
     await setCachedIngredientMaster([
-      { id: 5, name: 'Ginger', defaultStore: 'Food Lion', groceryLocation: ['Produce'], substitutes: [] },
+      { id: 5, name: 'Ginger', defaultStore: 'Food Lion', groceryLocation: ['Produce'], substitutes: [], neverPurchase: false },
     ])
     vi.spyOn(api, 'fetchIngredientDetail').mockRejectedValue(new OfflineError())
 
@@ -108,5 +109,93 @@ describe('IngredientDetailModal', () => {
 
     await waitFor(() => expect(screen.getByText('Usually from Food Lion')).toBeInTheDocument())
     expect(screen.getByText('The rest needs a connection.')).toBeInTheDocument()
+  })
+
+  it('offline: edit mode is unavailable — no Edit control renders', async () => {
+    await setCachedIngredientMaster([
+      { id: 5, name: 'Ginger', defaultStore: 'Food Lion', groceryLocation: ['Produce'], substitutes: [], neverPurchase: false },
+    ])
+    vi.spyOn(api, 'fetchIngredientDetail').mockRejectedValue(new OfflineError())
+
+    render(<IngredientDetailModal ingredientId={5} onClose={vi.fn()} />)
+
+    await waitFor(() => expect(screen.getByText('Usually from Food Lion')).toBeInTheDocument())
+    expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument()
+  })
+
+  describe('Phase 8 — edit mode', () => {
+    it('the Edit toggle reveals store/aisle/never-buy controls, and Save submits ingredient.update plus ingredient.set_never_purchase only when it changed', async () => {
+      vi.spyOn(api, 'fetchIngredientDetail').mockResolvedValue(
+        makeDetail({ defaultStore: 'Food Lion', groceryLocation: ['Produce'], neverPurchase: false }),
+      )
+      const submitOp = vi.spyOn(api, 'submitOp').mockResolvedValue(true)
+
+      render(<IngredientDetailModal ingredientId={5} onClose={vi.fn()} />)
+      await screen.findByRole('heading', { name: 'Ginger' })
+
+      fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+
+      const select = screen.getByRole('combobox')
+      expect(select).toHaveValue('Food Lion')
+      fireEvent.change(select, { target: { value: 'Aldi' } })
+      fireEvent.click(screen.getByRole('checkbox', { name: /Never buy this/ }))
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+
+      await waitFor(() =>
+        expect(submitOp).toHaveBeenCalledWith('ingredient.update', {
+          ingredientId: 5,
+          defaultStore: 'Aldi',
+          groceryLocation: ['Produce'],
+        }),
+      )
+      expect(submitOp).toHaveBeenCalledWith('ingredient.set_never_purchase', { ingredientId: 5, neverPurchase: true })
+    })
+
+    it('default (non-edit) mode is unaffected by the Edit toggle existing — closing edit mode without saving submits nothing', async () => {
+      vi.spyOn(api, 'fetchIngredientDetail').mockResolvedValue(makeDetail())
+      const submitOp = vi.spyOn(api, 'submitOp').mockResolvedValue(true)
+
+      render(<IngredientDetailModal ingredientId={5} onClose={vi.fn()} />)
+      await screen.findByRole('heading', { name: 'Ginger' })
+
+      fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+
+      expect(screen.getByText('Usually from Food Lion')).toBeInTheDocument()
+      expect(submitOp).not.toHaveBeenCalled()
+    })
+
+    it('the merge flow requires an explicit second confirm before ingredient.merge is submitted — picking a target alone submits nothing', async () => {
+      vi.spyOn(api, 'fetchIngredientDetail').mockResolvedValue(makeDetail({ id: 21, name: 'Chives' }))
+      const submitOp = vi.spyOn(api, 'submitOp').mockResolvedValue(true)
+      vi.spyOn(api, 'searchIngredients').mockResolvedValue([
+        { id: 343, name: 'Green Onion', defaultStore: null, groceryLocation: [], neverPurchase: false },
+      ])
+
+      render(<IngredientDetailModal ingredientId={21} onClose={vi.fn()} />)
+      await screen.findByRole('heading', { name: 'Chives' })
+      fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+
+      fireEvent.change(screen.getByPlaceholderText('Search for an ingredient…'), { target: { value: 'green' } })
+      fireEvent.click(await screen.findByText('Green Onion'))
+
+      // Picking the target alone must not have submitted the merge yet.
+      expect(submitOp).not.toHaveBeenCalledWith('ingredient.merge', expect.anything())
+      expect(screen.getByText(/Merge "Chives" into "Green Onion".*This can't be undone\./)).toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('button', { name: "Merge — can't be undone" }))
+
+      await waitFor(() => expect(submitOp).toHaveBeenCalledWith('ingredient.merge', { sourceId: 21, targetId: 343 }))
+    })
+
+    it('never renders sourcing_type or manual_override in edit mode either (§6.6)', async () => {
+      vi.spyOn(api, 'fetchIngredientDetail').mockResolvedValue(makeDetail())
+      render(<IngredientDetailModal ingredientId={5} onClose={vi.fn()} />)
+      await screen.findByRole('heading', { name: 'Ginger' })
+
+      fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+
+      expect(document.body.textContent).not.toMatch(/sourcing.type|Auto-Trigger|By Exception|manual.override/i)
+    })
   })
 })

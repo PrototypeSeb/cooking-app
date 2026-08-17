@@ -1,0 +1,482 @@
+import { useCallback, useEffect, useState } from 'react'
+import {
+  fetchCleanupQueue,
+  OfflineError,
+  searchIngredients,
+  submitOp,
+  UnauthorizedError,
+  type CleanupGroup,
+  type CleanupQueue,
+  type IngredientSearchResult,
+} from '../lib/api'
+import { Link } from '../router'
+
+/**
+ * Phase 8 — docs/PROGRESS.md's "Held for Phase 8". The grocery list's
+ * unsorted, no-store, no-aisle lines are 261 `recipe_ingredients` rows with
+ * `ingredient_id IS NULL`, across 151 distinct `display_text` values — this
+ * screen is the queue for working through them, reached from Settings.
+ *
+ * **How 151 things are presented, and why:** one request fetches every
+ * group (`fetchCleanupQueue`); everything below is client-side. Groups
+ * split into two sections on the server's own `confidence` field — "Ready
+ * to link" (exact/alias/contained, a real suggestion, one tap) and "Needs a
+ * decision" (ambiguous/none, needs the alternatives list or a search) — so
+ * "151 things" reads as "34 quick ones, then 117", which is the honest
+ * shape of the work. Each section shows 20 at a time with its own
+ * "Show 20 more" — NOT infinite scroll, deliberately: this list mutates
+ * under the thumb as items resolve, and a scroll-anchor jump on a phone
+ * mid-decision is miserable.
+ *
+ * **Suggested-match-with-confirm — nothing auto-applies** (his explicit
+ * choice). There is deliberately no "link all 34 suggested" bulk button:
+ * one confirm covering 34 writes would defeat that choice just as much as
+ * auto-applying would.
+ *
+ * A resolved group (linked or never-buy) does not disappear or reorder —
+ * it collapses in place into an undo-able row, staying exactly where it
+ * was in its section until an explicit "Refresh" reloads the queue from
+ * the server (which will then simply omit it — the server excludes
+ * anything with an existing rule). "Skip" is different in kind: local-only,
+ * non-destructive, no op sent — it just hides the card for this browsing
+ * session, so it's implemented as a client-side filter rather than
+ * resolved state.
+ */
+
+/** How many cards each section reveals at a time. The button labels below
+ * read from this, so changing it can never leave them lying. */
+const BATCH_SIZE = 20
+
+type ResolvedState = { kind: 'linked'; name: string } | { kind: 'neverBuy' }
+
+function GroupCard({
+  group,
+  resolved,
+  onLink,
+  onUnlink,
+  onNeverBuy,
+  onUndoNeverBuy,
+  onSkip,
+}: {
+  group: CleanupGroup
+  resolved: ResolvedState | undefined
+  onLink: (group: CleanupGroup, ingredientId: number, name: string) => Promise<void>
+  onUnlink: (group: CleanupGroup) => Promise<void>
+  onNeverBuy: (group: CleanupGroup) => Promise<void>
+  onUndoNeverBuy: (group: CleanupGroup) => Promise<void>
+  onSkip: (group: CleanupGroup) => void
+}) {
+  const hasSuggestion = group.suggestion !== null
+  const [choosingAlt, setChoosingAlt] = useState(false)
+  const [query, setQuery] = useState('')
+  const [results, setResults] = useState<IngredientSearchResult[]>([])
+  const [busy, setBusy] = useState(false)
+  const [undoing, setUndoing] = useState(false)
+
+  useEffect(() => {
+    if (query.trim().length < 3) {
+      setResults([])
+      return
+    }
+    let cancelled = false
+    searchIngredients(query).then((r) => {
+      if (!cancelled) setResults(r)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [query])
+
+  async function link(ingredientId: number, name: string) {
+    setBusy(true)
+    await onLink(group, ingredientId, name)
+    setBusy(false)
+  }
+
+  async function neverBuy() {
+    setBusy(true)
+    await onNeverBuy(group)
+    setBusy(false)
+  }
+
+  async function undo() {
+    setUndoing(true)
+    if (resolved?.kind === 'linked') await onUnlink(group)
+    else await onUndoNeverBuy(group)
+    setUndoing(false)
+  }
+
+  if (resolved) {
+    const label = resolved.kind === 'linked' ? `Linked to ${resolved.name}` : "Won't buy"
+    return (
+      <li className="flex items-center justify-between gap-2 rounded-xl border border-neutral-200 bg-neutral-50 px-4 py-3 text-sm text-neutral-600">
+        <span className="min-w-0 flex-1 truncate">
+          {group.sampleText} · {label}
+        </span>
+        <button
+          type="button"
+          onClick={undo}
+          disabled={undoing}
+          aria-label={`Undo — ${label} — ${group.sampleText}`}
+          className="shrink-0 rounded-full px-3 py-2.5 text-xs font-medium text-accent-600 hover:bg-accent-50 disabled:opacity-50"
+        >
+          Undo
+        </button>
+      </li>
+    )
+  }
+
+  const extra = group.lineCount - group.recipes.length
+  const recipeNames = group.recipes.map((r) => r.title).join(', ')
+  const showChooser = choosingAlt || !hasSuggestion
+
+  return (
+    <li className="flex flex-col gap-2.5 rounded-xl border border-neutral-200 bg-neutral-0 p-4">
+      <div>
+        <p className="text-sm font-medium text-neutral-800">{group.sampleText}</p>
+        <p className="text-xs text-neutral-600">
+          In {group.lineCount} recipe{group.lineCount === 1 ? '' : 's'}
+          {group.recipes.length > 0 && (
+            <>
+              {' · '}
+              {recipeNames}
+              {extra > 0 && `, +${extra}`}
+            </>
+          )}
+        </p>
+      </div>
+
+      {!showChooser && group.suggestion ? (
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => link(group.suggestion!.id, group.suggestion!.name)}
+            aria-label={`Link to ${group.suggestion.name} — ${group.sampleText}`}
+            className="rounded-full bg-accent-600 px-3.5 py-2.5 text-xs font-medium text-white hover:bg-accent-700 disabled:opacity-50"
+          >
+            Link to {group.suggestion.name}
+          </button>
+          <button
+            type="button"
+            onClick={() => setChoosingAlt(true)}
+            aria-label={`Choose another ingredient — ${group.sampleText}`}
+            className="rounded-full border border-neutral-300 px-3.5 py-2.5 text-xs font-medium text-neutral-700 hover:border-accent-400 hover:text-accent-700"
+          >
+            Choose another
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={neverBuy}
+            aria-label={`Never buy — ${group.sampleText}`}
+            className="rounded-full border border-amber-300 px-3.5 py-2.5 text-xs font-medium text-amber-800 hover:bg-amber-50 disabled:opacity-50"
+          >
+            Never buy
+          </button>
+          <button
+            type="button"
+            onClick={() => onSkip(group)}
+            aria-label={`Skip for now — ${group.sampleText}`}
+            className="rounded-full px-3.5 py-2.5 text-xs font-medium text-neutral-500 hover:bg-neutral-100"
+          >
+            Skip
+          </button>
+        </div>
+      ) : (
+        <div className="flex flex-col gap-2">
+          {group.alternatives.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {group.alternatives.map((alt) => (
+                <button
+                  key={alt.id}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => link(alt.id, alt.name)}
+                  aria-label={`Link to ${alt.name} — ${group.sampleText}`}
+                  className="rounded-full bg-neutral-100 px-3 py-2.5 text-xs font-medium text-neutral-700 hover:bg-neutral-200 disabled:opacity-50"
+                >
+                  {alt.name}
+                </button>
+              ))}
+            </div>
+          )}
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search for an ingredient…"
+            aria-label={`Search for an ingredient to link — ${group.sampleText}`}
+            className="w-full rounded-lg border border-neutral-300 bg-neutral-0 px-3 py-2.5 text-sm text-neutral-800 outline-none focus:border-accent-500 focus:ring-2 focus:ring-accent-200"
+          />
+          {query.trim().length > 0 && query.trim().length < 3 && (
+            <p className="text-xs text-neutral-400">Keep typing…</p>
+          )}
+          {results.length > 0 && (
+            <ul className="flex flex-col divide-y divide-neutral-100">
+              {results.map((r) => (
+                <li key={r.id}>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => link(r.id, r.name)}
+                    className="block w-full py-2 text-left text-sm text-neutral-800 hover:bg-neutral-50 disabled:opacity-50"
+                  >
+                    {r.name}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="flex flex-wrap gap-2">
+            {hasSuggestion && (
+              <button
+                type="button"
+                onClick={() => setChoosingAlt(false)}
+                className="rounded-full px-3.5 py-2.5 text-xs font-medium text-neutral-500 hover:bg-neutral-100"
+              >
+                Back
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={busy}
+              onClick={neverBuy}
+              aria-label={`Never buy — ${group.sampleText}`}
+              className="rounded-full border border-amber-300 px-3.5 py-2.5 text-xs font-medium text-amber-800 hover:bg-amber-50 disabled:opacity-50"
+            >
+              Never buy
+            </button>
+            <button
+              type="button"
+              onClick={() => onSkip(group)}
+              aria-label={`Skip for now — ${group.sampleText}`}
+              className="rounded-full px-3.5 py-2.5 text-xs font-medium text-neutral-500 hover:bg-neutral-100"
+            >
+              Skip
+            </button>
+          </div>
+        </div>
+      )}
+    </li>
+  )
+}
+
+export function IngredientCleanup({ onUnauthorized }: { onUnauthorized: () => void }) {
+  const [queue, setQueue] = useState<CleanupQueue | undefined>(undefined)
+  const [offline, setOffline] = useState(false)
+  const [error, setError] = useState(false)
+  // Keyed by normalizedText — a group resolved (linked or never-buy) stays
+  // in place as a collapsed row rather than disappearing, until Refresh.
+  const [resolved, setResolved] = useState<Record<string, ResolvedState>>({})
+  // Skip is local-only and non-destructive (no op) — a plain client filter.
+  const [skipped, setSkipped] = useState<Set<string>>(new Set())
+  const [readyVisible, setReadyVisible] = useState(BATCH_SIZE)
+  const [decisionVisible, setDecisionVisible] = useState(BATCH_SIZE)
+
+  const load = useCallback(() => {
+    setOffline(false)
+    setError(false)
+    setResolved({})
+    setSkipped(new Set())
+    setReadyVisible(BATCH_SIZE)
+    setDecisionVisible(BATCH_SIZE)
+    fetchCleanupQueue()
+      .then(setQueue)
+      .catch((err) => {
+        if (err instanceof UnauthorizedError) onUnauthorized()
+        else if (err instanceof OfflineError) setOffline(true)
+        else setError(true)
+      })
+  }, [onUnauthorized])
+
+  useEffect(load, [load])
+
+  async function handleLink(group: CleanupGroup, ingredientId: number, name: string) {
+    const ok = await submitOp('ingredient.link_text', {
+      normalizedText: group.normalizedText,
+      sampleText: group.sampleText,
+      ingredientId,
+    })
+    if (ok) setResolved((prev) => ({ ...prev, [group.normalizedText]: { kind: 'linked', name } }))
+  }
+
+  async function handleUnlink(group: CleanupGroup) {
+    const ok = await submitOp('ingredient.unlink_text', { normalizedText: group.normalizedText })
+    if (ok) {
+      setResolved((prev) => {
+        const next = { ...prev }
+        delete next[group.normalizedText]
+        return next
+      })
+    }
+  }
+
+  async function handleNeverBuy(group: CleanupGroup) {
+    const ok = await submitOp('text.set_never_purchase', {
+      normalizedText: group.normalizedText,
+      sampleText: group.sampleText,
+      neverPurchase: true,
+    })
+    if (ok) setResolved((prev) => ({ ...prev, [group.normalizedText]: { kind: 'neverBuy' } }))
+  }
+
+  async function handleUndoNeverBuy(group: CleanupGroup) {
+    const ok = await submitOp('text.set_never_purchase', {
+      normalizedText: group.normalizedText,
+      sampleText: group.sampleText,
+      neverPurchase: false,
+    })
+    if (ok) {
+      setResolved((prev) => {
+        const next = { ...prev }
+        delete next[group.normalizedText]
+        return next
+      })
+    }
+  }
+
+  function handleSkip(group: CleanupGroup) {
+    setSkipped((prev) => new Set(prev).add(group.normalizedText))
+  }
+
+  if (offline) {
+    return (
+      <div className="mx-auto w-full max-w-3xl px-4 pt-10 pb-24 text-center sm:px-6">
+        <p className="text-sm text-neutral-600">Ingredient cleanup needs a connection.</p>
+        <p className="mt-2 text-sm text-neutral-400">Your grocery list still works offline.</p>
+      </div>
+    )
+  }
+  if (error) {
+    return (
+      <div className="flex flex-col items-center gap-3 p-6 text-center">
+        <p className="text-sm text-neutral-500">Couldn't load the cleanup queue.</p>
+        <button
+          type="button"
+          onClick={load}
+          className="rounded-lg border border-neutral-300 bg-neutral-0 px-4 py-2 text-sm font-medium text-neutral-700 hover:border-accent-400 hover:text-accent-700"
+        >
+          Reload
+        </button>
+      </div>
+    )
+  }
+  if (queue === undefined) {
+    return <p className="p-6 text-center text-sm text-neutral-400">Loading…</p>
+  }
+
+  const readyGroups = queue.groups.filter(
+    (g) => (g.confidence === 'exact' || g.confidence === 'alias' || g.confidence === 'contained') && !skipped.has(g.normalizedText),
+  )
+  const decisionGroups = queue.groups.filter(
+    (g) => (g.confidence === 'ambiguous' || g.confidence === 'none') && !skipped.has(g.normalizedText),
+  )
+  const visibleReady = readyGroups.slice(0, readyVisible)
+  const visibleDecision = decisionGroups.slice(0, decisionVisible)
+
+  const total = queue.totals.groups
+  const sortedCount = Object.keys(resolved).length
+  const pct = total > 0 ? Math.round((sortedCount / total) * 100) : 0
+
+  return (
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-4 pt-4 pb-24 sm:px-6">
+      <div className="flex items-center justify-between">
+        <h1 className="text-xl font-medium text-neutral-800">Ingredient cleanup</h1>
+        <Link to="/settings" className="text-sm font-medium text-accent-600 hover:underline">
+          Settings
+        </Link>
+      </div>
+
+      {total === 0 ? (
+        <div className="rounded-xl border border-dashed border-neutral-300 p-8 text-center">
+          <p className="text-sm font-medium text-neutral-800">All caught up</p>
+          <p className="mt-1 text-sm text-neutral-600">
+            Every recipe line is linked to an ingredient — the grocery list is fully sorted.
+          </p>
+        </div>
+      ) : (
+        <>
+          <div className="flex flex-col gap-2 rounded-xl border border-neutral-200 bg-neutral-0 p-4">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-sm font-medium text-neutral-800">
+                {sortedCount} of {total} sorted out
+              </p>
+              <button type="button" onClick={load} className="shrink-0 rounded-lg px-2 py-2.5 text-xs font-medium text-accent-600 hover:underline">
+                Refresh
+              </button>
+            </div>
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-neutral-100">
+              <div className="h-full rounded-full bg-accent-600" style={{ width: `${pct}%` }} />
+            </div>
+            <p className="text-xs text-neutral-600">
+              These are the recipe lines showing up on the grocery list with no store or aisle.
+            </p>
+          </div>
+
+          <section className="flex flex-col gap-3">
+            <h2 className="text-sm font-medium text-neutral-800">Ready to link · {readyGroups.length}</h2>
+            {readyGroups.length === 0 ? (
+              <p className="text-sm text-neutral-400">Nothing here right now.</p>
+            ) : (
+              <ul className="flex flex-col gap-2">
+                {visibleReady.map((g) => (
+                  <GroupCard
+                    key={g.normalizedText}
+                    group={g}
+                    resolved={resolved[g.normalizedText]}
+                    onLink={handleLink}
+                    onUnlink={handleUnlink}
+                    onNeverBuy={handleNeverBuy}
+                    onUndoNeverBuy={handleUndoNeverBuy}
+                    onSkip={handleSkip}
+                  />
+                ))}
+              </ul>
+            )}
+            {readyGroups.length > visibleReady.length && (
+              <button
+                type="button"
+                onClick={() => setReadyVisible((n) => n + BATCH_SIZE)}
+                className="self-center rounded-full border border-neutral-300 px-4 py-2.5 text-sm font-medium text-neutral-700 hover:border-accent-400 hover:text-accent-700"
+              >
+                Show {BATCH_SIZE} more
+              </button>
+            )}
+          </section>
+
+          <section className="flex flex-col gap-3">
+            <h2 className="text-sm font-medium text-neutral-800">Needs a decision · {decisionGroups.length}</h2>
+            {decisionGroups.length === 0 ? (
+              <p className="text-sm text-neutral-400">Nothing here right now.</p>
+            ) : (
+              <ul className="flex flex-col gap-2">
+                {visibleDecision.map((g) => (
+                  <GroupCard
+                    key={g.normalizedText}
+                    group={g}
+                    resolved={resolved[g.normalizedText]}
+                    onLink={handleLink}
+                    onUnlink={handleUnlink}
+                    onNeverBuy={handleNeverBuy}
+                    onUndoNeverBuy={handleUndoNeverBuy}
+                    onSkip={handleSkip}
+                  />
+                ))}
+              </ul>
+            )}
+            {decisionGroups.length > visibleDecision.length && (
+              <button
+                type="button"
+                onClick={() => setDecisionVisible((n) => n + BATCH_SIZE)}
+                className="self-center rounded-full border border-neutral-300 px-4 py-2.5 text-sm font-medium text-neutral-700 hover:border-accent-400 hover:text-accent-700"
+              >
+                Show {BATCH_SIZE} more
+              </button>
+            )}
+          </section>
+        </>
+      )}
+    </div>
+  )
+}

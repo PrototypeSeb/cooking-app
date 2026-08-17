@@ -42,6 +42,15 @@ import {
   type RecipeClonePayload,
   type RecipeUpdatePayload,
 } from '../import/create-recipe'
+import {
+  buildLinkTextStatements,
+  buildUnlinkTextStatements,
+  buildNeverPurchaseTextStatements,
+  type LinkTextPayload,
+  type UnlinkTextPayload,
+  type NeverPurchaseTextPayload,
+} from '../ingredients/text-rules'
+import { buildIngredientMergeStatements, type IngredientMergePayload } from '../ingredients/merge'
 
 export interface OpRequest {
   opId: string
@@ -525,6 +534,103 @@ const recipeDelete: Handler = async (db, payload) => {
   ]
 }
 
+// ── ingredient.* (§6.9b, Phase 8 cleanup) ──────────────────────────────
+//
+// The first four delegate to workers/api/src/ingredients/text-rules.ts and
+// ingredients/merge.ts's pure statement builders, exactly like recipeCreate/
+// recipeClone/recipeUpdate above delegate to import/create-recipe.ts — this
+// file's job is only to unwrap the op's untyped payload and hand it off. See
+// those files' headers for the actual cleanup reasoning; nothing about it is
+// repeated here.
+
+const ingredientLinkText: Handler = async (db, payload, clientTs) => {
+  return buildLinkTextStatements(db, payload as unknown as LinkTextPayload, clientTs)
+}
+
+const ingredientUnlinkText: Handler = async (db, payload, clientTs) => {
+  return buildUnlinkTextStatements(db, payload as unknown as UnlinkTextPayload, clientTs)
+}
+
+const textSetNeverPurchase: Handler = async (db, payload, clientTs) => {
+  return buildNeverPurchaseTextStatements(db, payload as unknown as NeverPurchaseTextPayload, clientTs)
+}
+
+const ingredientMerge: Handler = async (db, payload, clientTs) => {
+  return buildIngredientMergeStatements(db, payload as unknown as IngredientMergePayload, clientTs)
+}
+
+/**
+ * `never_purchase` (migration 0008(a)) is a shopping-list preference on a
+ * REAL `ingredients` row — "we have a standing jar of this" / "we'll never
+ * buy this" — and must touch `ingredients` alone. `household_rules` is D6
+ * dietary-safety enforcement (no peanuts ever, pork lunch-only), read by
+ * `pick/constraints.ts` as a hard filter. Agent A flagged this explicitly
+ * while writing the migration: collapsing the two would mean flagging a
+ * merely-disliked or already-stocked ingredient as never_purchase silently
+ * made every recipe containing it unrecommendable, which nobody asking to
+ * stop buying breadcrumbs would expect. This handler is the enforcement
+ * point for that boundary at the write layer — it emits exactly one
+ * statement, against exactly one table, and nothing here ever reads or
+ * writes `household_rules`. See ops.test.ts's "writes ONLY ingredients" case,
+ * which asserts this against the fake's actual table state.
+ */
+const ingredientSetNeverPurchase: Handler = async (db, payload, clientTs) => {
+  const { ingredientId, neverPurchase } = payload as { ingredientId: number; neverPurchase: boolean }
+  return [
+    db
+      .prepare(`UPDATE ingredients SET never_purchase = ?, updated_at = ? WHERE id = ? AND updated_at <= ?;`)
+      .bind(neverPurchase ? 1 : 0, clientTs, ingredientId, clientTs),
+  ]
+}
+
+/** Exhaustive per migration 0001's `default_store` CHECK — see that constraint before touching this list. */
+const ALLOWED_STORES = ['Food Lion', 'GMart', 'Aldi', 'Compare Foods', "Sam's Club", 'Online'] as const
+
+/**
+ * §6.9's ingredient detail popup, the store/aisle edit fields. Both are
+ * plain preference edits — never gated on LWW conflict-worthiness beyond the
+ * usual `updated_at` guard.
+ *
+ * `defaultStore` is validated here, against the schema's exact enumerated
+ * set, rather than let a typo hit the column's CHECK constraint: the same
+ * failure mode `import/create-recipe.ts`'s `resolveDisplayText` docblock
+ * describes for `recipe_ingredients` — a CHECK violation rolls back the
+ * WHOLE batch (this op's own sync_ops sentinel included) and surfaces as an
+ * opaque SQL error instead of a message that names the bad field. Rejecting
+ * it here turns that into a clear, catchable Error instead.
+ *
+ * `groceryLocation` is validated as an array of strings before being stored
+ * as JSON text — the column only enforces `json_valid`, which a bare string
+ * or a number would still satisfy while silently breaking every downstream
+ * `JSON.parse(...) as string[]` reader (grocery/routing.ts's `resolveAisle`
+ * among them).
+ *
+ * Not written here, and not missing: `is_specialty` is a GENERATED VIRTUAL
+ * column (migration 0001) derived from `default_store` — `IN ('GMart',
+ * 'Compare Foods')`. Editing the store alone automatically moves the
+ * ingredient in and out of "specialty trip" grouping with no extra write.
+ * Worth saying explicitly, because a diff that touches `default_store` but
+ * never touches `is_specialty` looks like a missed update otherwise.
+ */
+const ingredientUpdate: Handler = async (db, payload, clientTs) => {
+  const { ingredientId, defaultStore = null, groceryLocation } = payload as {
+    ingredientId: number; defaultStore?: string | null; groceryLocation: unknown
+  }
+
+  if (defaultStore !== null && !ALLOWED_STORES.includes(defaultStore as (typeof ALLOWED_STORES)[number])) {
+    throw new Error(`Invalid defaultStore "${defaultStore}" — must be one of ${ALLOWED_STORES.join(', ')}, or null.`)
+  }
+  if (!Array.isArray(groceryLocation) || groceryLocation.some((loc) => typeof loc !== 'string')) {
+    throw new Error('groceryLocation must be an array of strings.')
+  }
+
+  return [
+    db
+      .prepare(`UPDATE ingredients SET default_store = ?, grocery_location = ?, updated_at = ? WHERE id = ? AND updated_at <= ?;`)
+      .bind(defaultStore, JSON.stringify(groceryLocation), clientTs, ingredientId, clientTs),
+  ]
+}
+
 // ── dispatch ────────────────────────────────────────────────────────────
 
 const HANDLERS: Record<string, Handler> = {
@@ -548,6 +654,12 @@ const HANDLERS: Record<string, Handler> = {
   'recipe.update': recipeUpdate,
   'recipe.set_hero_image': recipeSetHeroImage,
   'recipe.delete': recipeDelete,
+  'ingredient.link_text': ingredientLinkText,
+  'ingredient.unlink_text': ingredientUnlinkText,
+  'text.set_never_purchase': textSetNeverPurchase,
+  'ingredient.merge': ingredientMerge,
+  'ingredient.set_never_purchase': ingredientSetNeverPurchase,
+  'ingredient.update': ingredientUpdate,
 }
 
 function isDuplicateOpError(err: unknown): boolean {

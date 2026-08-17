@@ -2792,3 +2792,118 @@ those ingredients from the Pantry screen.
 The never-buy flag needs **migration 0008 plus `npm run db:migrate:remote`
 at deploy time** — the first schema change since 0007, and easy to forget
 because no other recent work has needed one.
+
+---
+
+## Phase 8 — in-app ingredient cleanup (2026-08-17)
+
+Phase 7's held-over item 6, built as its own pass. Four agents on disjoint
+file sets, then an integration pass. **891 tests across 55 files, all
+passing** (was 811/51), clean `npm run build`, clean workers typecheck, no
+new lint warnings.
+
+### What shipped
+
+- **Migration 0008** — `ingredients.never_purchase`, `ingredients.updated_at`
+  (epoch-backfilled), and a new `ingredient_text_rules` table. No triggers,
+  no table rebuilds, so plain `db:migrate:remote` applies it.
+- **A cleanup queue at `/cleanup`**, reached from Settings, which carries the
+  outstanding count. One unpaginated request, batched to 20 client-side.
+- **Linking unmatched text** to a real ingredient, with a suggestion from
+  `import/match.ts` and nothing auto-applied.
+- **Merging two real ingredient records**, repointing all eight referencing
+  tables, then hard-deleting the source (D-27).
+- **A never-buy flag** for both real ingredients and unmatched text, which
+  drops them from grocery generation and hides them from Pantry.
+- **Editing in the §6.9 ingredient popup** — default store, aisle, never-buy,
+  and merge — behind an "Edit" toggle, so the read-only shopping-time view is
+  unchanged.
+
+### The four things worth knowing before touching this again
+
+**1. `never_purchase` is NOT a dietary rule, and the boundary is tested both
+ways.** "I don't buy this" and "this can never be recommended" are different
+household facts; the second is D6, with real safety consequences. Collapsing
+them would mean flagging an ingredient you merely stopped buying silently
+made every recipe containing it unrecommendable. `ops.test.ts` asserts
+`ingredient.set_never_purchase` leaves `household_rules` byte-for-byte
+unchanged, and `merge.test.ts` asserts `matchesRule`/`isNeverRecommend` do
+not fire from the flag. Nothing in this phase reads `pick/constraints.ts`.
+
+**2. The merge is deliberately exempt from last-write-wins (D-28).** This was
+a real bug found in review, not a style choice. Every other mutating write in
+this codebase ends `AND updated_at <= ?clientTs` and the merge builder
+originally did too — but its final `DELETE FROM ingredients` cannot be
+guarded that way, so guarding only the companion writes made the merge
+*partial*: a merge queued offline and delivered after an ordinary store edit
+from the ingredient popup silently skipped the allergen union **while still
+deleting the source**, which is exactly the D6 "no peanuts, ever" hole
+HAZARD 1 exists to close. There is a named regression test
+("a stale merge must never half-apply"). Do not restore the guard for
+consistency's sake — read `merge.ts`'s "Why none of these writes carries the
+usual LWW guard" section first.
+
+**3. Linking keeps `display_text`, and that is load-bearing.** A
+`recipe_ingredients` row may carry BOTH an `ingredient_id` and a
+`display_text` — `create-recipe.ts`'s `resolveDisplayText` writes the name as
+display text even on linked lines, so a typo'd name degrades instead of
+tripping the table's CHECK and losing a whole imported recipe. Two
+consequences: linking is reversible for free (just null the id back), and an
+unlink keyed purely on normalized text would wrongly sever links that were
+never part of this cleanup. That is why `ingredient_text_rules.linked_row_ids`
+records the exact repointed row ids. There is a test for precisely this trap.
+
+**4. Every text decision is keyed by `normalizeForMatch`**, the importer's
+normalizer — NOT `grocery/aggregate.ts`'s `normalizeDisplayName`, which only
+trims and lowercases and exists for a different job. Sharing the importer's
+normalizer is what lets a link here also write an `aliases` entry that
+teaches `import/match.ts` to match the same text on a future web import.
+`match.ts`'s own docblock notes `aliases` has been `[]` for all 389 rows
+since Phase 0, so the alias tier has never fired against the real library;
+this phase is the first thing that populates it.
+
+### Deliberately not built
+
+- **No merge undo.** Sebastian was asked directly, with the snapshot-ledger
+  alternative costed, and chose the smaller build (D-27).
+- **No "link all 34 suggested" bulk button.** His decision was
+  suggested-match-with-confirm; one confirm covering 34 writes would defeat
+  that as much as auto-applying would.
+- **No pagination on `/api/cleanup/unmatched`.** ~151 groups is the same scale
+  as the 232-recipe library this codebase already fetches whole; paginating
+  costs round trips against §8.4a and offset-pages silently skip items as
+  earlier ones resolve.
+- **No cross-screen invalidation.** A screen that opened the ingredient popup
+  (Grocery, Recipe Detail) does not auto-refresh after an edit or merge, so a
+  name can read stale until the next load. Real, minor, and a genuine
+  architectural addition to fix — `submitOp` only ever promises "queued"
+  anyway. Noting it rather than pretending it doesn't happen.
+
+### Verification — read this before believing anything visual
+
+**Tests only. Nothing here was seen in a browser.** The dev auth bypass is
+blocked by the permission classifier and was not attempted (Phase 7 already
+made that a standing constraint, not a one-off). The cleanup queue at real
+phone width, the two-section split, "Show 20 more", and the popup's new edit
+mode — including its bottom-sheet keyboard behaviour, which is why it now
+uses `useVisualViewport` — have never been looked at. **A real-device pass is
+the highest-value next action.**
+
+### What the next session needs to know
+
+- **The 151 groups have not actually been cleaned up.** This phase shipped
+  the tool, not the outcome. The queue is a manual, one-decision-at-a-time
+  surface by design, so working through it is Sebastian's, and the grocery
+  list only improves as he does — followed by a **grocery rebuild**, since
+  cleanup changes take effect on the next rebuild, not retroactively.
+- The `aliases` field starts filling up from here. If future imports start
+  matching things they shouldn't, a bad alias learned from a link is the
+  first place to look.
+- A merge can leave two grocery rows for one ingredient in the same list
+  until the next rebuild collapses them. Not a constraint violation
+  (`grocery_items` has no UNIQUE on `(list_id, ingredient_id)`, by design)
+  and `Grocery.tsx`'s same-name clustering covers the interim.
+- `plans.test.ts` asserts the ingredient-detail response shape exactly — that
+  is the guard keeping `sourcing_type`/`manual_override` from leaking to a
+  grocery-reachable surface. Adding a field to that endpoint means updating
+  that assertion on purpose, which is the point.

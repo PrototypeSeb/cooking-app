@@ -40,7 +40,13 @@ describe('applyGroceryOpOptimistically', () => {
 
   it('records a substitute name from the cached ingredient master, not just the id', () => {
     const list = makeList([makeItem({ id: 1, status: 'needed' })])
-    const master: IngredientMasterItem[] = [{ id: 99, name: 'White Onion', defaultStore: 'Food Lion', groceryLocation: ['Produce'], substitutes: [] }]
+    // `neverPurchase` is Phase 8 (migration 0008). It rides along on the
+    // cached master but has no bearing on optimistic grocery patching —
+    // never-purchase filtering happens server-side at generation time
+    // (grocery/generate.ts), so this fixture just has to satisfy the type.
+    const master: IngredientMasterItem[] = [
+      { id: 99, name: 'White Onion', defaultStore: 'Food Lion', groceryLocation: ['Produce'], substitutes: [], neverPurchase: false },
+    ]
     const next = applyGroceryOpOptimistically(
       list,
       makeOp('grocery.set_status', { itemId: 1, status: 'skipped', skipReason: 'substituting', substitutedIngredientId: 99 }),
@@ -59,7 +65,9 @@ describe('applyGroceryOpOptimistically', () => {
 
   it('appends a temp row for a manual add, resolving name/store from the ingredient master', () => {
     const list = makeList([])
-    const master: IngredientMasterItem[] = [{ id: 42, name: 'Cilantro', defaultStore: 'GMart', groceryLocation: ['Produce'], substitutes: [] }]
+    const master: IngredientMasterItem[] = [
+      { id: 42, name: 'Cilantro', defaultStore: 'GMart', groceryLocation: ['Produce'], substitutes: [], neverPurchase: false },
+    ]
     const next = applyGroceryOpOptimistically(list, makeOp('grocery.add_manual', { ingredientId: 42 }), master)
     expect(next.items).toHaveLength(1)
     expect(next.items[0].name).toBe('Cilantro')

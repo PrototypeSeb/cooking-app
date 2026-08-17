@@ -17,6 +17,7 @@ import { buildSessionCookie, isHttpsRequest, issueSessionToken, verifyPasscode, 
 import { getImage } from './routes/images'
 import { getRecipeDetail, listRecipes } from './routes/recipes'
 import { getAllIngredients, getIngredientDetail, getPlan, searchIngredients } from './routes/plans'
+import { getUnmatchedIngredientText } from './routes/cleanup'
 import { getGroceryList, rebuildGroceryList } from './routes/grocery'
 import { getPickOptions, postPick } from './routes/pick'
 import { getPantry, getSettings } from './routes/pantry'
@@ -112,6 +113,12 @@ export default {
       const ingredientMatch = pathname.match(/^\/api\/ingredients\/(\d+)$/)
       if (ingredientMatch && request.method === 'GET') {
         return getIngredientDetail(env.DB, ingredientMatch[1])
+      }
+
+      // Phase 8 (§6.9b): the ingredient-cleanup queue — see routes/cleanup.ts
+      // for why this is one unpaginated request.
+      if (pathname === '/api/cleanup/unmatched' && request.method === 'GET') {
+        return getUnmatchedIngredientText(env.DB)
       }
 
       if (pathname === '/api/grocery-list' && request.method === 'GET') {

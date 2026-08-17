@@ -6,24 +6,39 @@ building a feature. Do not re-derive decisions already logged there (§13).
 
 ## Current state (2026-08-17)
 
-**Phase 7 (second field-report pass) shipped and deployed** — six of seven
-follow-up issues: Recipes header icon controls, Pick session persistence
-across navigation, multi-add from Plan's "+ Dinner", denser plan cards,
-collapsible grocery stores, and a By Store / By Section grocery view.
+**Phase 8 (in-app ingredient cleanup) shipped and deployed** — PRD §6.9b.
+A cleanup queue at `/cleanup` off Settings for linking the 151 distinct
+unmatched `display_text` values to real ingredients, ingredient merging,
+a never-buy flag covering both real ingredients and unmatched text, and
+store/aisle/merge editing inside the §6.9 ingredient popup. Read the
+Phase 8 entry in docs/PROGRESS.md before touching any of it — four things
+there are load-bearing and easy to undo by accident:
 
-**The seventh — in-app ingredient cleanup — is the next session's work**,
-already scoped with Sebastian. Read Phase 7's "Held for Phase 8" section in
-docs/PROGRESS.md before starting it: the headline finding is that the
-grocery list's duplicate/junk lines are **261 `recipe_ingredients` rows
-with `ingredient_id IS NULL` (151 distinct texts)**, not bad ingredient
-records — so the fix is mostly *linking unmatched text*, not merging. That
-section also lists three hazards (allergen union on merge vs. the D6 peanut
-rule, `pantry_state`'s PK conflict, `substitutes` JSON rewriting) and the
-fact that it needs **migration 0008 + `npm run db:migrate:remote`**.
+- **`never_purchase` is NOT a dietary rule** and must never reach
+  `pick/constraints.ts`. Tested both ways.
+- **The merge is deliberately exempt from last-write-wins (D-28)** — a real
+  bug found in review, not a style choice. Its final `DELETE` can't be
+  guarded, so guarding its companion writes made the merge *partial* and
+  silently dropped the allergen union. Don't "restore consistency."
+- **Linking keeps `display_text`**, and `ingredient_text_rules.linked_row_ids`
+  exists because a row can carry both an `ingredient_id` and a `display_text`.
+- **Text decisions are keyed by `normalizeForMatch`**, the importer's
+  normalizer, not `aggregate.ts`'s weaker `normalizeDisplayName`.
+
+**Phase 8 shipped the tool, not the outcome** — the 151 groups still need
+working through by hand, followed by a grocery rebuild. And like Phases 6
+and 7 it is **test-verified, not eye-verified**: no browser ever rendered
+the cleanup queue or the popup's new edit mode. A real-device pass remains
+the highest-value next action.
+
+**Phase 7 (second field-report pass)** shipped six of seven follow-up
+issues: Recipes header icon controls, Pick session persistence across
+navigation, multi-add from Plan's "+ Dinner", denser plan cards,
+collapsible grocery stores, and a By Store / By Section grocery view.
 
 **Test counts before 2026-08-17 were inflated ~4.5x** by stale worktrees
 under `.claude/worktrees/` that vitest was collecting. Fixed with a vitest
-`exclude` in vite.config.ts. The real suite is ~811 tests / 51 files — if
+`exclude` in vite.config.ts. The real suite is ~891 tests / 55 files — if
 you see a number in the thousands, something is wrong again.
 
 ## Earlier state (2026-08-17, Phase 6)
@@ -139,7 +154,11 @@ starting anything new — don't re-derive any of this from the code.
   Enforced in `workers/api/src/pick/constraints.ts` as a **filter that runs
   before any scoring** — never as a weight, which a strong enough candidate
   could outvote. Anything new that must never be recommended goes there,
-  not in `score.ts`.
+  not in `score.ts`. The converse also holds: `ingredients.never_purchase`
+  (§6.9b) is a **shopping-list preference, not a dietary rule** — it must
+  never be read by `constraints.ts` or turned into a `household_rules` row.
+  "We don't buy this" and "this can never be recommended" are different
+  facts, and only the second one is a safety constraint.
 - **A grocery item is never dropped** because its quantity failed to parse.
   Degrade to a name-only line.
 - **Step-level timeline fields ship in the Phase 0 schema** — `duration_minutes`,
