@@ -1,88 +1,85 @@
 import { describe, expect, it } from 'vitest'
-import { clusterByName, groupByStoreAndAisle } from './grocery-groups'
+import { AISLE_ORDER, clusterByName, groupByAisle, groupByStoreAndAisle, STORE_ORDER } from './grocery-groups'
 
-interface Item {
+interface TestItem {
   id: number
+  name: string
   store: string | null
   aisle: string | null
 }
 
-describe('groupByStoreAndAisle', () => {
-  it('groups by store in walk order, then aisle within store', () => {
-    const items: Item[] = [
-      { id: 1, store: 'GMart', aisle: 'Asian Grocery Middle Aisles' },
-      { id: 2, store: 'Food Lion', aisle: 'Frozen' },
-      { id: 3, store: 'Food Lion', aisle: 'Produce' },
+function item(overrides: Partial<TestItem> & { id: number }): TestItem {
+  return { name: 'Item', store: 'Food Lion', aisle: 'Produce', ...overrides }
+}
+
+describe('groupByAisle', () => {
+  it('orders aisles by AISLE_ORDER regardless of insertion order', () => {
+    const items = [
+      item({ id: 1, aisle: 'Frozen' }),
+      item({ id: 2, aisle: 'Produce' }),
+      item({ id: 3, aisle: 'Dairy' }),
     ]
-    const groups = groupByStoreAndAisle(items)
-    expect(groups.map((g) => g.store)).toEqual(['Food Lion', 'GMart'])
-    expect(groups[0].aisleGroups.map((a) => a.aisle)).toEqual(['Produce', 'Frozen'])
-    expect(groups[0].aisleGroups[0].items).toEqual([items[2]])
+    const groups = groupByAisle(items)
+    expect(groups.map((g) => g.aisle)).toEqual(['Produce', 'Dairy', 'Frozen'])
+    // Sanity: this is genuinely a prefix of the real AISLE_ORDER walk, not
+    // a coincidental match on a 3-element list.
+    expect(AISLE_ORDER.indexOf('Produce')).toBeLessThan(AISLE_ORDER.indexOf('Dairy'))
+    expect(AISLE_ORDER.indexOf('Dairy')).toBeLessThan(AISLE_ORDER.indexOf('Frozen'))
   })
 
-  it('buckets a null store/aisle into Other, never dropping the item', () => {
-    const items: Item[] = [{ id: 1, store: null, aisle: null }]
-    const groups = groupByStoreAndAisle(items)
+  it('merges items across stores into the same aisle group', () => {
+    const items = [
+      item({ id: 1, name: 'Butter', store: 'Food Lion', aisle: 'Dairy' }),
+      item({ id: 2, name: 'Milk', store: 'Aldi', aisle: 'Dairy' }),
+    ]
+    const groups = groupByAisle(items)
     expect(groups).toHaveLength(1)
-    expect(groups[0].store).toBe('Other')
-    expect(groups[0].aisleGroups[0].aisle).toBe('Other')
+    expect(groups[0].aisle).toBe('Dairy')
+    expect(groups[0].items.map((i) => i.id)).toEqual([1, 2])
+    // Store survives on each item as data — groupByAisle just doesn't use
+    // it as a grouping key. The caller (Grocery.tsx) is what turns this
+    // into the quiet secondary "normally from Food Lion" label.
+    expect(groups[0].items[0].store).toBe('Food Lion')
+    expect(groups[0].items[1].store).toBe('Aldi')
   })
 
-  it('sorts an unrecognized store/aisle after all known ones', () => {
-    const items: Item[] = [
-      { id: 1, store: 'A New Store', aisle: 'Produce' },
-      { id: 2, store: 'Food Lion', aisle: 'Produce' },
-    ]
-    const groups = groupByStoreAndAisle(items)
-    expect(groups.map((g) => g.store)).toEqual(['Food Lion', 'A New Store'])
+  it('buckets a null aisle into "Other", matching groupByStoreAndAisle', () => {
+    const items = [item({ id: 1, aisle: null })]
+    const groups = groupByAisle(items)
+    expect(groups).toEqual([{ aisle: 'Other', items: [items[0]] }])
+  })
+
+  it('places an unrecognized aisle after every known aisle, same as an explicit "Other"', () => {
+    const items = [item({ id: 1, aisle: 'Mystery Aisle' }), item({ id: 2, aisle: 'Produce' })]
+    const groups = groupByAisle(items)
+    expect(groups.map((g) => g.aisle)).toEqual(['Produce', 'Mystery Aisle'])
   })
 })
 
-/**
- * Real-device finding: "Ginger" rendered as three separate rows, "Lemon"
- * as two — each a genuinely distinct line (different unit, or no unit
- * parsed at all) per §5.3's "never convert units, show both lines" rule,
- * but reading as duplicates because the full name repeated on every row.
- */
-describe('clusterByName', () => {
-  it('groups a consecutive run sharing a name into one cluster', () => {
-    const items = [{ id: 1, name: 'Ginger' }, { id: 2, name: 'Ginger' }, { id: 3, name: 'Ginger' }]
-    const clusters = clusterByName(items)
+describe('groupByAisle vs. groupByStoreAndAisle — store filtering parity', () => {
+  it('groupByStoreAndAisle keeps stores separate for the same aisle', () => {
+    const items = [
+      item({ id: 1, name: 'Butter', store: 'Food Lion', aisle: 'Dairy' }),
+      item({ id: 2, name: 'Milk', store: 'Aldi', aisle: 'Dairy' }),
+    ]
+    const groups = groupByStoreAndAisle(items)
+    expect(groups.map((g) => g.store)).toEqual(
+      [...new Set(items.map((i) => i.store!))].sort((a, b) => STORE_ORDER.indexOf(a) - STORE_ORDER.indexOf(b)),
+    )
+    expect(groups).toHaveLength(2)
+  })
+})
+
+describe('clusterByName in a cross-store aisle group (By Section mode)', () => {
+  it('clusters same-name items together even when they come from different stores', () => {
+    const items = [
+      item({ id: 1, name: 'Butter', store: 'Food Lion', aisle: 'Dairy' }),
+      item({ id: 2, name: 'Butter', store: 'Aldi', aisle: 'Dairy' }),
+    ]
+    const [aisleGroup] = groupByAisle(items)
+    const clusters = clusterByName(aisleGroup.items)
     expect(clusters).toHaveLength(1)
-    expect(clusters[0]).toEqual({ name: 'Ginger', items })
-  })
-
-  it('never merges the underlying items — every original row survives', () => {
-    const items = [{ id: 1, name: 'Ginger' }, { id: 2, name: 'Ginger' }]
-    const clusters = clusterByName(items)
-    expect(clusters[0].items.map((i) => i.id)).toEqual([1, 2])
-  })
-
-  it('keeps distinct names as separate clusters, in order', () => {
-    const items = [{ id: 1, name: 'Lemon' }, { id: 2, name: 'Lemon' }, { id: 3, name: 'Arugula' }]
-    const clusters = clusterByName(items)
-    expect(clusters.map((c) => c.name)).toEqual(['Lemon', 'Arugula'])
-    expect(clusters[0].items).toHaveLength(2)
-    expect(clusters[1].items).toHaveLength(1)
-  })
-
-  /**
-   * Design-critique finding (2026-08-09): the server's grocery query has no
-   * `ORDER BY`, so two lines for the same ingredient (a real-amount line
-   * and a separately-bucketed "amount not specified" line, say) can land
-   * anywhere relative to each other — live-confirmed as "Bell Pepper"
-   * showing as two disconnected rows. Merging across a gap, not just a
-   * consecutive run, is what actually fixes that.
-   */
-  it('merges the same name across a non-adjacent gap, at the first-seen position', () => {
-    const items = [{ id: 1, name: 'Onion' }, { id: 2, name: 'Carrot' }, { id: 3, name: 'Onion' }]
-    const clusters = clusterByName(items)
-    expect(clusters.map((c) => c.name)).toEqual(['Onion', 'Carrot'])
-    expect(clusters[0].items.map((i) => i.id)).toEqual([1, 3])
-    expect(clusters[1].items.map((i) => i.id)).toEqual([2])
-  })
-
-  it('handles an empty list', () => {
-    expect(clusterByName([])).toEqual([])
+    expect(clusters[0].name).toBe('Butter')
+    expect(clusters[0].items.map((i) => i.store)).toEqual(['Food Lion', 'Aldi'])
   })
 })

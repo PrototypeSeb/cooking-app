@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Plan } from './Plan'
 import * as api from '../lib/api'
@@ -71,6 +71,32 @@ describe('Plan — pool vs. day-grid layout', () => {
     await waitFor(() => expect(screen.getByText('Plan')).toBeInTheDocument())
     expect(screen.queryByText(/Couldn't load your plan/)).not.toBeInTheDocument()
     expect(fetchPlan).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('Plan — day chip suppression', () => {
+  it('does not render an "Unassigned" chip on a pool card (the section label already says it)', async () => {
+    vi.spyOn(api, 'fetchPlan').mockResolvedValue(makePlan([entry({ id: 1, recipeTitle: 'Pool Dinner', assignedDate: null })]))
+
+    render(<Plan onUnauthorized={vi.fn()} />)
+
+    expect(await screen.findByText('Pool Dinner')).toBeInTheDocument()
+    expect(screen.getByText('Unassigned (1)')).toBeInTheDocument() // the section label
+    expect(screen.queryByText('Unassigned', { selector: 'span' })).not.toBeInTheDocument()
+  })
+
+  it('does not render a day-abbreviation chip on an assigned card (the day column already says it)', async () => {
+    const dates = currentWeekDates()
+    vi.spyOn(api, 'fetchPlan').mockResolvedValue(makePlan([entry({ id: 1, recipeTitle: 'Monday Dinner', assignedDate: dates[0] })]))
+
+    render(<Plan onUnauthorized={vi.fn()} />)
+
+    expect(await screen.findByText('Monday Dinner')).toBeInTheDocument()
+    // Scoped to the card itself (not the page) so this doesn't depend on
+    // whether "today" happens to also be this day — the day column's own
+    // heading lives outside this element regardless.
+    const card = screen.getByText('Monday Dinner').closest('.relative') as HTMLElement
+    expect(within(card).queryByText(/^(Sun|Mon|Tue|Wed|Thu|Fri|Sat)$/)).not.toBeInTheDocument()
   })
 })
 

@@ -6,6 +6,28 @@ building a feature. Do not re-derive decisions already logged there (§13).
 
 ## Current state (2026-08-17)
 
+**Phase 7 (second field-report pass) shipped and deployed** — six of seven
+follow-up issues: Recipes header icon controls, Pick session persistence
+across navigation, multi-add from Plan's "+ Dinner", denser plan cards,
+collapsible grocery stores, and a By Store / By Section grocery view.
+
+**The seventh — in-app ingredient cleanup — is the next session's work**,
+already scoped with Sebastian. Read Phase 7's "Held for Phase 8" section in
+docs/PROGRESS.md before starting it: the headline finding is that the
+grocery list's duplicate/junk lines are **261 `recipe_ingredients` rows
+with `ingredient_id IS NULL` (151 distinct texts)**, not bad ingredient
+records — so the fix is mostly *linking unmatched text*, not merging. That
+section also lists three hazards (allergen union on merge vs. the D6 peanut
+rule, `pantry_state`'s PK conflict, `substitutes` JSON rewriting) and the
+fact that it needs **migration 0008 + `npm run db:migrate:remote`**.
+
+**Test counts before 2026-08-17 were inflated ~4.5x** by stale worktrees
+under `.claude/worktrees/` that vitest was collecting. Fixed with a vitest
+`exclude` in vite.config.ts. The real suite is ~811 tests / 51 files — if
+you see a number in the thousands, something is wrong again.
+
+## Earlier state (2026-08-17, Phase 6)
+
 **Phase 6 (field-report fix pass) shipped and deployed** — eleven issues
 Sebastian reported from real daily use, fixed in one pass. Read the newest
 entry in docs/PROGRESS.md before touching any of: `pick/shortlist.ts`
@@ -21,7 +43,7 @@ Also new: `src/lib/useVisualViewport.ts`, which every bottom sheet with a
 text input must use — iOS Safari's keyboard shrinks only the visual
 viewport, so a `fixed` bottom-anchored sheet otherwise sits underneath it.
 
-**That pass was test-verified but NOT eye-verified** (3693 tests green;
+**That pass was test-verified but NOT eye-verified** (811 tests green;
 the local-dev auth bypass was blocked by the permission classifier and
 correctly reverted rather than routed around). The safe-area header fix
 and the iOS keyboard fix cannot be verified anywhere but real hardware —

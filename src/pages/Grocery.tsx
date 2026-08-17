@@ -10,7 +10,7 @@ import {
   type IngredientSearchResult,
 } from '../lib/api'
 import { formatAmount } from '../lib/format'
-import { clusterByName, groupByStoreAndAisle, STORE_ORDER } from '../lib/grocery-groups'
+import { clusterByName, groupByAisle, groupByStoreAndAisle, STORE_ORDER } from '../lib/grocery-groups'
 import { getCachedGroceryList, subscribeCacheChanged } from '../lib/offline/cache'
 import { useVisualViewport } from '../lib/useVisualViewport'
 import { Link } from '../router'
@@ -25,6 +25,33 @@ const SHOPPERS = [
   { id: 1, name: 'Sebastian' },
   { id: 2, name: 'Maizah' },
 ]
+
+// Phase 7 quick wins (direct user feedback), both following RecipeLibrary's
+// sessionStorage pattern for the same reason that file documents: forgiving
+// a tab-switch is worth it, but which stores you had collapsed on some
+// unrelated past trip — or which view you happened to leave it in — isn't a
+// setting that should survive as a stale default into next week's shop.
+// try/catch on write, tolerant parse on read, spread/fallback over defaults.
+type GroceryViewMode = 'store' | 'section'
+const VIEW_STORAGE_KEY = 'cooking-app:grocery-view'
+const COLLAPSED_STORES_KEY = 'cooking-app:grocery-collapsed-stores'
+const COLLAPSED_AISLES_KEY = 'cooking-app:grocery-collapsed-aisles'
+
+function loadStoredViewMode(): GroceryViewMode {
+  const raw = sessionStorage.getItem(VIEW_STORAGE_KEY)
+  return raw === 'section' ? 'section' : 'store'
+}
+
+function loadStoredCollapsedSet(key: string): Set<string> {
+  try {
+    const raw = sessionStorage.getItem(key)
+    if (!raw) return new Set()
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? new Set(parsed.filter((v): v is string => typeof v === 'string')) : new Set()
+  } catch {
+    return new Set()
+  }
+}
 
 function SubstitutePicker({ onPick, onClose }: { onPick: (ingredient: IngredientSearchResult) => void; onClose: () => void }) {
   const [query, setQuery] = useState('')
@@ -100,6 +127,7 @@ function ItemRow({
   onChanged,
   onWhy,
   hideName,
+  showStore,
 }: {
   item: GroceryItem
   shopperId: number | null
@@ -113,6 +141,18 @@ function ItemRow({
    * than one ingredient with three quantity lines.
    */
   hideName?: boolean
+  /**
+   * True only in By Section view, where a row's aisle group can span
+   * stores. The store is a quiet secondary label here, not a decision the
+   * shopper needs made for them — they've deliberately left the store walk
+   * order behind for this trip, but still want to know where the item
+   * normally comes from. Uses the same neutral-600 token as the qty/note
+   * line above (already measured ≥4.5:1 against this background) rather
+   * than reaching for an unverified lighter gray just because this label
+   * is lower priority — "quiet" here means smaller and appended, not
+   * under-contrast.
+   */
+  showStore?: boolean
 }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [substituteFor, setSubstituteFor] = useState(false)
@@ -135,6 +175,7 @@ function ItemRow({
   ]
     .filter((s): s is string => Boolean(s))
     .join(' · ')
+  const storeLabel = showStore ? `usually ${item.store ?? 'Other'}` : null
 
   return (
     <li className={`flex items-center gap-2 py-2 ${busy ? 'opacity-60' : ''}`}>
@@ -149,6 +190,7 @@ function ItemRow({
           <span className={`text-sm ${resolved ? 'text-neutral-600 line-through' : 'text-neutral-700'}`}>
             {qty ?? 'amount not specified'}
             {note && <span className="text-neutral-600"> · {note}</span>}
+            {storeLabel && <span className="text-neutral-600"> · {storeLabel}</span>}
           </span>
         ) : (
           <>
@@ -156,6 +198,7 @@ function ItemRow({
             <span className="text-xs text-neutral-600">
               {qty}
               {note && ` · ${note}`}
+              {storeLabel && ` · ${storeLabel}`}
             </span>
           </>
         )}
@@ -253,12 +296,18 @@ function ItemCluster({
   onChanged,
   onWhy,
   onShowIngredient,
+  showStore,
 }: {
   items: GroceryItem[]
   shopperId: number | null
   onChanged: () => void
   onWhy: (item: GroceryItem) => void
   onShowIngredient: (ingredientId: number | null) => void
+  /** Forwarded to every `ItemRow` — see that prop's docblock. Only ever
+   * true for By Section aisle groups, which are the one place on this
+   * screen where a cluster's items can legitimately come from different
+   * stores (see `clusterByName`'s Phase 7 addendum in grocery-groups.ts). */
+  showStore?: boolean
 }) {
   return (
     <>
@@ -270,6 +319,7 @@ function ItemCluster({
             shopperId={shopperId}
             onChanged={onChanged}
             onWhy={() => onWhy(cluster.items[0])}
+            showStore={showStore}
           />
         ) : (
           // Same ingredient, multiple lines that §5.3 forbids merging
@@ -294,7 +344,15 @@ function ItemCluster({
             )}
             <ul className="flex flex-col divide-y divide-neutral-100 border-l-2 border-neutral-100 pl-3">
               {cluster.items.map((item) => (
-                <ItemRow key={item.id} item={item} shopperId={shopperId} onChanged={onChanged} onWhy={() => onWhy(item)} hideName />
+                <ItemRow
+                  key={item.id}
+                  item={item}
+                  shopperId={shopperId}
+                  onChanged={onChanged}
+                  onWhy={() => onWhy(item)}
+                  hideName
+                  showStore={showStore}
+                />
               ))}
             </ul>
           </li>
@@ -318,6 +376,15 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [cartOpen, setCartOpen] = useState(false)
   const [shopModeStores, setShopModeStores] = useState<Set<string> | null>(null)
   const [shopperId, setShopperId] = useState<number | null>(null)
+  const [viewMode, setViewMode] = useState<GroceryViewMode>(loadStoredViewMode)
+  // Two independent collapse spaces, not one shared "collapsed sections"
+  // set: which stores are collapsed in By Store view and which aisles are
+  // collapsed in By Section view are different questions with different
+  // keys ("Food Lion" vs. "Produce" aren't even guaranteed disjoint
+  // strings), and keeping them separate means switching views back and
+  // forth doesn't clobber either one's collapsed state.
+  const [collapsedStores, setCollapsedStores] = useState<Set<string>>(() => loadStoredCollapsedSet(COLLAPSED_STORES_KEY))
+  const [collapsedAisles, setCollapsedAisles] = useState<Set<string>>(() => loadStoredCollapsedSet(COLLAPSED_AISLES_KEY))
 
   const load = useCallback(() => {
     setError(false)
@@ -341,6 +408,50 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
       if (cached) setList(cached)
     })
   }, [load])
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(VIEW_STORAGE_KEY, viewMode)
+    } catch {
+      // Best-effort — private-mode/quota storage failures shouldn't surface
+      // as an error; losing the view preference is a minor regression, not
+      // a broken screen.
+    }
+  }, [viewMode])
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(COLLAPSED_STORES_KEY, JSON.stringify([...collapsedStores]))
+    } catch {
+      // Same tradeoff as above.
+    }
+  }, [collapsedStores])
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(COLLAPSED_AISLES_KEY, JSON.stringify([...collapsedAisles]))
+    } catch {
+      // Same tradeoff as above.
+    }
+  }, [collapsedAisles])
+
+  function toggleStoreCollapsed(store: string) {
+    setCollapsedStores((prev) => {
+      const next = new Set(prev)
+      if (next.has(store)) next.delete(store)
+      else next.add(store)
+      return next
+    })
+  }
+
+  function toggleAisleCollapsed(aisle: string) {
+    setCollapsedAisles((prev) => {
+      const next = new Set(prev)
+      if (next.has(aisle)) next.delete(aisle)
+      else next.add(aisle)
+      return next
+    })
+  }
 
   async function handleRebuild() {
     setRebuilding(true)
@@ -427,7 +538,19 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
   // or store from rendering as an empty husk — no separate "is this group
   // empty" check needed.
   const neededItems = filteredItems.filter((i) => i.status === 'needed')
-  const groups = groupByStoreAndAisle(neededItems)
+  // The two views are just two different projections of the same
+  // `neededItems` — no separate fetch, no separate filtering. By Store is
+  // the existing store→aisle walk; By Section (Phase 7 quick win, direct
+  // user feedback: "the sorting by store gets in the way" of deliberately
+  // buying something at whichever store you're actually standing in) is
+  // aisle→(all stores). The "Shopping today" store-filter chips above
+  // already ran on `filteredItems`, so a store hidden by that filter simply
+  // never contributes items to either projection — collapsing (below) is a
+  // lighter-weight, purely-visual layer on top of that, never a competing
+  // way to hide a store.
+  const storeGroups = viewMode === 'store' ? groupByStoreAndAisle(neededItems) : null
+  const aisleGroups = viewMode === 'section' ? groupByAisle(neededItems) : null
+  const hasNeededGroups = viewMode === 'store' ? (storeGroups?.length ?? 0) > 0 : (aisleGroups?.length ?? 0) > 0
   const neededCount = list.items.filter((i) => i.status === 'needed').length
 
   // Staples were never filtered by shopModeStores before this change, so
@@ -457,6 +580,41 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
         >
           {rebuilding ? 'Rebuilding…' : 'Rebuild from plan'}
         </button>
+      </div>
+
+      {/* By Store / By Section (Phase 7 quick win, direct user feedback:
+          "I'd like to be able to swap views on the fly like the list/grid
+          view on the recipes page"). The persistence mechanic — one piece
+          of state, sessionStorage-backed, flipped by a single control — is
+          modelled directly on RecipeLibrary's grid/list toggle. The visual
+          form deliberately isn't a copy of that icon-only button, though:
+          "grid vs. list" has a near-universal glyph pair, but "by store"
+          vs. "by aisle" doesn't, and this screen already has its own
+          established toggle idiom directly below (the "Shopping today" /
+          "Who's shopping" chip rows) — a two-chip segmented control reusing
+          that exact pattern needs no new legend and stays consistent with
+          the rest of this screen rather than importing a different
+          screen's affordance wholesale. */}
+      <div className="flex items-center gap-2">
+        <span className="text-xs font-medium tracking-wide text-neutral-500 uppercase">View:</span>
+        <div className="flex overflow-hidden rounded-full border border-neutral-200">
+          <button
+            type="button"
+            onClick={() => setViewMode('store')}
+            aria-pressed={viewMode === 'store'}
+            className={`px-3 py-3 text-xs font-medium ${viewMode === 'store' ? 'bg-accent-600 text-white' : 'bg-neutral-0 text-neutral-600'}`}
+          >
+            By Store
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode('section')}
+            aria-pressed={viewMode === 'section'}
+            className={`px-3 py-3 text-xs font-medium ${viewMode === 'section' ? 'bg-accent-600 text-white' : 'bg-neutral-0 text-neutral-600'}`}
+          >
+            By Section
+          </button>
+        </div>
       </div>
 
       {rebuildError && (
@@ -545,38 +703,104 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
           and the collapsed cart would just be blank, which reads as broken
           rather than done (CLAUDE.md: "if a screen needs explaining, it's
           a bug"). */}
-      {list.items.length > 0 && groups.length === 0 && neededStaples.length === 0 && (
+      {list.items.length > 0 && !hasNeededGroups && neededStaples.length === 0 && (
         <p className="rounded-xl border border-dashed border-neutral-300 p-5 text-center text-sm text-neutral-500">
           Everything's in My Cart — you're ready to check out.
         </p>
       )}
 
-      {groups.map((storeGroup) => (
-        <section key={storeGroup.store} className="flex flex-col gap-3">
-          <h2 className="flex items-center gap-2 text-sm font-medium text-neutral-700">
-            {storeGroup.store}
-            {(storeGroup.store === 'GMart' || storeGroup.store === 'Compare Foods') && (
-              <span className="rounded-full bg-accent-100 px-1.5 py-0.5 text-[10px] font-medium text-accent-700">Specialty trip</span>
-            )}
-          </h2>
-          {storeGroup.aisleGroups.map((aisleGroup) => (
-            <div key={aisleGroup.aisle}>
-              {/* neutral-600, not -400: -400 on this background measured
-                  ~2.36:1, under the 3:1 non-text floor. */}
-              <p className="pb-1 text-xs font-medium tracking-wide text-neutral-600 uppercase">{aisleGroup.aisle}</p>
-              <ul className="divide-y divide-neutral-100">
-                <ItemCluster
-                  items={aisleGroup.items}
-                  shopperId={shopperId}
-                  onChanged={load}
-                  onWhy={(item) => setWhyItem(item)}
-                  onShowIngredient={(id) => setIngredientModalId(id)}
-                />
-              </ul>
-            </div>
-          ))}
-        </section>
-      ))}
+      {viewMode === 'store' &&
+        storeGroups!.map((storeGroup) => {
+          const collapsed = collapsedStores.has(storeGroup.store)
+          return (
+            <section key={storeGroup.store} className="flex flex-col gap-3">
+              {/* Reuses the same +/− disclosure language already on this
+                  screen (Staples / My Cart below) rather than inventing a
+                  third pattern. The whole header row is the tap target —
+                  min-h-11 keeps it ≥44px even though the text itself is
+                  shorter than that. */}
+              <button
+                type="button"
+                onClick={() => toggleStoreCollapsed(storeGroup.store)}
+                aria-expanded={!collapsed}
+                // Explicit aria-label rather than relying on the button's
+                // inferred text content: the "Shopping today" filter chips
+                // above render this same store name as their own button
+                // text, and without a distinct accessible name a screen
+                // reader (and testing-library's role query) can't tell
+                // "filter to Food Lion" and "collapse Food Lion's section"
+                // apart.
+                aria-label={`${collapsed ? 'Expand' : 'Collapse'} ${storeGroup.store}${collapsed ? `, ${storeGroup.items.length} needed` : ''}`}
+                className="flex min-h-11 items-center justify-between gap-2 text-left"
+              >
+                <h2 className="flex items-center gap-2 text-sm font-medium text-neutral-700">
+                  {storeGroup.store}
+                  {(storeGroup.store === 'GMart' || storeGroup.store === 'Compare Foods') && (
+                    <span className="rounded-full bg-accent-100 px-1.5 py-0.5 text-[10px] font-medium text-accent-700">Specialty trip</span>
+                  )}
+                  {/* Collapsed-header count: a collapsed store isn't opaque
+                      about how much work is still in it. storeGroup.items is
+                      already the needed-only subset (groupByStoreAndAisle is
+                      only ever handed neededItems above), so its length is
+                      exactly the "still needed" count with no extra filter. */}
+                  {collapsed && <span className="text-xs font-normal text-neutral-500">· {storeGroup.items.length} needed</span>}
+                </h2>
+                <span className="text-neutral-400">{collapsed ? '+' : '−'}</span>
+              </button>
+              {!collapsed &&
+                storeGroup.aisleGroups.map((aisleGroup) => (
+                  <div key={aisleGroup.aisle}>
+                    {/* neutral-600, not -400: -400 on this background measured
+                        ~2.36:1, under the 3:1 non-text floor. */}
+                    <p className="pb-1 text-xs font-medium tracking-wide text-neutral-600 uppercase">{aisleGroup.aisle}</p>
+                    <ul className="divide-y divide-neutral-100">
+                      <ItemCluster
+                        items={aisleGroup.items}
+                        shopperId={shopperId}
+                        onChanged={load}
+                        onWhy={(item) => setWhyItem(item)}
+                        onShowIngredient={(id) => setIngredientModalId(id)}
+                      />
+                    </ul>
+                  </div>
+                ))}
+            </section>
+          )
+        })}
+
+      {viewMode === 'section' &&
+        aisleGroups!.map((aisleGroup) => {
+          const collapsed = collapsedAisles.has(aisleGroup.aisle)
+          return (
+            <section key={aisleGroup.aisle} className="flex flex-col gap-3">
+              <button
+                type="button"
+                onClick={() => toggleAisleCollapsed(aisleGroup.aisle)}
+                aria-expanded={!collapsed}
+                aria-label={`${collapsed ? 'Expand' : 'Collapse'} ${aisleGroup.aisle}${collapsed ? `, ${aisleGroup.items.length} needed` : ''}`}
+                className="flex min-h-11 items-center justify-between gap-2 text-left"
+              >
+                <h2 className="flex items-center gap-2 text-sm font-medium text-neutral-700">
+                  {aisleGroup.aisle}
+                  {collapsed && <span className="text-xs font-normal text-neutral-500">· {aisleGroup.items.length} needed</span>}
+                </h2>
+                <span className="text-neutral-400">{collapsed ? '+' : '−'}</span>
+              </button>
+              {!collapsed && (
+                <ul className="divide-y divide-neutral-100">
+                  <ItemCluster
+                    items={aisleGroup.items}
+                    shopperId={shopperId}
+                    onChanged={load}
+                    onWhy={(item) => setWhyItem(item)}
+                    onShowIngredient={(id) => setIngredientModalId(id)}
+                    showStore
+                  />
+                </ul>
+              )}
+            </section>
+          )
+        })}
 
       {/* Only still-needed staples render here — a resolved staple moves
           into "My Cart" below like any other resolved item (see the
