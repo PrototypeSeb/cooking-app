@@ -4,7 +4,36 @@ Mobile-first PWA replacing a Notion meal-planning system for a two-person
 household. Full spec: `docs/PRD.md` — read the relevant section before
 building a feature. Do not re-derive decisions already logged there (§13).
 
-## Current state (2026-08-19, fix pass)
+## Current state (2026-08-19, trim pass)
+
+**A second small pass removed four things and reordered one**, all by
+direct request. Read the newest docs/PROGRESS.md entry first. What's easy
+to undo by accident:
+
+- **The grocery WHO'S SHOPPING selector is gone**, and with it the client
+  half of `resolvedBy`. The op field and `grocery_items.resolved_by` still
+  exist server-side and still default to NULL — deliberately no longer
+  populated. Don't re-add it as a "missing" payload key.
+- **`IconFlag` is a modified transcription**, unlike `IconCutlery` and
+  `IconClock`. Hugeicons' free set has no pole-less flag, so `Flag02Icon`'s
+  staff path is deleted and the remaining cloth is re-centred with
+  `translate(0 3)`. Don't "restore the missing path" or drop the transform.
+- **Recipes' count disc leads the chip row**, and the `SORTED BY …` line is
+  deleted. `SORT_LABELS` stays — it's still the sort control's accessible
+  name.
+- **Usage frequency is off the Pantry screen** in both places it appeared
+  (the expanded detail line and the collapsed row's meta badge).
+  `usageFrequency` stays in `api.ts` and still renders in §6.9's
+  `IngredientDetailModal`, which is a different surface and was left alone.
+
+**"Always put on the list" (`pantry_state.manual_override`) is a
+subtraction guard, not an addition rule.** It is read only by
+`isPantryExcluded` in `grocery/generate.ts`: it stops an `in_stock`
+ingredient being removed from the list when a planned meal calls for it.
+It never puts anything on a list by itself. There is no per-ingredient
+"always buy regardless of meals" capability in the app.
+
+## Earlier state (2026-08-19, fix pass)
 
 **A four-part fix pass shipped on top of Blend draft 3.** Read the newest
 docs/PROGRESS.md entry before touching Grocery, RecipeLibrary, Pantry, or

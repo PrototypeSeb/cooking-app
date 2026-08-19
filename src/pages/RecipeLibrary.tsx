@@ -193,11 +193,11 @@ function loadStoredGroup(): GroupMode | null {
  * in its current form; those comments are preserved at their call sites
  * below because every one of them documents a real bug.
  *
- * What Blend adds is the row of round white controls, the pill search
- * field, and a visible "SORTED BY …" line. That last one is new: the sort
- * control has been icon-only since the Phase 7 width fix, with the value
- * living only in an `aria-label`, so a sighted user who cycled it had a
- * dot and no word. The canvas puts the answer on screen.
+ * What Blend adds is the row of round white controls and the pill search
+ * field. The sort control has been icon-only since the Phase 7 width fix,
+ * with the value living only in an `aria-label` — a sighted user who
+ * cycled it gets a dot and no word on screen, which is a known gap, not
+ * something this pass silently fixed.
  */
 export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [recipes, setRecipes] = useState<RecipeSummary[] | null>(null)
@@ -462,14 +462,28 @@ export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }
           </button>
         </div>
 
-        {/* Grouping chips + a live "shown" count.
+        {/* A live "shown" count + grouping chips.
             The count replaces the old "232 dishes you two actually cook"
             subtitle, which stated a constant while the thing a user
             actually wants to know — how much survived the filters they
             just set — was nowhere on screen. It sits in a sage disc rather
             than a text line because it changes as you type and needs to be
-            findable in peripheral vision. */}
-        <div className="flex items-center justify-between gap-2">
+            findable in peripheral vision. It leads the row, ahead of the
+            chips that change it, because it's the answer to "how much
+            survived" — that reads before the controls you'd tweak next,
+            not after them. */}
+        <div className="flex items-center gap-2">
+          <span
+            aria-label={`${results.length} recipes shown`}
+            className="flex h-[42px] w-[42px] shrink-0 flex-col items-center justify-center rounded-full bg-sage-700 text-white"
+          >
+            <span aria-hidden className="font-display text-[15px] leading-none font-semibold">
+              {results.length}
+            </span>
+            <span aria-hidden className="mt-0.5 text-[7.5px] leading-none font-extrabold tracking-[0.08em]">
+              SHOWN
+            </span>
+          </span>
           {/* Icon-only chips, not labeled ones — "Cuisine" / "Meal Type" /
               "Cook Time" wrapped onto two rows on a real phone, eating
               vertical space above the list. The three questions are
@@ -497,22 +511,7 @@ export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }
               )
             })}
           </div>
-          <span
-            aria-label={`${results.length} recipes shown`}
-            className="flex h-[42px] w-[42px] shrink-0 flex-col items-center justify-center rounded-full bg-sage-700 text-white"
-          >
-            <span aria-hidden className="font-display text-[15px] leading-none font-semibold">
-              {results.length}
-            </span>
-            <span aria-hidden className="mt-0.5 text-[7.5px] leading-none font-extrabold tracking-[0.08em]">
-              SHOWN
-            </span>
-          </span>
         </div>
-
-        <p className="px-1 text-[11px] font-extrabold tracking-[0.08em] text-neutral-600">
-          SORTED BY {SORT_LABELS[sortBy].toUpperCase()}
-        </p>
       </div>
 
       {error === 'offline' && (
