@@ -225,6 +225,10 @@ export async function postPick(db: D1Database, body: PickRequestBody, now = new 
     dinners: clamp(body.dinners ?? DEFAULT_INPUTS.dinners, 0, 14),
     lunches: clamp(body.lunches ?? DEFAULT_INPUTS.lunches, 0, 14),
     batchPrep: clamp(body.batchPrep ?? DEFAULT_INPUTS.batchPrep, 0, 7),
+    // Explicit rather than left to the spread above: a body that carries
+    // the key with an `undefined` value would otherwise overwrite the
+    // default with `undefined`, and every downstream check is `!== null`.
+    maxCookTime: body.maxCookTime ?? null,
   }
 
   const seed = body.seed ?? Math.floor(Math.random() * 1_000_000)

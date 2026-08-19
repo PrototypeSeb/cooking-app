@@ -2907,3 +2907,210 @@ the highest-value next action.**
   is the guard keeping `sourcing_type`/`manual_override` from leaking to a
   grocery-reachable surface. Adding a field to that endpoint means updating
   that assertion on purpose, which is the point.
+
+## Blend redesign — the whole app relaid out (2026-08-18)
+
+Implemented `Redesign C - Blend.dc.html` from the Claude Design project
+`7bd2c005-3847-4423-9677-23bd0a5ce532` (the same files are checked in at
+`docs/App interface redesign proposals.zip`). This is a full visual and
+structural pass over all six primary screens, not a paint job — read "what
+was deliberately removed" before assuming anything below is an oversight.
+
+### The one product decision, made by the user
+
+Blend's thesis is **"a pool of meals, not a calendar."** Its Plan screen has
+no days on it at all. The app had a seven-day drag-and-drop week grid
+(PRD §6.5 F6), day chips, and a "Tonight" callout on Home.
+
+Offered three options — keep the grid and restyle it, put it behind a
+toggle, or drop it entirely — Sebastian chose **drop it entirely**. So:
+
+- The `DndContext` / `useDroppable` week grid is gone from `Plan.tsx`.
+- Day chips are gone. The "Move to day…" menu is gone.
+- Home's "Tonight" callout is gone (it depended on a meal being dated today).
+- `AddToPlanSheet`'s optional day picker is gone; it now asks one question.
+- **`plan.move_entry` still exists server-side and still works. Nothing in
+  the client calls it.** Not removed — the op is harmless, and the column
+  holds real historical data.
+- `assigned_date` stays in the schema and in the `PlanEntry` payload. Undo
+  still round-trips whatever value a pre-redesign entry carries.
+- **`@dnd-kit/core` is now an unused dependency.** Deliberately left in
+  `package.json` — removing a dependency is the user's call, not a side
+  effect of a design change.
+
+PRD §6.5 F6 is retired by this decision, and §6.1's "Tonight callout" with
+it. §6.1's *other* claim — "a *list*, not a calendar… the whole pool is
+visible at once so a meal can be cooked out of order without re-planning" —
+is what the app now actually is.
+
+### Design system (`src/index.css`)
+
+The warm-neutral/cream ground and the single sage accent are gone. Blend's
+ground is cool grey (`#f3f2f2`), surfaces are pure white at 22–30px radii,
+and two accents do distinct jobs: **terracotta = act on this**, **sage =
+this is settled**. Type is Caprasimo (display) over Figtree (body).
+
+**Three colors deliberately depart from the canvas, and it matters.** The
+canvas's literal hexes were measured rather than trusted, and three fail
+WCAG AA for normal-size text:
+
+| canvas value | measured | used for |
+| --- | --- | --- |
+| white on `#c67139` | 3.61:1 | button labels |
+| white on `#7a8a5e` | 3.73:1 | button labels |
+| `#7d7979` on ground | 3.85:1 | 11–12.5px metadata |
+
+Each role therefore **splits in two**: the canvas hex is kept for non-text
+fills (artwork tiles, progress bar, status dots, the big display numeral),
+which only owe the 3:1 graphical floor and clear it; a one-step-deeper
+sibling carries anything with body text on top — `accent-700 #a85a27`
+(5.06:1), `sage-700 #67754b` (4.97:1), `neutral-600 #6f6b6b` (4.71:1 on
+ground, 5.26:1 on white). At phone size these read as the same color. **Do
+not "restore the canvas values"** — that reintroduces the failures.
+
+**The neutral ramp inverted its meaning.** Old `neutral-400/500` were mid
+greys; the new ones are near-white (`#d7d3d3`, `#c8c6c4`). Every unrestyled
+screen was swept accordingly (`text-neutral-400 → -600`, `-500 → -700`,
+`text-accent-600 → -800`, amber → terracotta). **If you add a screen, do
+not reach for `text-neutral-400/500` for text — they are borders now.**
+
+### Fonts and offline (§8.4 is P0, so this is not cosmetic)
+
+Caprasimo + Figtree are **self-hosted** from `public/fonts/` — four woff2
+files (latin + latin-ext per family), ~53KB total, taken unmodified from
+Google's own CDN at the versioned filenames its CSS pointed at.
+
+They shipped as a Google Fonts `<link>` for exactly one day, and the reason
+that didn't survive is worth recording: a cross-origin font is the one
+asset class the build's precache manifest structurally cannot see, so it
+needed a bespoke fourth job in `src/sw.ts` (cache-first over the two Google
+origins) — and even with that, the *first* launch on a new device still
+fell back to system type, because the cache had nothing in it yet. §8.4
+makes offline shopping P0; "correct from the second launch onward" is not
+that. Self-hosted files land in `dist/`, get picked up by
+`self.__WB_MANIFEST` (`vite.config.ts`'s `globPatterns` already listed
+`woff2`), and are precached by the same machinery as every JS chunk. The
+SW's font route is deleted; the precache went from 21 to 25 entries.
+
+`index.html` preloads only the two **latin** subsets — both certain to be
+needed on every screen, so they skip the CSS-parse round trip — with
+`crossorigin`, which fonts require even same-origin (a mode mismatch
+downloads the file twice; verified one request per file). `latin-ext` is
+deliberately not preloaded: `unicode-range` means most loads never fetch
+it. `font-display: swap` stays, for §8.4a.
+
+Verified in the browser: both faces load and actually apply (Caprasimo
+measures 228px against Georgia's 198px for the same string), one request
+per file, and **zero requests to `googleapis`/`gstatic`**.
+
+### Per-screen
+
+**Home** leads with *this week's pool* (2-up artwork cards, cuisine
+overprinted on the tile), then the pick bar, then grocery, then fridge &
+freezer. Settings moved here (the gear in the header) from Pantry.
+
+**Pool** (was Plan) groups by meal type. Rows carry a cooked toggle and a
+remove. **The cooked toggle is not in the canvas and is not decoration** —
+`plan.set_status` feeds `times_cooked`, which the recommender's staleness
+signal scores against (`pick/score.ts`). Dropping the only control that
+writes it would have quietly degraded guided pick weeks later, in a way
+that would have been very hard to trace back to a redesign.
+
+**Grocery** keeps every behaviour (statuses, skip reasons, store/aisle
+projections, same-name clustering and its whole regression history, the
+offline queue, shopper chips, store filter, the convergent rebuild and its
+timeout copy). Two real changes: **`WhySheet.tsx` is deleted** — §6.5.1's
+"why is this here" is now an inline expansion on the row, same information
+plus the "About X" door into the §6.9 popup, reachable without leaving the
+aisle you are standing in; and Bought/Skip became a 44px check circle at
+the row's leading edge plus a × that still opens the three skip reasons.
+
+**Pantry** keeps the ●◐○ tri-state and its per-category column header
+intact (the Phase 6 fix). "Probably out" chips are now **tappable and add
+straight to the grocery list** — they were display-only, which is a list of
+problems with no way to act on it.
+
+**Recipes** gets the tile treatment and a one-tap "Add to the pool" per
+card. The slot is inferred from `meal_type` via the new `src/lib/slots.ts`
+— extracted because `AddToPlanSheet`'s private version **only handled
+Breakfast**, so a lunch dish added from the library would have landed under
+"Dinners" with no way to move it.
+
+**Pick** became a filterable board: six suggestions, reroll one or all, add
+each to the pool as you decide. The old Keep/shortlist/accept model is gone.
+The server contract is unchanged — reroll is still "another call with a new
+seed and the rejected card in `exclude`", and the hard dietary filter still
+runs before any scoring.
+
+### One server change
+
+`maxCookTime` was added to `PickInputs` / `EligibilityContext` and applied
+in `pick/constraints.ts` alongside `avoid`, to back the board's TIME chips.
+It is a **filter, not a weight** — which is why it lives there — but it is
+**not a dietary rule**: it is dropped under surprise-me exactly like
+`avoid`, while the hard rules are not. Two things tested both ways:
+
+- **A null cook time is KEPT, never filtered out.** §9.3 left every recipe
+  with one of `{25, 45, 90, 150, null}`; a null is missing data about a real
+  recipe, not evidence that it is slow. Hiding those would shrink the
+  library behind the user's back.
+- **The ceiling never overrides a dietary rule.** A 10-minute peanut recipe
+  is still refused, and `never_recommend` is still the reported reason.
+
+Honest caveat, carried in the code: because cook times are §9.3's four
+migrated buckets, "≤ 30 min" really means "the 25-minute bucket."
+
+### Verification — this pass IS eye-verified
+
+Phases 6, 7 and 8 each shipped test-verified but never eye-verified, because
+the app is passcode-gated and the local-dev auth bypass is correctly blocked
+by the permission classifier. **That gap is closed here**, via
+`blend-preview.html` + `src/blend-preview.tsx`: a harness that mounts the
+*real* `App` against a stubbed `window.fetch` with realistic data. It stubs
+the network and nothing else — every component, route and style below it is
+the real one, and no credentials are involved. It cannot reach the shipped
+build (Vite's default input is `index.html` only — verified against `dist/`).
+
+All six screens were rendered and walked at 375×812. What that found, and
+what was then fixed:
+
+- **Tap targets under 44px** on chips, "Add to the pool", "Clear N filters",
+  the InstallBanner's controls, and the pick board's swap button. All now
+  measure ≥44×44 on every screen. The swap button keeps the canvas's 36px
+  *visible* circle inside a 44px *button box* — growing the visible chip
+  would have eaten a third of a ~145px tile.
+- **Raw ISO dates** ("keeps to 2026-09-02") on Home and Pantry, a
+  pre-existing wart. Now `shortDateLabel()` in `lib/format.ts`, rendering
+  "keeps to Sep 2", parsing calendar components rather than going through
+  `new Date('YYYY-MM-DD')` (which prints the previous day in this
+  household's timezone).
+- **No horizontal overflow** on any screen; **no console errors**.
+- End-to-end interactions confirmed working: grocery check-off moves the
+  item into the cart drawer and advances the progress bar (23% → 31%), the
+  inline "why it's here" panel shows the source recipe and its amount, and
+  adding from Recipes / Pick / Pantry fires the right op and the right toast.
+
+**Still not verified anywhere but real hardware**, and still Sebastian's pass
+to run: safe-area header behaviour on a notched iPhone, the iOS
+keyboard/visual-viewport sheets, and PWA install. Font latency is no longer
+on that list — the fonts are same-origin and precached now.
+
+### Tests
+
+910 passing, 55 files. `Plan.test.tsx` and `Pick.test.tsx` were rewritten —
+their old suites tested the day grid and the Keep-vs-pin bug respectively,
+and neither concept exists any more. **The guarantee underneath the old Keep
+bug is still pinned down**: a single-card reroll must pin every other card
+and exclude only the rejected one. Note that class of bug is now
+*structurally* impossible rather than merely fixed — Blend has no keep state
+for a pin list to leak into.
+
+### Next session
+
+1. **A real-device pass.** Still the highest-value action, now for the list
+   above rather than for the screens themselves.
+2. ~~Self-host the two fonts.~~ Done 2026-08-19 — see the fonts section above.
+3. The 151 unmatched ingredient groups from Phase 8 still need working
+   through by hand, followed by a grocery rebuild. Unchanged by this pass.
+4. `@dnd-kit/core` can be dropped from `package.json` whenever you want it
+   gone.

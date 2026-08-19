@@ -60,15 +60,15 @@ export function InstallBanner() {
           Install this app for offline shopping — the grocery list won't stay reliable in a browser tab.
         </span>
         {canInstall ? (
-          <button type="button" onClick={handleInstallClick} className="shrink-0 rounded-md bg-accent-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-accent-700">
+          <button type="button" onClick={handleInstallClick} className="inline-flex min-h-11 shrink-0 items-center rounded-full bg-accent-700 px-4 text-xs font-bold text-white">
             Install
           </button>
         ) : (
-          <button type="button" onClick={() => setExpanded((v) => !v)} className="shrink-0 text-xs font-medium text-accent-700 hover:underline">
+          <button type="button" onClick={() => setExpanded((v) => !v)} className="inline-flex min-h-11 shrink-0 items-center px-2 text-xs font-bold text-accent-800 underline">
             How?
           </button>
         )}
-        <button type="button" onClick={dismiss} aria-label="Dismiss for today" className="shrink-0 text-accent-500 hover:text-accent-700">
+        <button type="button" onClick={dismiss} aria-label="Dismiss for today" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-accent-800">
           ✕
         </button>
       </div>

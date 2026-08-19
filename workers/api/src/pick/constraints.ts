@@ -92,6 +92,29 @@ export interface EligibilityContext {
   alreadyPlanned: number[]
   /** Recipe ids excluded by the caller: locked cards, and rerolled-away cards. */
   exclude: number[]
+  /**
+   * "Nothing longer than this many minutes," or null for no ceiling.
+   *
+   * Added for the Blend redesign's pick board, whose TIME row ("≤ 30 min",
+   * "≤ 45 min", "≤ 90 min") is a filter on what may appear at all, not a
+   * preference to be outscored — which is exactly why it belongs in this
+   * file rather than in `score.ts`. It sits with `avoid` on the preference
+   * side of this module: both are things the household asked for THIS
+   * WEEK, distinct from the dietary rules above them, which are safety
+   * constraints and can never be lifted by an input. CLAUDE.md's rule that
+   * "anything new that must never be recommended goes there, not in
+   * score.ts" is about the mechanism (filter, not weight); it doesn't make
+   * everything filtered a dietary rule.
+   *
+   * A NULL cook time is KEPT, never filtered out. §9.3 migrated Notion's
+   * four cook-time buckets to their midpoints, so every recipe carries one
+   * of {25, 45, 90, 150, null} — an unknown time is missing data about a
+   * real recipe, not evidence that it's slow, and silently hiding those
+   * would shrink the library behind the user's back. This mirrors
+   * `effortTier`'s treatment of the same null (see pick/types.ts), which
+   * resolves it to `medium` rather than guessing either extreme.
+   */
+  maxCookTime: number | null
 }
 
 /** Every reason a candidate can be rejected, in the order they are checked. */
@@ -102,6 +125,8 @@ export function rejectionReason(candidate: Candidate, ctx: EligibilityContext): 
   if (ctx.alreadyPlanned.includes(candidate.recipeId)) return 'already_planned'
   if (ctx.exclude.includes(candidate.recipeId)) return 'excluded'
   if (ctx.avoid.length > 0 && candidate.ingredients.some((i) => ctx.avoid.includes(i.id))) return 'avoided'
+  // Null cook time is deliberately kept — see `maxCookTime`'s docblock.
+  if (ctx.maxCookTime !== null && candidate.cookTimeMinutes !== null && candidate.cookTimeMinutes > ctx.maxCookTime) return 'too_long'
   return null
 }
 

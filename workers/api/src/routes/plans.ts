@@ -26,6 +26,7 @@ interface EntryRow {
   slug: string
   title: string
   meal_type: string | null
+  cuisine: string | null
   cook_time_minutes: number | null
   is_component: number
   hero_image_key: string | null
@@ -68,7 +69,7 @@ export async function getPlan(db: D1Database): Promise<Response> {
     db
       .prepare(
         `SELECT e.id, e.recipe_id, e.assigned_date, e.slot, e.position, e.status, e.auto_added,
-                r.slug, r.title, r.meal_type, r.cook_time_minutes, r.is_component,
+                r.slug, r.title, r.meal_type, r.cuisine, r.cook_time_minutes, r.is_component,
                 (SELECT r2_key FROM images WHERE recipe_id = r.id AND is_hero = 1 LIMIT 1) AS hero_image_key
            FROM meal_plan_entries e JOIN recipes r ON r.id = e.recipe_id
           WHERE e.plan_id = ?
@@ -126,6 +127,7 @@ export async function getPlan(db: D1Database): Promise<Response> {
       recipeTitle: e.title,
       heroImageKey: e.hero_image_key,
       mealType: e.meal_type,
+      cuisine: e.cuisine,
       cookTimeMinutes: e.cook_time_minutes,
       isComponent: e.is_component === 1,
       assignedDate: e.assigned_date,

@@ -65,7 +65,33 @@ export function dayChipLabel(assignedDate: string | null): string {
   return DAY_LABELS[new Date(year, month - 1, day).getDay()]
 }
 
-/** True when `assignedDate` is today's calendar date, for the §6.1 "Tonight" callout. */
+/**
+ * "2 Sep" — the short form Blend uses for a freezer item's keeps-until
+ * date. Found by actually looking at the rendered screen: both Home and
+ * Pantry were printing the raw `YYYY-MM-DD` string straight from the API,
+ * which reads as a database field rather than a date and is exactly the
+ * kind of machinery CLAUDE.md says never to show.
+ *
+ * Parses the string's own calendar components rather than going through
+ * `new Date('YYYY-MM-DD')` — that parses as UTC midnight and prints the
+ * PREVIOUS day in any negative-UTC-offset timezone, which is where this
+ * household actually is. These are calendar dates, not instants.
+ *
+ * Returns the input unchanged if it isn't a plain date — better a raw
+ * string than a crash or an "Invalid Date" on a screen someone is standing
+ * in a kitchen reading.
+ */
+export function shortDateLabel(date: string | null): string {
+  if (!date) return ''
+  const match = date.match(/^(\d{4})-(\d{2})-(\d{2})/)
+  if (!match) return date
+  const [, year, month, day] = match
+  const d = new Date(Number(year), Number(month) - 1, Number(day))
+  if (Number.isNaN(d.getTime())) return date
+  return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
+}
+
+/** True when `assignedDate` is today's calendar date. */
 export function isToday(assignedDate: string | null, now: Date = new Date()): boolean {
   if (assignedDate === null) return false
   const todayStr = toDateString(now)

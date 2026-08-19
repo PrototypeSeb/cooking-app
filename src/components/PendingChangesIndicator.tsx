@@ -25,7 +25,7 @@ function FailedOpRow({ op, onDiscarded }: { op: OutboxOp; onDiscarded: () => voi
     <li className="flex items-center justify-between gap-2 py-2 text-sm">
       <div className="min-w-0">
         <p className="truncate text-neutral-800">{OP_LABELS[op.type] ?? op.type}</p>
-        {op.lastError && <p className="truncate text-xs text-neutral-500">{op.lastError}</p>}
+        {op.lastError && <p className="truncate text-xs text-neutral-700">{op.lastError}</p>}
       </div>
       <button
         type="button"
@@ -35,7 +35,7 @@ function FailedOpRow({ op, onDiscarded }: { op: OutboxOp; onDiscarded: () => voi
           await discardFailedOp(op.opId)
           onDiscarded()
         }}
-        className="shrink-0 text-xs font-medium text-neutral-500 hover:text-neutral-700 disabled:opacity-50"
+        className="shrink-0 text-xs font-medium text-neutral-700 hover:text-neutral-700 disabled:opacity-50"
       >
         Discard
       </button>
@@ -76,7 +76,7 @@ export function PendingChangesIndicator() {
         type="button"
         onClick={() => setOpen((v) => !v)}
         className={`rounded-full px-2.5 py-1 text-xs font-medium shadow-sm ${
-          hasFailures ? 'bg-amber-100 text-amber-800' : 'bg-neutral-800/90 text-white'
+          hasFailures ? 'bg-accent-100 text-accent-800' : 'bg-neutral-800/90 text-white'
         }`}
       >
         {hasFailures
@@ -89,13 +89,13 @@ export function PendingChangesIndicator() {
           <div className="fixed inset-0 z-10" onClick={() => setOpen(false)} />
           <div className="absolute top-9 right-0 z-20 w-72 rounded-xl border border-neutral-200 bg-neutral-0 p-3 shadow-lg">
             {status.pendingCount > 0 && (
-              <p className="pb-2 text-xs text-neutral-500">
+              <p className="pb-2 text-xs text-neutral-700">
                 {status.pendingCount} change{status.pendingCount === 1 ? '' : 's'} will sync automatically once you're back online.
               </p>
             )}
             {hasFailures && (
               <>
-                <p className="text-xs font-medium text-amber-700">Couldn't apply — safe to discard or leave for later:</p>
+                <p className="text-xs font-medium text-accent-800">Couldn't apply — safe to discard or leave for later:</p>
                 <ul className="divide-y divide-neutral-100">
                   {status.failed.map((op) => (
                     <FailedOpRow key={op.opId} op={op} onDiscarded={() => getQueueStatus().then(setStatus)} />

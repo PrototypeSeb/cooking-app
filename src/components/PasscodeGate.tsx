@@ -32,7 +32,7 @@ export function PasscodeGate({ onSuccess }: { onSuccess: () => void }) {
       <div className="mx-auto flex w-full max-w-sm flex-col gap-8">
         <div className="text-center">
           <h1 className="text-2xl font-medium text-neutral-800">Cooking App</h1>
-          <p className="mt-1 text-sm text-neutral-500">Enter the household passcode</p>
+          <p className="mt-1 text-sm text-neutral-700">Enter the household passcode</p>
         </div>
         <form onSubmit={handleSubmit} className="flex flex-col gap-3">
           <input
@@ -53,7 +53,7 @@ export function PasscodeGate({ onSuccess }: { onSuccess: () => void }) {
           <button
             type="submit"
             disabled={!passcode || submitting}
-            className="w-full rounded-lg bg-accent-600 px-4 py-3 text-base font-medium text-white transition-colors hover:bg-accent-700 disabled:cursor-not-allowed disabled:opacity-50"
+            className="w-full rounded-lg bg-accent-700 px-4 py-3 text-base font-medium text-white transition-colors hover:bg-accent-800 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {submitting ? 'Checking…' : 'Enter'}
           </button>

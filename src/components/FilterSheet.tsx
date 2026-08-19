@@ -58,7 +58,7 @@ function FacetGroup({
               onClick={() => onToggle(option)}
               className={`rounded-full border px-3 py-3 text-sm transition-colors ${
                 isSelected
-                  ? 'border-accent-600 bg-accent-600 text-white'
+                  ? 'border-accent-600 bg-accent-700 text-white'
                   : 'border-neutral-300 bg-neutral-0 text-neutral-700 hover:border-neutral-400'
               }`}
             >
@@ -112,7 +112,7 @@ export function FilterSheet({
       <div className="relative flex max-h-[85svh] w-full flex-col overflow-y-auto rounded-t-2xl bg-neutral-0 p-5 sm:max-w-lg sm:rounded-2xl">
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-lg font-medium text-neutral-800">Filters</h2>
-          <button type="button" onClick={onReset} className="text-sm text-accent-600 hover:text-accent-700">
+          <button type="button" onClick={onReset} className="text-sm text-accent-800 hover:text-accent-700">
             Reset
           </button>
         </div>
@@ -189,7 +189,7 @@ export function FilterSheet({
             onToggle={(e) => setAdvancedOpen(e.currentTarget.open)}
             className="border-t border-neutral-200 pt-4"
           >
-            <summary className="cursor-pointer text-sm font-medium text-accent-600">
+            <summary className="cursor-pointer text-sm font-medium text-accent-800">
               More filters{countAdvancedActive(filters) > 0 ? ` (${countAdvancedActive(filters)})` : ''}
             </summary>
             <div className="mt-4 flex flex-col gap-5">
@@ -239,7 +239,7 @@ export function FilterSheet({
         <button
           type="button"
           onClick={onClose}
-          className="mt-6 w-full rounded-lg bg-accent-600 px-4 py-3 text-base font-medium text-white hover:bg-accent-700"
+          className="mt-6 w-full rounded-lg bg-accent-700 px-4 py-3 text-base font-medium text-white hover:bg-accent-800"
         >
           Show {resultCount} recipe{resultCount === 1 ? '' : 's'}
         </button>

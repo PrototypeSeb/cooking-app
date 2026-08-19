@@ -45,7 +45,7 @@ describe('Grocery rebuild failure handling', () => {
     render(<Grocery onUnauthorized={onUnauthorized} />)
     expect(await screen.findByText('Bacon')).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Rebuild from plan' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Rebuild from pool' }))
 
     expect(await screen.findByText(/ran out of time/)).toBeInTheDocument()
     // The list itself is still there — a failed rebuild must not blank the screen.
@@ -63,7 +63,7 @@ describe('Grocery rebuild failure handling', () => {
     render(<Grocery onUnauthorized={vi.fn()} />)
     await screen.findByText('Bacon')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Rebuild from plan' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Rebuild from pool' }))
 
     expect(await screen.findByText(/didn't go through/)).toBeInTheDocument()
     expect(screen.getByText('Bacon')).toBeInTheDocument()
@@ -77,7 +77,7 @@ describe('Grocery rebuild failure handling', () => {
     render(<Grocery onUnauthorized={onUnauthorized} />)
     await screen.findByText('Bacon')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Rebuild from plan' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Rebuild from pool' }))
 
     await waitFor(() => expect(onUnauthorized).toHaveBeenCalled())
     expect(screen.queryByText(/ran out of time/)).not.toBeInTheDocument()
@@ -92,7 +92,7 @@ describe('Grocery rebuild failure handling', () => {
     render(<Grocery onUnauthorized={vi.fn()} />)
     await screen.findByText('Bacon')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Rebuild from plan' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Rebuild from pool' }))
     await screen.findByText(/ran out of time/)
 
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
@@ -101,7 +101,7 @@ describe('Grocery rebuild failure handling', () => {
     expect(screen.getByText(/Nothing on the list yet/)).toBeInTheDocument()
     // The empty state links straight to Plan — rebuilding an empty list does
     // nothing useful until something's actually planned.
-    expect(screen.getByRole('link', { name: 'plan some meals' })).toHaveAttribute('href', '/plan')
+    expect(screen.getByRole('link', { name: 'fill the pool' })).toHaveAttribute('href', '/plan')
   })
 })
 
@@ -119,8 +119,8 @@ describe('Grocery load failure handling', () => {
   })
 })
 
-describe('Grocery — "My Cart" drawer', () => {
-  it('renders a needed item in its aisle, and a bought item in the collapsed My Cart drawer instead', async () => {
+describe('Grocery — "In the cart" drawer', () => {
+  it('renders a needed item in its aisle, and a bought item in the collapsed In the cart drawer instead', async () => {
     const list = makeList({
       items: [
         { ...makeList().items[0], id: 1, name: 'Bacon', status: 'needed' },
@@ -134,7 +134,7 @@ describe('Grocery — "My Cart" drawer', () => {
     expect(await screen.findByText('Bacon')).toBeInTheDocument()
     // "Eggs" is not visible up front — it's inside the collapsed drawer.
     expect(screen.queryByText('Eggs')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /My Cart \(1\)/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /In the cart \(1\)/ })).toBeInTheDocument()
   })
 
   it('is collapsed by default, and expanding it reveals the bought item and its Undo control', async () => {
@@ -145,7 +145,7 @@ describe('Grocery — "My Cart" drawer', () => {
 
     render(<Grocery onUnauthorized={vi.fn()} />)
 
-    const drawerToggle = await screen.findByRole('button', { name: /My Cart \(1\)/ })
+    const drawerToggle = await screen.findByRole('button', { name: /In the cart \(1\)/ })
     expect(screen.queryByText('Eggs')).not.toBeInTheDocument()
 
     fireEvent.click(drawerToggle)
@@ -171,7 +171,7 @@ describe('Grocery — "My Cart" drawer', () => {
 
     render(<Grocery onUnauthorized={vi.fn()} />)
 
-    fireEvent.click(await screen.findByRole('button', { name: /My Cart \(1\)/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /In the cart \(1\)/ }))
 
     expect(await screen.findByText('Peanut Oil')).toBeInTheDocument()
     expect(screen.getByText((_, element) => element?.tagName === 'SPAN' && !!element.textContent?.includes('using Sunflower Oil instead'))).toBeInTheDocument()
@@ -189,7 +189,7 @@ describe('Grocery — "My Cart" drawer', () => {
 
     render(<Grocery onUnauthorized={vi.fn()} />)
 
-    fireEvent.click(await screen.findByRole('button', { name: /My Cart \(1\)/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /In the cart \(1\)/ }))
     expect(await screen.findByText('Eggs')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
@@ -202,7 +202,7 @@ describe('Grocery — "My Cart" drawer', () => {
 
     // The refetch reports it needed again — it should now render in its
     // aisle, and the drawer (empty again) should be gone.
-    await waitFor(() => expect(screen.queryByRole('button', { name: /My Cart/ })).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByRole('button', { name: /In the cart/ })).not.toBeInTheDocument())
     expect(screen.getByText('Eggs')).toBeInTheDocument()
   })
 
@@ -220,7 +220,7 @@ describe('Grocery — "My Cart" drawer', () => {
     expect(await screen.findByText('Milk')).toBeInTheDocument()
     // "Meat" aisle has nothing needed left in it — it shouldn't render at all.
     expect(screen.queryByText('Meat')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /My Cart \(1\)/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /In the cart \(1\)/ })).toBeInTheDocument()
   })
 
   it('clusters a same-name ingredient correctly on both sides of the split: two lines still needed in the aisle, one resolved line in the cart', async () => {
@@ -240,7 +240,7 @@ describe('Grocery — "My Cart" drawer', () => {
     expect(await screen.findAllByText('Ginger')).toHaveLength(1)
     expect(screen.getByText('amount not specified')).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: /My Cart \(1\)/ }))
+    fireEvent.click(screen.getByRole('button', { name: /In the cart \(1\)/ }))
 
     // In the cart: the third (bought) line renders as its own single row —
     // clusterByName only groups when more than one item shares the name
@@ -317,7 +317,7 @@ describe('Grocery — By Section view', () => {
     render(<Grocery onUnauthorized={vi.fn()} />)
     await screen.findByText('Bacon')
 
-    fireEvent.click(screen.getByRole('button', { name: 'By Section' }))
+    fireEvent.click(screen.getByRole('button', { name: 'By section' }))
 
     // One "Meat" aisle heading covering both stores' items — no separate
     // "Food Lion" / "Aldi" store headers anywhere on screen.
@@ -341,7 +341,7 @@ describe('Grocery — By Section view', () => {
 
     render(<Grocery onUnauthorized={vi.fn()} />)
     await screen.findByText('Bacon')
-    fireEvent.click(screen.getByRole('button', { name: 'By Section' }))
+    fireEvent.click(screen.getByRole('button', { name: 'By section' }))
     await screen.findByRole('heading', { name: 'Meat' })
 
     fireEvent.click(screen.getByRole('button', { name: 'Collapse Meat' }))
@@ -350,7 +350,7 @@ describe('Grocery — By Section view', () => {
     expect(screen.getByRole('button', { name: 'Expand Meat, 1 needed' })).toBeInTheDocument()
   })
 
-  it('the My Cart drawer still partitions resolved items correctly in By Section mode', async () => {
+  it('the In the cart drawer still partitions resolved items correctly in By Section mode', async () => {
     const base = makeList().items[0]
     const list = makeList({
       items: [
@@ -362,14 +362,14 @@ describe('Grocery — By Section view', () => {
 
     render(<Grocery onUnauthorized={vi.fn()} />)
     await screen.findByText('Bacon')
-    fireEvent.click(screen.getByRole('button', { name: 'By Section' }))
+    fireEvent.click(screen.getByRole('button', { name: 'By section' }))
     await screen.findByRole('heading', { name: 'Meat' })
 
     // Resolved item is in the drawer, not in an aisle group.
     expect(screen.queryByText('Eggs')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /My Cart \(1\)/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /In the cart \(1\)/ })).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: /My Cart \(1\)/ }))
+    fireEvent.click(screen.getByRole('button', { name: /In the cart \(1\)/ }))
     expect(await screen.findByText('Eggs')).toBeInTheDocument()
     // Still-needed Bacon stays in its aisle group, unaffected.
     expect(screen.getByText('Bacon')).toBeInTheDocument()
@@ -389,7 +389,7 @@ describe('Grocery — By Section view', () => {
     // In By Store (default) view, Food Lion's and Aldi's Butter render as
     // two separate, unclustered rows — wait for both before switching.
     await waitFor(() => expect(screen.getAllByText('Butter')).toHaveLength(2))
-    fireEvent.click(screen.getByRole('button', { name: 'By Section' }))
+    fireEvent.click(screen.getByRole('button', { name: 'By section' }))
 
     // One clustered "Butter" heading, not two disconnected rows — same
     // clustering guarantee as the By Store view, now spanning stores.

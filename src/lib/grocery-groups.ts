@@ -17,6 +17,65 @@ function rank(order: string[], value: string | null): number {
 }
 
 /**
+ * Blend's section tints — the colored dot beside a store or aisle heading,
+ * and on Home's three-item grocery preview.
+ *
+ * The canvas's own note explains the logic and it's worth preserving: sage
+ * for growing things, terracotta for stored and cooked things, cool
+ * neutral for the cold case. That's a mnemonic a shopper picks up without
+ * being told, which is the bar CLAUDE.md sets ("if a screen needs
+ * explaining, it's a bug").
+ *
+ * These are decorative reinforcement, never the only signal — every dot
+ * sits immediately beside the section's name in text, so a shopper who
+ * can't distinguish sage from terracotta loses nothing. That's why the
+ * values are the canvas hexes rather than the contrast-corrected siblings
+ * in index.css: nothing is written on top of them.
+ *
+ * The real aisle vocabulary is AISLE_ORDER above (mirrored from the
+ * server's routing.ts), not the canvas's shorter demo list — anything
+ * unmapped falls back to the neutral, which is why this can't get out of
+ * step with the server and produce a missing-color crash.
+ */
+const TINTS: Record<string, string> = {
+  // Growing things.
+  Produce: '#7a8a5e',
+  Bread: '#8fa073',
+  // The cold case.
+  Dairy: '#9b9797',
+  Frozen: '#8fa073',
+  Deli: '#c8c6c4',
+  // Stored and cooked.
+  Meat: '#c67139',
+  Canned: '#b2622d',
+  'Middle Aisles': '#c67139',
+  'Asian Grocery Middle Aisles': '#8c491a',
+  Latin: '#d67f48',
+  Optional: '#c8c6c4',
+  // Stores, for the By Store headings.
+  'Food Lion': '#7a8a5e',
+  GMart: '#c67139',
+  Aldi: '#8fa073',
+  'Compare Foods': '#8c491a',
+  "Sam's Club": '#6f6b6b',
+  Online: '#9b9797',
+}
+
+const NEUTRAL_TINT = '#9b9797'
+
+/** The dot color for a store or aisle name. Unknown or null → neutral. */
+export function locationTint(name: string | null): string {
+  return (name && TINTS[name]) || NEUTRAL_TINT
+}
+
+/** The displayed name for a possibly-null store/aisle. The server leaves
+ * both nullable; every screen that shows one has independently fallen back
+ * to "Other", so that fallback lives here now. */
+export function groceryLocationLabel(name: string | null): string {
+  return name ?? 'Other'
+}
+
+/**
  * Real-device finding: "Ginger" appeared as three separate rows on one
  * real shopping list (1 tsp, a bare "1", and one with no amount at all),
  * and "Lemon" as two — read as duplicates, though each is a genuinely

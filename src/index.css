@@ -1,34 +1,128 @@
 @import "tailwindcss";
 
 /*
-  Direction contract — Phase 1 recipe library (PRD §6.2, §6.3, §7).
+  Blend's two faces, self-hosted from `public/fonts/` (2026-08-19).
 
-  THESIS: browses like a shelf of the household's own well-used cookbooks,
-  not a scrolling feed — photography leads, text stays quiet, and the app
-  is never coy about what's a real recipe versus a name with no content yet.
-  OWN-WORLD: near-white warm-neutral ground, one deep sage accent used
-  sparingly (active state, verified mark, links), soft warm-gray borders,
-  system sans throughout, restrained 2-up photography-forward grid on
-  phone widening to a master/detail split at tablet+.
-  STORY: Sebastian/Maizah open the app to their own real 232 dishes,
-  filter and search fluidly, and land on a clean recipe page that's either
-  the real thing or an honest "nothing written yet" state — never a lie.
-  FIRST VIEWPORT: full-screen single-field passcode gate, thumb-reachable,
-  then a photo-forward library grid with a pinned search/filter bar.
-  FORM: Restrained/Operate direction, brief-pinned to Cook Well (PRD
-  §7.4) and confirmed with the user this session (accent color, type
-  stack) rather than rolled — a pinned brief is exempt from the concept
-  tournament. Light mode only this phase: PRD specifies no dark-mode
-  requirement, and the real use scene (kitchen counter, grocery aisle) is
-  ordinarily well-lit; not invented.
-  FINISH: unreviewed and undocumented is unfinished; this build ends with
-  the finish review, the verdict, and DESIGN.md.
+  WHY SELF-HOSTED. These loaded from Google Fonts for exactly one day. §8.4
+  makes offline shopping P0, and a cross-origin font is the one asset class
+  the build's precache manifest structurally cannot see — it needed a
+  bespoke fourth job in `src/sw.ts` to cache the two Google origins by
+  hand, and even then the very first launch on a new device fell back to
+  system type. Same-origin files in `public/` are copied into `dist/`, land
+  in `self.__WB_MANIFEST` (vite.config.ts's `globPatterns` already lists
+  `woff2`), and are therefore precached by the same machinery as every JS
+  chunk — no special-casing, correct on a cold offline launch, and one
+  fewer third party in the critical path of a screen used in a grocery
+  aisle. The SW's font-origin handler is gone with it.
+
+  WHAT'S HERE. Exactly the four files Google serves for this pair, split
+  latin / latin-ext, kept unmodified (same versioned filenames Google's own
+  CSS pointed at, so re-fetching an update is a mechanical diff). Total
+  ~53KB — trivial against Safari's ~50MB cache ceiling. latin-ext is
+  included rather than dropped because the real library has accented
+  ingredient and recipe names; `unicode-range` means a device only ever
+  downloads the subset it actually needs.
+
+  Figtree is a VARIABLE font (`font-weight: 400 800`) — one file covers
+  every weight the app uses (400/600/700/800), which is why there is no
+  per-weight list here. Caprasimo ships a single weight, 400.
+
+  `font-display: swap` is load-bearing, not boilerplate: PRD §8.4a
+  measures this app against a weak-network benchmark (grocery list readable
+  in under a second from cold launch), and a blocking font swap-in is
+  exactly what misses it. The fallback stacks in `@theme` below are real
+  stacks for the same reason.
+*/
+@font-face {
+  font-family: 'Caprasimo';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('/fonts/caprasimo-latin.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Caprasimo';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('/fonts/caprasimo-latin-ext.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
+    U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'Figtree';
+  font-style: normal;
+  font-weight: 400 800;
+  font-display: swap;
+  src: url('/fonts/figtree-latin.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Figtree';
+  font-style: normal;
+  font-weight: 400 800;
+  font-display: swap;
+  src: url('/fonts/figtree-latin-ext.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
+    U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+/*
+  Direction contract — "Blend" (docs/App interface redesign proposals.zip,
+  `Redesign C - Blend.dc.html`), adopted 2026-08-18 in place of the Phase 1
+  "shelf of well-used cookbooks" direction this file used to carry.
+
+  THESIS: a pool of meals, not a calendar. Cool white ground and cool greys
+  — no cream anywhere, which is the sharpest single break from the old
+  warm-neutral palette — with Caprasimo over Figtree, soft collapsible
+  white sections at large radii, and two accents doing distinct jobs:
+  terracotta for "act on this" and sage for "this is settled."
+  OWN-WORLD: #f3f2f2 ground, pure-white cards at 22–30px radii, pill
+  buttons, generous 44px round tap targets, recipe artwork as a tinted
+  tile with a soft organic blob and the cuisine overprinted in white.
+  STORY: Sebastian/Maizah open to this week's pool — every planned meal,
+  no days attached, cookable in any order — then the pick bar, then
+  grocery, then fridge & freezer.
+  FORM: brief-pinned by the user (the Blend canvas IS the brief), so no
+  concept tournament. Light mode only, same reasoning as the direction it
+  replaces: the real use scene is a well-lit kitchen counter and a grocery
+  aisle, and the PRD asks for no dark mode.
+
+  COLOR FIDELITY, and the three places this deliberately departs from the
+  canvas. Blend's literal hexes were measured against WCAG AA rather than
+  trusted — the same way every other color in this project has been since
+  the Phase 4 critique pass — and three of them don't clear 4.5:1 for
+  normal-size text:
+
+    white on #c67139 (terracotta)   = 3.61:1  — used for button labels
+    white on #7a8a5e (sage)         = 3.73:1  — used for button labels
+    #7d7979 on #f3f2f2 (grey meta)  = 3.85:1  — used for 11–12.5px metadata
+
+  Rather than abandon the palette, each role splits in two. The canvas hex
+  is kept for NON-TEXT fills — artwork tiles, the progress bar, status
+  dots, the check circle's glyph, the big display numeral in the grocery
+  blob — all of which only owe WCAG's 3:1 graphical floor, and clear it.
+  A one-step-deeper sibling carries anything with body-size text on top.
+  Those deeper values were derived rather than eyeballed: the same hue
+  walked down until it measured.
+
+    white on #a85a27 (accent-700)   = 5.06:1
+    white on #67754b (sage-700)     = 4.97:1
+    #6f6b6b (neutral-600) on ground = 4.71:1, and 5.26:1 on white
+
+  Side by side at phone size these read as the same color as the canvas;
+  the whole difference is whether the label on top survives bright kitchen
+  light. Terracotta and sage AS TEXT on light grounds (#8c491a, #56633f)
+  already measured 6.09:1 and 5.78:1 and are carried over unchanged.
 */
 
 /*
   Real-device finding, iPhone 15 Pro / Pro Max: page titles and header
-  actions ("Pantry", "Grocery … Rebuild from plan", "Recipes") rendered
-  under the status bar / Dynamic Island once installed to the home screen.
+  actions ("Pantry", "Grocery", "Recipes") rendered under the status bar /
+  Dynamic Island once installed to the home screen.
 
   Root cause: `index.html`'s `apple-mobile-web-app-status-bar-style` is
   `black-translucent`, which is what makes the installed app draw full-
@@ -51,36 +145,152 @@
 body {
   padding-top: env(safe-area-inset-top);
   background: var(--color-neutral-50);
+  color: var(--color-neutral-900);
+}
+
+/*
+  Blend leads with a display face, so headings get one rule here rather
+  than a `font-display` class repeated on every heading across nine
+  screens. Caprasimo ships a single weight (400), which is why the type
+  scale leans on size for heading emphasis and on Figtree's 700 for
+  everything else — `font-weight` is simply not a lever on a heading here.
+*/
+h1,
+h2,
+h3 {
+  font-family: var(--font-display);
+  font-weight: 400;
+}
+
+/*
+  The canvas's three motions, kept because each carries meaning rather
+  than decoration: `pop` fires on a grocery check-off and a pantry status
+  change (the "it registered" feedback on the app's two most-repeated
+  interactions), `rise` on anything arriving over the top of the page
+  (toast, sheet, the "Cart's full!" banner), `spin` on reroll-all. All are
+  short, and all are suppressed under `prefers-reduced-motion` — a shopper
+  who has asked their phone to stop animating things has asked this app too.
+*/
+@keyframes blend-pop {
+  0% {
+    transform: scale(1);
+  }
+  45% {
+    transform: scale(1.2) rotate(-6deg);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+@keyframes blend-rise {
+  0% {
+    transform: translateY(12px);
+    opacity: 0;
+  }
+  100% {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+@keyframes blend-spin {
+  0% {
+    transform: rotate(0);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+.blend-pop {
+  animation: blend-pop 0.28s ease-out;
+}
+.blend-rise {
+  animation: blend-rise 0.3s ease-out;
+}
+.blend-spin {
+  animation: blend-spin 0.5s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .blend-pop,
+  .blend-rise,
+  .blend-spin {
+    animation: none;
+  }
+}
+
+/* Blend's sections are wide soft rectangles; a visible scrollbar gutter
+   inside one cuts across the radius. Applied to the horizontal strips
+   only — the page itself keeps its scrollbar. */
+.blend-no-scrollbar {
+  scrollbar-width: none;
+}
+.blend-no-scrollbar::-webkit-scrollbar {
+  width: 0;
+  height: 0;
 }
 
 @theme {
+  /* Figtree for everything that isn't a heading; Caprasimo for headings,
+     the grocery count numeral, and primary button labels — the three
+     places the canvas reaches for it. Both are self-hosted (see the
+     `@font-face` block at the top of this file). The fallback stacks are
+     still real stacks rather than a bare `sans-serif`: `font-display:
+     swap` means they are what renders for the first few hundred
+     milliseconds of a cold load, so they have to be a deliberate choice,
+     not a shrug. */
   --font-sans:
-    -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    "Figtree", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-display: "Caprasimo", Georgia, "Times New Roman", serif;
 
-  /* Warm neutral ground — not cream/parchment (the reflexive "warm family
-     subject" rendition this direction deliberately avoids), a quiet
-     low-saturation warm gray instead. */
-  --color-neutral-0: #fffefc;
-  --color-neutral-50: #faf9f6;
-  --color-neutral-100: #f3f1ec;
-  --color-neutral-200: #e7e3da;
-  --color-neutral-300: #d3cdc0;
-  --color-neutral-400: #aca397;
-  --color-neutral-500: #8c8276;
-  --color-neutral-600: #6c6459;
-  --color-neutral-700: #524b42;
-  --color-neutral-800: #38332c;
-  --color-neutral-900: #26221d;
+  /* Cool neutral ground — explicitly NOT the warm/cream family this app
+     carried through Phase 8. Every value is sampled from the canvas
+     except -600; see the contrast note in the header for that one. */
+  --color-neutral-0: #ffffff;
+  --color-neutral-50: #f3f2f2;
+  --color-neutral-100: #ececeb;
+  --color-neutral-200: #e7e7e5;
+  --color-neutral-300: #e2e2e0;
+  --color-neutral-400: #d7d3d3;
+  --color-neutral-500: #c8c6c4;
+  --color-neutral-600: #6f6b6b;
+  --color-neutral-700: #605d5d;
+  --color-neutral-800: #2d2b2b;
+  --color-neutral-900: #201e1d;
 
-  /* The one accent — deep sage/herb green. */
-  --color-accent-50: #f2f5ef;
-  --color-accent-100: #e1e9da;
-  --color-accent-200: #c3d3b5;
-  --color-accent-300: #a0b98c;
-  --color-accent-400: #7fa066;
-  --color-accent-500: #5f8149;
-  --color-accent-600: #4a6939;
-  --color-accent-700: #3c5530;
-  --color-accent-800: #314529;
-  --color-accent-900: #293a23;
+  /* Terracotta — "act on this": primary buttons, the grocery badge, the
+     quick-add control, "probably out". -600 is the canvas hex and is for
+     fills carrying no text; -700 is the text-bearing fill; -800 is
+     terracotta *as* text on a light ground. */
+  --color-accent-50: #fff2eb;
+  --color-accent-100: #f6e3d7;
+  --color-accent-200: #ffe1d0;
+  --color-accent-300: #ffc6a5;
+  --color-accent-400: #f6a06b;
+  --color-accent-500: #d67f48;
+  --color-accent-600: #c67139;
+  --color-accent-700: #a85a27;
+  --color-accent-800: #8c491a;
+  --color-accent-900: #643312;
+
+  /* Sage — "this is settled": checked-off items, progress, the finish
+     action, active filter chips. Same -600 fill / -700 text-bearing /
+     -800 as-text split as terracotta above. */
+  --color-sage-50: #f0fae1;
+  --color-sage-100: #e9efe0;
+  --color-sage-200: #e1eecc;
+  --color-sage-300: #ccdbb2;
+  --color-sage-400: #aebf92;
+  --color-sage-500: #8fa073;
+  --color-sage-600: #7a8a5e;
+  --color-sage-700: #67754b;
+  --color-sage-800: #56633f;
+  --color-sage-900: #3d472b;
+
+  /* Blend's radii. The canvas uses 22 / 26 / 30 / 34px across rows, cards,
+     sections and sheets; pills are `rounded-full`. */
+  --radius-row: 22px;
+  --radius-card: 26px;
+  --radius-section: 30px;
+  --radius-sheet: 34px;
 }

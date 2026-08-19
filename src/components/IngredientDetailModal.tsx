@@ -14,11 +14,11 @@ import { Link } from '../router'
 /**
  * §6.9 — the thing Sebastian says he misses from Notion: tap an ingredient,
  * see its own record. Tappable from the grocery list (Grocery.tsx:
- * WhySheet's "About X" row, and a same-name cluster's heading) and from a
- * recipe's ingredient list (RecipeDetail.tsx, matched lines only).
+ * the row's inline "About X" link, and a same-name cluster's heading) and
+ * from a recipe's ingredient list (RecipeDetail.tsx, matched lines only).
  *
  * Bottom sheet on phone, centered from `sm:` up — matches every other
- * overlay in the app (WhySheet, QuickAdd, FilterSheet, SubstitutePicker),
+ * overlay in the app (QuickAdd, FilterSheet, SubstitutePicker),
  * rather than the centered-at-every-size the original spec sketched.
  *
  * `sourcing_type` and `manual_override` are never in the API response this
@@ -78,7 +78,7 @@ function Chip({ children, tone = 'neutral' }: { children: ReactNode; tone?: 'neu
   return (
     <span
       className={`rounded-full px-2 py-0.5 text-xs font-medium ${
-        tone === 'warning' ? 'bg-amber-100 text-amber-800' : 'bg-neutral-100 text-neutral-600'
+        tone === 'warning' ? 'bg-accent-100 text-accent-800' : 'bg-neutral-100 text-neutral-600'
       }`}
     >
       {children}
@@ -170,7 +170,7 @@ function EditPanel({ detail, onSaved, onMerged }: { detail: IngredientDetail; on
                   type="button"
                   onClick={() => setEditAisles((prev) => prev.filter((a) => a !== aisle))}
                   aria-label={`Remove ${aisle} from aisles`}
-                  className="flex h-6 w-6 items-center justify-center rounded-full text-neutral-500 hover:bg-neutral-200"
+                  className="flex h-6 w-6 items-center justify-center rounded-full text-neutral-700 hover:bg-neutral-200"
                 >
                   ✕
                 </button>
@@ -219,7 +219,7 @@ function EditPanel({ detail, onSaved, onMerged }: { detail: IngredientDetail; on
         type="button"
         onClick={saveEdits}
         disabled={saving}
-        className="self-start rounded-lg bg-accent-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-accent-700 disabled:opacity-50"
+        className="self-start rounded-lg bg-accent-700 px-4 py-2.5 text-sm font-medium text-white hover:bg-accent-800 disabled:opacity-50"
       >
         {saving ? 'Saving…' : 'Save changes'}
       </button>
@@ -239,7 +239,7 @@ function EditPanel({ detail, onSaved, onMerged }: { detail: IngredientDetail; on
               className="w-full rounded-lg border border-neutral-300 bg-neutral-0 px-3 py-2.5 text-sm text-neutral-800 outline-none focus:border-accent-500 focus:ring-2 focus:ring-accent-200"
             />
             {mergeQuery.trim().length > 0 && mergeQuery.trim().length < 3 && (
-              <p className="text-xs text-neutral-400">Keep typing…</p>
+              <p className="text-xs text-neutral-600">Keep typing…</p>
             )}
             {mergeResults.length > 0 && (
               <ul className="flex flex-col divide-y divide-neutral-100">
@@ -264,7 +264,7 @@ function EditPanel({ detail, onSaved, onMerged }: { detail: IngredientDetail; on
           // `recipe.delete`, confirmed again for this case specifically),
           // so this has to name both ingredients and say so plainly rather
           // than a generic "Are you sure?".
-          <div className="flex flex-col gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+          <div className="flex flex-col gap-2 rounded-lg border border-accent-200 bg-accent-50 p-3 text-xs text-accent-800">
             <p>
               Merge "{detail.name}" into "{mergeTarget.name}"? Recipes using {detail.name} keep their amounts but will show "
               {mergeTarget.name}" instead. This can't be undone.
@@ -281,7 +281,7 @@ function EditPanel({ detail, onSaved, onMerged }: { detail: IngredientDetail; on
                 type="button"
                 disabled={merging}
                 onClick={confirmMerge}
-                className="rounded-md bg-amber-600 px-3 py-2.5 text-xs font-medium text-white hover:bg-amber-700 disabled:opacity-50"
+                className="rounded-md bg-accent-700 px-3 py-2.5 text-xs font-medium text-white hover:bg-accent-800 disabled:opacity-50"
               >
                 {merging ? 'Merging…' : "Merge — can't be undone"}
               </button>
@@ -408,15 +408,15 @@ export function IngredientDetailModal({ ingredientId, onClose }: { ingredientId:
           <div className="flex items-center gap-3">
             {status === 'ready' &&
               (editing ? (
-                <button type="button" onClick={() => setEditing(false)} className="text-sm text-neutral-500 hover:text-neutral-700">
+                <button type="button" onClick={() => setEditing(false)} className="text-sm text-neutral-700 hover:text-neutral-700">
                   Cancel
                 </button>
               ) : (
-                <button type="button" onClick={() => setEditing(true)} className="text-sm font-medium text-accent-600 hover:underline">
+                <button type="button" onClick={() => setEditing(true)} className="text-sm font-medium text-accent-800 hover:underline">
                   Edit
                 </button>
               ))}
-            <button type="button" onClick={onClose} className="text-sm text-neutral-500 hover:text-neutral-700">
+            <button type="button" onClick={onClose} className="text-sm text-neutral-700 hover:text-neutral-700">
               Close
             </button>
           </div>
@@ -427,9 +427,9 @@ export function IngredientDetailModal({ ingredientId, onClose }: { ingredientId:
             <EditPanel detail={detail} onSaved={handleSaved} onMerged={handleMerged} />
           ) : (
             <>
-              {status === 'loading' && <p className="text-sm text-neutral-400">Loading…</p>}
+              {status === 'loading' && <p className="text-sm text-neutral-600">Loading…</p>}
 
-              {status === 'error' && <p className="text-sm text-neutral-500">Couldn't load this ingredient. Check your connection and try again.</p>}
+              {status === 'error' && <p className="text-sm text-neutral-700">Couldn't load this ingredient. Check your connection and try again.</p>}
 
               {status === 'offline' && partial && (
                 <>
@@ -438,7 +438,7 @@ export function IngredientDetailModal({ ingredientId, onClose }: { ingredientId:
                   {partial.substituteNames.length > 0 && (
                     <p className="text-sm text-neutral-700">Can swap for: {partial.substituteNames.join(' · ')}</p>
                   )}
-                  <p className="text-xs text-neutral-400">The rest needs a connection.</p>
+                  <p className="text-xs text-neutral-600">The rest needs a connection.</p>
                 </>
               )}
 
@@ -464,7 +464,7 @@ export function IngredientDetailModal({ ingredientId, onClose }: { ingredientId:
 
                   {detail.cookingRoles.length > 0 && (
                     <div className="flex flex-col gap-1">
-                      <p className="text-xs font-medium tracking-wide text-neutral-400 uppercase">What it's for</p>
+                      <p className="text-xs font-medium tracking-wide text-neutral-600 uppercase">What it's for</p>
                       <div className="flex flex-wrap gap-1.5">
                         {detail.cookingRoles.map((role) => (
                           <Chip key={role}>{ROLE_LABELS[role] ?? role}</Chip>
@@ -508,7 +508,7 @@ export function IngredientDetailModal({ ingredientId, onClose }: { ingredientId:
                       </ul>
                     )}
                     {!showAllUsedIn && detail.usedIn.count > visibleUsedIn.length && (
-                      <button type="button" onClick={() => setShowAllUsedIn(true)} className="self-start text-xs font-medium text-accent-600 hover:underline">
+                      <button type="button" onClick={() => setShowAllUsedIn(true)} className="self-start text-xs font-medium text-accent-800 hover:underline">
                         Show all {detail.usedIn.count}
                       </button>
                     )}

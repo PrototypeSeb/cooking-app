@@ -32,7 +32,7 @@ function candidate(over: Partial<Candidate> = {}): Candidate {
 }
 
 function ctx(over: Partial<EligibilityContext> = {}): EligibilityContext {
-  return { rules: [], slot: 'dinner', avoid: [], alreadyPlanned: [], exclude: [], ...over }
+  return { rules: [], slot: 'dinner', avoid: [], alreadyPlanned: [], exclude: [], maxCookTime: null, ...over }
 }
 
 // The rule migration 0004 seeds. Scope-matched, no ingredient_id — it fires
@@ -232,5 +232,52 @@ describe('the remaining exclusions', () => {
   it('checks never_recommend before anything else, so the reason is never masked', () => {
     const both = candidate({ recipeId: 3, ingredients: [{ id: 101, containsAllergens: ['peanuts'] }] })
     expect(rejectionReason(both, ctx({ rules: [PEANUT_BAN], alreadyPlanned: [3], avoid: [101] }))).toBe('never_recommend')
+  })
+})
+
+/**
+ * The cook-time ceiling behind the Blend pick board's TIME chips. It lives
+ * in this file because it is a FILTER — something that must not appear at
+ * all — rather than a scoring preference a strong enough candidate could
+ * outvote. It is emphatically NOT a dietary rule, and the tests below pin
+ * that distinction down from both sides.
+ */
+describe('maxCookTime — the cook-time ceiling', () => {
+  it('keeps a candidate at exactly the ceiling', () => {
+    expect(rejectionReason(candidate({ cookTimeMinutes: 45 }), ctx({ maxCookTime: 45 }))).toBeNull()
+  })
+
+  it('rejects a candidate over the ceiling', () => {
+    expect(rejectionReason(candidate({ cookTimeMinutes: 90 }), ctx({ maxCookTime: 45 }))).toBe('too_long')
+  })
+
+  it('KEEPS a candidate with no recorded cook time, rather than guessing it is slow', () => {
+    // §9.3 left cook times as four migrated buckets plus null. A null is
+    // missing data about a real recipe, not evidence that it takes hours —
+    // hiding those would silently shrink the library behind the user's
+    // back. Mirrors `effortTier`'s treatment of the same null.
+    expect(rejectionReason(candidate({ cookTimeMinutes: null }), ctx({ maxCookTime: 30 }))).toBeNull()
+  })
+
+  it('filters nothing when no ceiling is set', () => {
+    expect(rejectionReason(candidate({ cookTimeMinutes: 150 }), ctx({ maxCookTime: null }))).toBeNull()
+  })
+
+  it('narrows a candidate set rather than reordering it', () => {
+    const quick = candidate({ recipeId: 1, cookTimeMinutes: 25 })
+    const slow = candidate({ recipeId: 2, cookTimeMinutes: 150 })
+    const unknown = candidate({ recipeId: 3, cookTimeMinutes: null })
+
+    const eligible = eligibleCandidates([quick, slow, unknown], ctx({ maxCookTime: 30 }))
+
+    expect(eligible.map((c) => c.recipeId)).toEqual([1, 3])
+  })
+
+  it('never overrides a dietary rule — a quick peanut recipe is still refused', () => {
+    // The ceiling is a preference; the peanut ban is a constraint. A
+    // candidate that satisfies the preference must not thereby escape the
+    // constraint, and `never_recommend` is still the reported reason.
+    const quickAndPeanutty = candidate({ cookTimeMinutes: 10, ingredients: [{ id: 101, containsAllergens: ['peanuts'] }] })
+    expect(rejectionReason(quickAndPeanutty, ctx({ rules: [PEANUT_BAN], maxCookTime: 30 }))).toBe('never_recommend')
   })
 })

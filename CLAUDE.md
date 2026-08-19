@@ -4,7 +4,43 @@ Mobile-first PWA replacing a Notion meal-planning system for a two-person
 household. Full spec: `docs/PRD.md` — read the relevant section before
 building a feature. Do not re-derive decisions already logged there (§13).
 
-## Current state (2026-08-17)
+## Current state (2026-08-18)
+
+**The Blend redesign shipped** — the whole app relaid out from
+`Redesign C - Blend.dc.html` (Claude Design project
+`7bd2c005-3847-4423-9677-23bd0a5ce532`; files also in
+`docs/App interface redesign proposals.zip`). Read the newest entry in
+docs/PROGRESS.md before touching any screen. Five things there are
+load-bearing:
+
+- **Day assignment is gone from the app**, by direct user decision. No week
+  grid, no day chips, no "Tonight". PRD §6.5 F6 is retired. `plan.move_entry`
+  and `assigned_date` still exist server-side; nothing in the client uses
+  them. `@dnd-kit/core` is now an unused dependency, left in deliberately.
+- **Three colors deliberately differ from the canvas**, because the canvas
+  values fail WCAG AA on text (3.61:1, 3.73:1, 3.85:1). Each role splits:
+  canvas hex for non-text fills, a deeper sibling under body text. **Do not
+  "restore the canvas values."**
+- **The neutral ramp inverted.** `neutral-400/500` are near-white borders
+  now, not mid-grey text colors. Never use them for text.
+- **Fonts are self-hosted** from `public/fonts/` (four woff2, ~53KB), so
+  they are ordinary precached build assets — correct on a cold offline
+  launch, no third party in the critical path. They came from Google Fonts
+  for one day; that needed a bespoke SW route, which is now deleted. If
+  fonts ever go missing offline, look at `vite.config.ts`'s `globPatterns`
+  (it must keep listing `woff2`), not at `src/sw.ts`.
+- **`pick/constraints.ts` gained `maxCookTime`** — a filter, but explicitly
+  **not** a dietary rule: it drops under surprise-me like `avoid`, and a
+  null cook time is kept rather than filtered. Tested both ways.
+
+**This pass is eye-verified, unlike Phases 6–8.** `blend-preview.html` +
+`src/blend-preview.tsx` mount the real app against a stubbed `fetch`, which
+is how all six screens were walked without the passcode. That harness found
+real bugs (sub-44px tap targets, raw ISO dates) that the 910-test suite did
+not. Device-specific things — safe-area, iOS keyboard, PWA install — still
+need Sebastian's hardware pass.
+
+## Earlier state (2026-08-17, Phase 8)
 
 **Phase 8 (in-app ingredient cleanup) shipped and deployed** — PRD §6.9b.
 A cleanup queue at `/cleanup` off Settings for linking the 151 distinct

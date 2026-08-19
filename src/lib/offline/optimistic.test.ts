@@ -102,6 +102,7 @@ function makeEntry(overrides: Partial<PlanEntry> = {}): PlanEntry {
     recipeTitle: 'Cajun Chicken Pasta',
     heroImageKey: null,
     mealType: 'Dinner',
+    cuisine: 'Cajun',
     cookTimeMinutes: 30,
     isComponent: false,
     assignedDate: null,

@@ -118,7 +118,7 @@ function GroupCard({
           onClick={undo}
           disabled={undoing}
           aria-label={`Undo — ${label} — ${group.sampleText}`}
-          className="shrink-0 rounded-full px-3 py-2.5 text-xs font-medium text-accent-600 hover:bg-accent-50 disabled:opacity-50"
+          className="shrink-0 rounded-full px-3 py-2.5 text-xs font-medium text-accent-800 hover:bg-accent-50 disabled:opacity-50"
         >
           Undo
         </button>
@@ -153,7 +153,7 @@ function GroupCard({
             disabled={busy}
             onClick={() => link(group.suggestion!.id, group.suggestion!.name)}
             aria-label={`Link to ${group.suggestion.name} — ${group.sampleText}`}
-            className="rounded-full bg-accent-600 px-3.5 py-2.5 text-xs font-medium text-white hover:bg-accent-700 disabled:opacity-50"
+            className="rounded-full bg-accent-700 px-3.5 py-2.5 text-xs font-medium text-white hover:bg-accent-800 disabled:opacity-50"
           >
             Link to {group.suggestion.name}
           </button>
@@ -170,7 +170,7 @@ function GroupCard({
             disabled={busy}
             onClick={neverBuy}
             aria-label={`Never buy — ${group.sampleText}`}
-            className="rounded-full border border-amber-300 px-3.5 py-2.5 text-xs font-medium text-amber-800 hover:bg-amber-50 disabled:opacity-50"
+            className="rounded-full border border-accent-300 px-3.5 py-2.5 text-xs font-medium text-accent-800 hover:bg-accent-50 disabled:opacity-50"
           >
             Never buy
           </button>
@@ -178,7 +178,7 @@ function GroupCard({
             type="button"
             onClick={() => onSkip(group)}
             aria-label={`Skip for now — ${group.sampleText}`}
-            className="rounded-full px-3.5 py-2.5 text-xs font-medium text-neutral-500 hover:bg-neutral-100"
+            className="rounded-full px-3.5 py-2.5 text-xs font-medium text-neutral-700 hover:bg-neutral-100"
           >
             Skip
           </button>
@@ -210,7 +210,7 @@ function GroupCard({
             className="w-full rounded-lg border border-neutral-300 bg-neutral-0 px-3 py-2.5 text-sm text-neutral-800 outline-none focus:border-accent-500 focus:ring-2 focus:ring-accent-200"
           />
           {query.trim().length > 0 && query.trim().length < 3 && (
-            <p className="text-xs text-neutral-400">Keep typing…</p>
+            <p className="text-xs text-neutral-600">Keep typing…</p>
           )}
           {results.length > 0 && (
             <ul className="flex flex-col divide-y divide-neutral-100">
@@ -233,7 +233,7 @@ function GroupCard({
               <button
                 type="button"
                 onClick={() => setChoosingAlt(false)}
-                className="rounded-full px-3.5 py-2.5 text-xs font-medium text-neutral-500 hover:bg-neutral-100"
+                className="rounded-full px-3.5 py-2.5 text-xs font-medium text-neutral-700 hover:bg-neutral-100"
               >
                 Back
               </button>
@@ -243,7 +243,7 @@ function GroupCard({
               disabled={busy}
               onClick={neverBuy}
               aria-label={`Never buy — ${group.sampleText}`}
-              className="rounded-full border border-amber-300 px-3.5 py-2.5 text-xs font-medium text-amber-800 hover:bg-amber-50 disabled:opacity-50"
+              className="rounded-full border border-accent-300 px-3.5 py-2.5 text-xs font-medium text-accent-800 hover:bg-accent-50 disabled:opacity-50"
             >
               Never buy
             </button>
@@ -251,7 +251,7 @@ function GroupCard({
               type="button"
               onClick={() => onSkip(group)}
               aria-label={`Skip for now — ${group.sampleText}`}
-              className="rounded-full px-3.5 py-2.5 text-xs font-medium text-neutral-500 hover:bg-neutral-100"
+              className="rounded-full px-3.5 py-2.5 text-xs font-medium text-neutral-700 hover:bg-neutral-100"
             >
               Skip
             </button>
@@ -344,14 +344,14 @@ export function IngredientCleanup({ onUnauthorized }: { onUnauthorized: () => vo
     return (
       <div className="mx-auto w-full max-w-3xl px-4 pt-10 pb-24 text-center sm:px-6">
         <p className="text-sm text-neutral-600">Ingredient cleanup needs a connection.</p>
-        <p className="mt-2 text-sm text-neutral-400">Your grocery list still works offline.</p>
+        <p className="mt-2 text-sm text-neutral-600">Your grocery list still works offline.</p>
       </div>
     )
   }
   if (error) {
     return (
       <div className="flex flex-col items-center gap-3 p-6 text-center">
-        <p className="text-sm text-neutral-500">Couldn't load the cleanup queue.</p>
+        <p className="text-sm text-neutral-700">Couldn't load the cleanup queue.</p>
         <button
           type="button"
           onClick={load}
@@ -363,7 +363,7 @@ export function IngredientCleanup({ onUnauthorized }: { onUnauthorized: () => vo
     )
   }
   if (queue === undefined) {
-    return <p className="p-6 text-center text-sm text-neutral-400">Loading…</p>
+    return <p className="p-6 text-center text-sm text-neutral-600">Loading…</p>
   }
 
   const readyGroups = queue.groups.filter(
@@ -383,7 +383,7 @@ export function IngredientCleanup({ onUnauthorized }: { onUnauthorized: () => vo
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-4 pt-4 pb-24 sm:px-6">
       <div className="flex items-center justify-between">
         <h1 className="text-xl font-medium text-neutral-800">Ingredient cleanup</h1>
-        <Link to="/settings" className="text-sm font-medium text-accent-600 hover:underline">
+        <Link to="/settings" className="text-sm font-medium text-accent-800 hover:underline">
           Settings
         </Link>
       </div>
@@ -402,12 +402,12 @@ export function IngredientCleanup({ onUnauthorized }: { onUnauthorized: () => vo
               <p className="text-sm font-medium text-neutral-800">
                 {sortedCount} of {total} sorted out
               </p>
-              <button type="button" onClick={load} className="shrink-0 rounded-lg px-2 py-2.5 text-xs font-medium text-accent-600 hover:underline">
+              <button type="button" onClick={load} className="shrink-0 rounded-lg px-2 py-2.5 text-xs font-medium text-accent-800 hover:underline">
                 Refresh
               </button>
             </div>
             <div className="h-1.5 w-full overflow-hidden rounded-full bg-neutral-100">
-              <div className="h-full rounded-full bg-accent-600" style={{ width: `${pct}%` }} />
+              <div className="h-full rounded-full bg-accent-700" style={{ width: `${pct}%` }} />
             </div>
             <p className="text-xs text-neutral-600">
               These are the recipe lines showing up on the grocery list with no store or aisle.
@@ -417,7 +417,7 @@ export function IngredientCleanup({ onUnauthorized }: { onUnauthorized: () => vo
           <section className="flex flex-col gap-3">
             <h2 className="text-sm font-medium text-neutral-800">Ready to link · {readyGroups.length}</h2>
             {readyGroups.length === 0 ? (
-              <p className="text-sm text-neutral-400">Nothing here right now.</p>
+              <p className="text-sm text-neutral-600">Nothing here right now.</p>
             ) : (
               <ul className="flex flex-col gap-2">
                 {visibleReady.map((g) => (
@@ -448,7 +448,7 @@ export function IngredientCleanup({ onUnauthorized }: { onUnauthorized: () => vo
           <section className="flex flex-col gap-3">
             <h2 className="text-sm font-medium text-neutral-800">Needs a decision · {decisionGroups.length}</h2>
             {decisionGroups.length === 0 ? (
-              <p className="text-sm text-neutral-400">Nothing here right now.</p>
+              <p className="text-sm text-neutral-600">Nothing here right now.</p>
             ) : (
               <ul className="flex flex-col gap-2">
                 {visibleDecision.map((g) => (
