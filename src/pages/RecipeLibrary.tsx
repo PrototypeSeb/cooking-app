@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { fetchRecipes, OfflineError, UnauthorizedError, type RecipeSummary } from '../lib/api'
+import { useHideOnScroll } from '../lib/useHideOnScroll'
 import { navigate } from '../router'
 import {
   DEFAULT_FILTERS,
@@ -287,6 +288,9 @@ export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }
   )
 
   const results = useMemo(() => (recipes ? filterAndSort(recipes, filters, sortBy) : []), [recipes, filters, sortBy])
+
+  const headerRef = useRef<HTMLDivElement>(null)
+  const { hidden: headerHidden } = useHideOnScroll(headerRef)
   const activeFilters = countActiveFilters(filters)
 
   /** Groups are derived from the ALREADY filtered-and-sorted results, so
@@ -350,8 +354,30 @@ export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }
           container's own top padding, which is already the page background
           color — no visible seam, no added layout height (it's `absolute`,
           so it can't push the header down and double-space it). Same
-          background token as the header so the two are indistinguishable. */}
-      <div className="sticky top-[env(safe-area-inset-top)] z-10 -mx-3.5 flex flex-col gap-3 bg-neutral-50/95 px-3.5 pt-2 pb-3 backdrop-blur-sm before:absolute before:inset-x-0 before:bottom-full before:h-[env(safe-area-inset-top)] before:bg-neutral-50/95 before:backdrop-blur-sm before:content-[''] sm:-mx-6 sm:px-6">
+          background token as the header so the two are indistinguishable.
+
+          Auto-hide (useHideOnScroll): scrolling down slides this bar out of
+          view via `translateY`, not `display`/`height`, so it keeps its
+          layout box and the list below never reflows under the user's
+          thumb. It only comes back after TWO separate upward flicks, not
+          one — a single-flick reveal was tried and makes the bar flicker
+          in and out during ordinary reading (a small upward correction
+          mid-scroll pops it right back), which defeats the point of
+          hiding it. The offset has to clear the safe-area strip above,
+          not just the header's own height: the header is `z-10` and the
+          `::before` strip is `z-index: 9`, so `-100%` alone would still
+          leave the header's own paint sitting in that band, visible
+          through the strip. `pointer-events-none` while hidden stops a
+          tap from landing on a control that's mid-transition-out.
+          Deliberately no `aria-hidden` here — the bar holds focusable
+          controls, and `aria-hidden` over focusable content is a
+          violation; the hook's own "never hide while focus is inside"
+          rule is what keeps keyboard/AT users covered instead. */}
+      <div
+        ref={headerRef}
+        style={{ transform: headerHidden ? 'translateY(calc(-100% - env(safe-area-inset-top)))' : 'translateY(0)' }}
+        className={`sticky top-[env(safe-area-inset-top)] z-10 -mx-3.5 flex flex-col gap-3 bg-neutral-50/95 px-3.5 pt-2 pb-3 backdrop-blur-sm transition-transform duration-200 ease-out motion-reduce:transition-none before:absolute before:inset-x-0 before:bottom-full before:h-[env(safe-area-inset-top)] before:bg-neutral-50/95 before:backdrop-blur-sm before:content-[''] sm:-mx-6 sm:px-6 ${headerHidden ? 'pointer-events-none' : ''}`}
+      >
         {/* §6.8's entry point. Deliberately NOT a sixth tab: five is already
             the limit §7.2 set, and adding a recipe is an errand, not a place
             you live in. */}

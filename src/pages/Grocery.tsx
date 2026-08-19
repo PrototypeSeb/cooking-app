@@ -731,9 +731,22 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
   // would mean checking two places to see everything that's been bought.
   const cartItems = [...filteredItems.filter((i) => i.status !== 'needed'), ...resolvedStaples]
 
-  const totalTracked = filteredItems.length + list.staples.length
-  const doneCount = cartItems.length
+  // Header counter is meal-driven items only — staples are deliberately
+  // excluded from both halves ("only count items actually on the list").
+  // This means the header and the cart drawer's own count below can
+  // legitimately disagree once a staple is checked off: the drawer counts
+  // what's physically in it (cartItems, staples included), the header
+  // counts progress through the trip. That's intentional, not a bug — do
+  // not "fix" the mismatch by folding staples back in here. Matches
+  // useGroceryNeededCount (src/lib/useGroceryCount.ts), which already
+  // counts list.items only for the tab badge.
+  const totalTracked = filteredItems.length
+  const doneCount = filteredItems.filter((i) => i.status !== 'needed').length
   const progressPct = totalTracked === 0 ? 0 : Math.round((doneCount / totalTracked) * 100)
+  // Still gated on staples too — "is there anything left anywhere," not
+  // just the trip counter above. Considered, not missed: the bar can
+  // legitimately read 100% while a labelled staples section is still on
+  // screen and this banner hasn't fired yet.
   const allDone = list.items.length > 0 && neededCount === 0 && neededStaples.length === 0
 
   const segOn = 'flex min-h-11 items-center gap-1.5 rounded-full bg-sage-700 px-4 text-[13px] font-bold text-white'

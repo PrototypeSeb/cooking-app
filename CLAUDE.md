@@ -4,7 +4,31 @@ Mobile-first PWA replacing a Notion meal-planning system for a two-person
 household. Full spec: `docs/PRD.md` — read the relevant section before
 building a feature. Do not re-derive decisions already logged there (§13).
 
-## Current state (2026-08-19, trim pass)
+## Current state (2026-08-19, scroll + counter pass)
+
+Read the newest docs/PROGRESS.md entry. Two changes, both with rules that
+look arbitrary until you know why:
+
+- **The Recipes top bar auto-hides on scroll** (`src/lib/useHideOnScroll.ts`).
+  It reveals only after **two separate upward flicks** — gestures end on a
+  direction reversal or `GESTURE_IDLE_MS` of stillness, so one long drag is
+  one gesture. Three rules are load-bearing: always visible within
+  `HIDE_AFTER_PX` of the top (otherwise the search box is unreachable), a
+  downward scroll resets the count (otherwise flicks accumulate all session
+  and the bar reappears at random), and it never hides while focus is
+  inside it (otherwise typing scrolls the field off screen). Hidden by
+  `transform` — never height/display — with the safe-area inset added to
+  the offset, because a plain `-100%` leaves it painting in the status-bar
+  band above `body::before`. No `aria-hidden`: the bar holds focusable
+  controls.
+- **The grocery header counter excludes staples**, in both the numerator
+  and the denominator. It therefore disagrees with the cart drawer's own
+  count when a staple has been checked off ("3 of 11" vs "In the cart (4)")
+  — that is correct in both places and there's a test asserting it. The
+  progress bar can also hit 100% before the done banner fires, because
+  `allDone` still waits on staples on purpose.
+
+## Earlier state (2026-08-19, trim pass)
 
 **A second small pass removed four things and reordered one**, all by
 direct request. Read the newest docs/PROGRESS.md entry first. What's easy
