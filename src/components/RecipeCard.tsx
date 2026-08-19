@@ -19,7 +19,7 @@ import { RecipeBlob, RecipeTile } from './RecipePlaceholderArt'
  * an "add to the pool" button and there is no way to open the recipe at
  * all — the canvas has no detail screen to open. Here the card navigates
  * to the recipe (that's what a library is for, and the iPad master/detail
- * split in App.tsx depends on it), and "Add to the pool" is its own
+ * split in App.tsx depends on it), and "Add to plan" is its own
  * control inside the card. Both affordances the canvas implies survive;
  * neither one eats the other.
  *
@@ -101,7 +101,7 @@ export function RecipeCard({ recipe, onAdded }: { recipe: RecipeSummary; onAdded
           className="flex min-h-11 items-center gap-1.5 text-[12px] font-bold text-accent-800 disabled:opacity-50"
         >
           <IconPlus size={13} strokeWidth={3.4} />
-          {adding ? 'Adding…' : 'Add to the pool'}
+          {adding ? 'Adding…' : 'Add to plan'}
         </button>
       </div>
     </div>
@@ -149,7 +149,7 @@ export function RecipeListRow({ recipe, onAdded }: { recipe: RecipeSummary; onAd
         type="button"
         onClick={add}
         disabled={adding}
-        aria-label={`Add ${recipe.title} to the pool`}
+        aria-label={`Add ${recipe.title} to plan`}
         className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-neutral-50 text-accent-800 disabled:opacity-50"
       >
         <IconPlus size={18} strokeWidth={3.2} />

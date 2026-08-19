@@ -12,7 +12,6 @@ import { getCachedPlan, subscribeCacheChanged } from '../lib/offline/cache'
 import { navigate } from '../router'
 import { IconPlus, IconRefresh } from '../components/BlendIcons'
 import { PlanEntryCard, RemovedGhost, type RemovedPlanEntry } from '../components/PlanEntryCard'
-import { RecipePickerSheet } from '../components/RecipePickerSheet'
 import { SkeletonBlock, SkeletonText } from '../components/Skeleton'
 import { Toast, useToast } from '../components/Toast'
 
@@ -50,19 +49,12 @@ const SLOT_SECTION_LABELS: Record<Slot, string> = {
   breakfast: 'Breakfasts',
   batch_prep: 'Batch prep',
 }
-const SLOT_ADD_LABELS: Record<Slot, string> = {
-  dinner: 'Dinner',
-  lunch: 'Lunch',
-  breakfast: 'Breakfast',
-  batch_prep: 'Batch prep',
-}
 
 const FOCUS_RING = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-400 focus-visible:ring-offset-2 focus-visible:ring-offset-neutral-50'
 
 export function Plan({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [plan, setPlan] = useState<PlanType | undefined>(undefined)
   const [error, setError] = useState(false)
-  const [pickerSlot, setPickerSlot] = useState<Slot | null>(null)
   const [rebuilding, setRebuilding] = useState(false)
   // Deliberately not per-entry local state (PlanEntryCard.tsx's own comment
   // explains why: the row that triggers a remove is the row about to
@@ -160,32 +152,35 @@ export function Plan({ onUnauthorized }: { onUnauthorized: () => void }) {
   }
 
   const total = plan.entries.length
-  const summary =
-    total === 0 ? 'Nothing in the pool yet' : `${total} meal${total === 1 ? '' : 's'} ready to cook · cook them in any order`
 
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-3.5 px-3.5 pt-1.5 pb-28 sm:px-6">
-      <div>
-        <h1 className="text-[27px] leading-[1.05]">This week's pool</h1>
-        <p className="mt-1 text-[13px] font-semibold text-neutral-700">{summary}</p>
-      </div>
+      <h1 className="text-[27px] leading-[1.05]">This week's pool</h1>
 
-      {/* One "+ <slot>" control per meal type. These were a tight row of
-          four pills before Blend; at 44px tall in a wrapping row they're
-          real targets, and the label says exactly which section the picker
-          will drop the recipe into. */}
-      <div className="flex flex-wrap gap-2">
-        {SLOT_ORDER.map((slot) => (
-          <button
-            key={slot}
-            type="button"
-            onClick={() => setPickerSlot(slot)}
-            className={`flex min-h-11 items-center gap-1.5 rounded-full bg-neutral-0 px-3.5 text-[12.5px] font-bold text-accent-800 shadow-sm shadow-neutral-900/8 ${FOCUS_RING}`}
-          >
-            <IconPlus size={14} strokeWidth={3.4} />
-            {SLOT_ADD_LABELS[slot]}
-          </button>
-        ))}
+      {/* The two actions sit ABOVE the sections rather than below them.
+          This screen is arrived at with one of two intentions — "add more"
+          or "make the list match" — and burying both under a scroll of
+          meals meant scrolling past everything to do either. The summary
+          line that used to sit here is gone with them: each section states
+          its own count, so a total was a third statement of the same fact. */}
+      <div className="flex gap-2">
+        <button
+          type="button"
+          onClick={() => navigate('/pick')}
+          className={`font-display flex flex-1 items-center justify-center gap-2 rounded-full bg-neutral-200 px-4 py-3.5 text-[15px] font-semibold text-neutral-900 ${FOCUS_RING}`}
+        >
+          Add more
+          <IconPlus size={17} />
+        </button>
+        <button
+          type="button"
+          onClick={handleRebuild}
+          disabled={rebuilding}
+          className={`font-display flex flex-1 items-center justify-center gap-2 rounded-full bg-accent-700 px-4 py-3.5 text-[15px] font-semibold text-white disabled:opacity-50 ${FOCUS_RING}`}
+        >
+          {rebuilding ? 'Rebuilding…' : 'Rebuild list'}
+          <IconRefresh size={17} />
+        </button>
       </div>
 
       {SLOT_ORDER.map((slot) => {
@@ -214,40 +209,10 @@ export function Plan({ onUnauthorized }: { onUnauthorized: () => void }) {
 
       {total === 0 && removedUndo.length === 0 && (
         <p className="rounded-[30px] bg-neutral-0 p-6 text-center text-[13px] font-semibold text-neutral-700 shadow-sm shadow-neutral-900/8">
-          Nothing in the pool yet. "Add more" below walks you through a week's worth.
+          Nothing in the pool yet. "Add more" above walks you through a week's worth.
         </p>
       )}
 
-      <div className="flex gap-2">
-        <button
-          type="button"
-          onClick={() => navigate('/pick')}
-          className={`font-display flex flex-1 items-center justify-center gap-2 rounded-full bg-neutral-200 px-4 py-3.5 text-[15px] text-neutral-900 ${FOCUS_RING}`}
-        >
-          Add more
-          <IconPlus size={17} />
-        </button>
-        <button
-          type="button"
-          onClick={handleRebuild}
-          disabled={rebuilding}
-          className={`font-display flex flex-1 items-center justify-center gap-2 rounded-full bg-accent-700 px-4 py-3.5 text-[15px] text-white disabled:opacity-50 ${FOCUS_RING}`}
-        >
-          {rebuilding ? 'Rebuilding…' : 'Rebuild list'}
-          <IconRefresh size={17} />
-        </button>
-      </div>
-
-      {pickerSlot && (
-        <RecipePickerSheet
-          slot={pickerSlot}
-          onClose={() => setPickerSlot(null)}
-          onPicked={() => {
-            setPickerSlot(null)
-            load()
-          }}
-        />
-      )}
       <Toast message={message} />
     </div>
   )

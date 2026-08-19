@@ -13,21 +13,24 @@
       offline P0, and a cross-origin font is the one asset the precache
       manifest can't see).
 
-      These two preloads are the `latin` subsets only. Both are certain to
-      be needed on every screen — Figtree is the body face and Caprasimo
-      renders every heading — so preloading them costs nothing and skips a
-      round trip: without it the browser can't discover a font until it has
-      downloaded and parsed the CSS that references it. The `latin-ext`
-      subsets are deliberately NOT preloaded; `unicode-range` means most
-      loads never need them, and preloading an unused font is a wasted
-      request plus a console warning.
+      Two preloads, for the two files certain to be needed on every screen:
+      Figtree's `latin` subset (the interface face) and Author 600 (every
+      recipe title, item name and section heading). Preloading them skips a
+      round trip — without it the browser can't discover a font until it
+      has downloaded and parsed the CSS that references it.
+
+      Deliberately NOT preloaded: Figtree's `latin-ext` (most loads never
+      need it, thanks to `unicode-range`) and Author 700, which only the
+      page title on each screen uses — one heading arriving a beat late is
+      a much smaller cost than a third blocking request. Preloading an
+      unused font is a wasted request plus a console warning.
 
       `crossorigin` is required even for same-origin font preloads — fonts
       are always fetched in CORS mode, and a preload whose mode doesn't
       match the real request is simply downloaded twice.
     -->
     <link rel="preload" as="font" type="font/woff2" href="/fonts/figtree-latin.woff2" crossorigin />
-    <link rel="preload" as="font" type="font/woff2" href="/fonts/caprasimo-latin.woff2" crossorigin />
+    <link rel="preload" as="font" type="font/woff2" href="/fonts/author-600.woff2" crossorigin />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
     <meta name="apple-mobile-web-app-capable" content="yes" />

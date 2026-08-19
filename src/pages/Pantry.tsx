@@ -11,7 +11,8 @@ import {
 import { shortDateLabel } from '../lib/format'
 import { locationTint } from '../lib/grocery-groups'
 import { Link } from '../router'
-import { IconCheck, IconCircle, IconPlus } from '../components/BlendIcons'
+import { IconArrowRight, IconCheck, IconCircle, IconSearch } from '../components/BlendIcons'
+import { QuickAdd } from '../components/QuickAdd'
 import { RecipeBlob } from '../components/RecipePlaceholderArt'
 import { Toast, useToast } from '../components/Toast'
 
@@ -26,13 +27,15 @@ import { Toast, useToast } from '../components/Toast'
  * expanded row, and nowhere else in the app — §6.6 is explicit that they
  * are "never visible during planning or shopping."
  *
- * BLEND (2026-08-18) changed two things beyond the paint:
+ * BLEND changed two things beyond the paint:
  *
- * 1. "Probably out" chips are now tappable and put the ingredient straight
- *    on the grocery list. They were display-only before — a list of things
- *    you're probably out of, with no way to act on it from the screen
- *    telling you. That's the canvas's own line ("Tap one to drop it
- *    straight on the list") and it's plainly right.
+ * 1. A "Mark something out of stock" search row replaces the old
+ *    display-only "probably out" panel. That panel listed what the
+ *    staleness heuristic had flagged and offered no way to act on it; the
+ *    search covers all 389 ingredients and does both halves of the real
+ *    intent — sets the status AND puts the item on the next list (see
+ *    QuickAdd's `out` mode). Flagged ingredients still carry a "probably
+ *    out" marker on their own rows.
  * 2. The Settings link left this screen for Home's header, which is where
  *    a settings gear is actually looked for. Nothing else about Settings
  *    changed; the tab bar lights Home while you're in it.
@@ -295,7 +298,7 @@ export function Pantry({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [pantry, setPantry] = useState<PantryData | undefined>(undefined)
   const [offline, setOffline] = useState(false)
   const [error, setError] = useState(false)
-  const [addingId, setAddingId] = useState<number | null>(null)
+  const [markOutOpen, setMarkOutOpen] = useState(false)
   const { message, flash } = useToast()
 
   const load = useCallback(() => {
@@ -311,13 +314,6 @@ export function Pantry({ onUnauthorized }: { onUnauthorized: () => void }) {
   }, [onUnauthorized])
 
   useEffect(load, [load])
-
-  async function addOverdue(ingredientId: number, name: string) {
-    setAddingId(ingredientId)
-    const ok = await submitOp('grocery.add_manual', { listId: null, ingredientId })
-    setAddingId(null)
-    if (ok) flash(`Popped ${name} on the list`)
-  }
 
   if (offline) {
     return (
@@ -353,37 +349,31 @@ export function Pantry({ onUnauthorized }: { onUnauthorized: () => void }) {
         <p className="mt-1 text-[13px] font-semibold text-neutral-700">{summary}</p>
       </div>
 
-      {pantry.overdue.length > 0 && (
-        <section className="flex flex-col gap-2.5 rounded-[30px] border-2 border-accent-600 bg-neutral-0 p-4">
-          <div className="flex items-center gap-2.5">
-            <span
-              aria-hidden
-              className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full bg-accent-700 text-[17px] font-bold text-white"
-            >
-              !
-            </span>
-            <h2 className="text-[18px] text-accent-800">Probably out</h2>
-          </div>
-          <p className="text-[12.5px] font-semibold text-neutral-700">Tap one to drop it straight on the list.</p>
-          <div className="flex flex-wrap gap-2">
-            {pantry.overdue.map((o) => (
-              <button
-                key={o.ingredientId}
-                type="button"
-                disabled={addingId !== null}
-                onClick={() => addOverdue(o.ingredientId, o.name)}
-                aria-label={`Add ${o.name} to the grocery list`}
-                className={`flex min-h-11 items-center gap-1.5 rounded-full bg-neutral-50 px-3.5 text-[13px] font-bold disabled:opacity-50 ${FOCUS_RING}`}
-              >
-                {o.name}
-                <span className="text-accent-700">
-                  <IconPlus size={14} strokeWidth={3.4} />
-                </span>
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
+      {/* Search, not a chip list.
+          Blend draft 2 put the "probably out" ingredients here as tappable
+          chips. That reads well with three of them and falls apart with
+          twelve — and it only ever covered the ingredients the *staleness
+          heuristic* had flagged, which is a small and often wrong subset of
+          "things we just ran out of". A search box covers all 389, and the
+          sheet it opens does both halves of what the user means (marks it
+          out AND adds it to the next list — see QuickAdd's `out` mode).
+          The flagged ingredients haven't gone anywhere: each one still
+          carries a "probably out" marker on its own row below. */}
+      <button
+        type="button"
+        onClick={() => setMarkOutOpen(true)}
+        className={`flex items-center justify-between gap-2.5 rounded-full bg-neutral-0 py-3.5 pr-4 pl-4 text-left shadow-sm shadow-neutral-900/8 ${FOCUS_RING}`}
+      >
+        <span className="flex min-w-0 items-center gap-3">
+          <span aria-hidden className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full bg-accent-100 text-accent-800">
+            <IconSearch size={17} />
+          </span>
+          <span className="font-display min-w-0 text-[15px] font-semibold text-pretty">Mark something out of stock</span>
+        </span>
+        <span aria-hidden className="shrink-0 text-neutral-600">
+          <IconArrowRight size={17} />
+        </span>
+      </button>
 
       {(stockedComponents.length > 0 || expiredComponents.length > 0) && (
         <section className="flex flex-col gap-2.5 rounded-[30px] bg-neutral-0 p-4 shadow-sm shadow-neutral-900/8">
@@ -416,6 +406,20 @@ export function Pantry({ onUnauthorized }: { onUnauthorized: () => void }) {
         <CategoryBlock key={category.name} category={category} onChanged={load} onSwept={flash} />
       ))}
 
+      {markOutOpen && (
+        <QuickAdd
+          mode="out"
+          onClose={() => setMarkOutOpen(false)}
+          onAdded={(msg) => {
+            setMarkOutOpen(false)
+            flash(msg)
+            // The pantry is not cached (§8.4 excludes it), so unlike the
+            // grocery screens nothing pushes the new status back here —
+            // refetch so the row the user just changed is actually right.
+            load()
+          }}
+        />
+      )}
       <Toast message={message} />
     </div>
   )

@@ -3114,3 +3114,115 @@ for a pin list to leak into.
    through by hand, followed by a grocery rebuild. Unchanged by this pass.
 4. `@dnd-kit/core` can be dropped from `package.json` whenever you want it
    gone.
+
+## Blend draft 3 — corrected against the live canvas (2026-08-19)
+
+**The previous entry was built from the wrong source.** It implemented
+`Redesign C - Blend.dc.html` as it existed in
+`docs/App interface redesign proposals.zip` — a local snapshot exported
+2026-08-18 — rather than fetching the file from the Claude Design project
+it came from. The project had moved on by several iterations. Sebastian
+caught it.
+
+**The lesson, stated plainly so it doesn't recur: the zip is a snapshot,
+the project is the source.** Fetch `Redesign C - Blend.dc.html` through
+`DesignSync get_file` at the start of any design work, even when a local
+copy is sitting right there. The live file was 81.6KB against the zip's
+64.5KB and differed inside the first 2KB.
+
+### What draft 3 actually changed
+
+**Typeface: Author replaces Caprasimo.** Not a cosmetic swap. Caprasimo is
+a single-weight display face that only worked at heading sizes; Author
+(Indian Type Foundry via Fontshare, free for commercial use) carries the
+whole content layer — recipe titles in every list and card, grocery item
+names, sheet titles, primary button labels — at 14–15px. Figtree keeps
+everything that is genuinely interface. Only weights **600 and 700** ship,
+because those are the only two the canvas uses (measured: 20 occurrences
+of 600, 5 of 700, zero of 400/500). Self-hosted from `public/fonts/`
+alongside Figtree; Caprasimo's files are deleted.
+
+**Bottom navigation: four tabs around a raised centre + button.**
+Home · Grocery · [+] · Recipes · Pantry.
+- **The Pool/Plan tab is gone from the bar.** Five tabs plus a create
+  control is more than a phone's bottom edge carries legibly, and the pool
+  isn't somewhere you go — it's something you review after picking. It's
+  reached from Home's "Manage" and from the pick flow. `plan`, `pick`,
+  `settings` and `cleanup` all light Home.
+- The + is a 58px terracotta FAB overlapping the bar's top edge, opening a
+  **"New…" sheet** (`src/components/PlusMenu.tsx`) with four actions: add
+  to the grocery list · mark something out of stock · new meal plan · add
+  a recipe. Every create action in the app now lives behind it, from any
+  screen. The sheet and the quick-add it opens live in `AppShell`, because
+  they're reachable everywhere and can't belong to one screen.
+
+**QuickAdd gained an `out` mode — the one genuinely new capability.**
+Marking something out of stock used to mean opening Pantry, finding the
+category, expanding it, and hunting among up to 76 ingredients, for the
+most common pantry event there is. Now it's a search box that does BOTH
+halves of what the user means: `pantry.set_status` → out_of_stock AND
+`grocery.add_manual`. Two ops, one tap. The meta line on each row says so
+("MARK OUT · ADD TO NEXT LIST") rather than leaving the double effect as a
+surprise. Both ops are asserted in `QuickAdd.test.tsx` — a regression
+dropping either half would look fine on screen and be wrong in the data.
+
+**Home's pool section is now one white card with a bucket switch.**
+Heading + "Manage", a three-way switch (Dinners / Other Meals / Batch
+Prep), and a short LIST of rows capped at `HOME_POOL_LIMIT` (6). Two
+earlier shapes were tried and dropped: per-slot collapsible sections
+(week mostly invisible on open) and draft 2's 2-up artwork grid (six
+dinners cost three rows of tiles and pushed grocery below the fold; the
+artwork is decoration here, not identification). The big "Pick this week's
+meals" button is gone — it's the third entry in the + menu.
+
+**Recipes gained grouping and a live count.** Group chips (Cuisine / Meal
+Type / Cook Time, tap the active one to ungroup) render collapsible
+sections, first open by default. The old "232 dishes you two actually
+cook" subtitle is replaced by a sage disc showing how many recipes
+survived the current filters — it stated a constant while the number that
+actually changes was nowhere on screen. Bucket ordering is per-mode: time
+and meal type follow their natural sequence, cuisine sorts A–Z, and
+"Other"/"Time unknown" always sort last as residue rather than categories.
+
+**Pantry's "probably out" panel became a "Mark something out of stock"
+search row.** The panel listed what the staleness heuristic had flagged and
+offered no way to act on it; the search covers all 389 and does both halves
+of the intent. Flagged ingredients still carry a "probably out" marker on
+their own rows, so nothing is lost.
+
+**Plan's two actions moved above the sections.** You arrive with one of two
+intentions — add more, or make the list match — and both were buried under
+a scroll of meals. The summary line went with them (each section states its
+own count) and so did the per-slot "+ Dinner" chips, which the canvas
+doesn't have; adding happens via Pick or the Recipes screen.
+
+**Pick gained a list view.** Reroll-all moved out of the cramped header
+onto its own row beside a grid/list toggle, pairing the two "change how
+I'm looking at this" controls. The list view is for when you know the
+dishes and want to scan six titles rather than study six tiles.
+
+**Wording: "add to the pool" → "add to plan"** on the recipe cards and the
+pick board, matching the canvas.
+
+### Verification
+
+Same `blend-preview.html` fetch-stub harness as the previous entry, walked
+at 375×812 across all six screens. Confirmed: Author 600/700 both load and
+apply (179/183px against Georgia's 228px on the same string), zero requests
+to any font CDN, the + menu opens all four actions, the out-of-stock sheet
+titles itself correctly, recipe grouping produces the right buckets in the
+right order, Pick's list view renders six rows, **no tap target under 44px
+on any screen**, no horizontal overflow, and no unhandled rejections.
+
+One console-error trail turned out to be **the harness, not the app**:
+`warmPlanRelatedCache` fetches `/api/recipes/{slug}` per planned entry and
+writes the result into an IndexedDB store keyed on `slug`, so the stub's
+catch-all `{}` produced a stream of `DataError`s. Fixed in the harness by
+returning a real slug-bearing shape. Worth knowing if the harness is ever
+extended: a stub that is *shaped* wrong fails loudly in a way that looks
+like an app bug.
+
+935 tests, 58 files. New: `Home.test.tsx` (bucketing rules including the
+breakfast+lunch catch-all, and the cap), `TabBar.test.tsx` (four tabs, the
++ not navigating, every non-tab route lighting a sensible tab, badge cap),
+`QuickAdd.test.tsx` (both ops in out mode, neither in add mode).

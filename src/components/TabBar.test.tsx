@@ -1,0 +1,92 @@
+import { fireEvent, render, screen } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+import { TabBar } from './TabBar'
+import { PlusMenu } from './PlusMenu'
+
+/**
+ * The bar dropped from five tabs to four plus a create button, which means
+ * two things now have to hold that didn't before: routes that are no
+ * longer tabs must still light a sensible tab (or the bar reads as broken
+ * on a third of the app's screens), and the + must not navigate.
+ */
+
+describe('TabBar — four tabs and a create button', () => {
+  it('renders exactly four tabs, with Pool/Plan no longer among them', () => {
+    render(<TabBar current="home" onPlus={vi.fn()} />)
+
+    expect(screen.getByRole('button', { name: 'Home' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Grocery' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Recipes' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Pantry' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Pool' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Plan' })).not.toBeInTheDocument()
+  })
+
+  it('opens the create menu rather than navigating', () => {
+    const onPlus = vi.fn()
+    render(<TabBar current="home" onPlus={onPlus} />)
+
+    fireEvent.click(screen.getByRole('button', { name: /^New —/ }))
+
+    expect(onPlus).toHaveBeenCalledTimes(1)
+    expect(window.location.pathname).not.toBe('/pick')
+  })
+
+  it.each([
+    ['plan', 'Home'],
+    ['pick', 'Home'],
+    ['settings', 'Home'],
+    ['cleanup', 'Home'],
+    ['detail', 'Recipes'],
+    ['add', 'Recipes'],
+  ] as const)('lights %s under the %s tab', (route, expected) => {
+    render(<TabBar current={route} onPlus={vi.fn()} />)
+
+    expect(screen.getByRole('button', { name: expected })).toHaveAttribute('aria-current', 'page')
+  })
+
+  it('shows the grocery count, and caps it rather than breaking the layout', () => {
+    const { rerender } = render(<TabBar current="home" groceryCount={7} onPlus={vi.fn()} />)
+    expect(screen.getByText('7')).toBeInTheDocument()
+
+    rerender(<TabBar current="home" groceryCount={120} onPlus={vi.fn()} />)
+    expect(screen.getByText('99+')).toBeInTheDocument()
+  })
+
+  it('hides the badge at zero — an empty list is not news', () => {
+    render(<TabBar current="home" groceryCount={0} onPlus={vi.fn()} />)
+    expect(screen.queryByText('0')).not.toBeInTheDocument()
+  })
+})
+
+describe('PlusMenu', () => {
+  it('offers the four create actions', () => {
+    render(<PlusMenu onClose={vi.fn()} onQuickAdd={vi.fn()} onMarkOut={vi.fn()} />)
+
+    expect(screen.getByText('Add to the grocery list')).toBeInTheDocument()
+    expect(screen.getByText('Mark something out of stock')).toBeInTheDocument()
+    expect(screen.getByText('New meal plan')).toBeInTheDocument()
+    expect(screen.getByText('Add a recipe')).toBeInTheDocument()
+  })
+
+  it('routes the two sheet actions to their own handlers, not to navigation', () => {
+    const onQuickAdd = vi.fn()
+    const onMarkOut = vi.fn()
+    render(<PlusMenu onClose={vi.fn()} onQuickAdd={onQuickAdd} onMarkOut={onMarkOut} />)
+
+    fireEvent.click(screen.getByText('Add to the grocery list'))
+    expect(onQuickAdd).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(screen.getByText('Mark something out of stock'))
+    expect(onMarkOut).toHaveBeenCalledTimes(1)
+  })
+
+  it('is dismissible by the backdrop, which is a real control', () => {
+    const onClose = vi.fn()
+    render(<PlusMenu onClose={onClose} onQuickAdd={vi.fn()} onMarkOut={vi.fn()} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+
+    expect(onClose).toHaveBeenCalled()
+  })
+})
