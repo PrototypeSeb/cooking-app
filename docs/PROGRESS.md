@@ -3473,3 +3473,116 @@ ErrorBoundary on any screen, WHO'S SHOPPING absent while the SHOPPING
 TODAY store filter is intact, the count disc at x=14 with the three chips
 at 64/114/164 on one row, `SORTED BY` absent, and the flag rasterized to a
 32×32 grid to confirm it reads as a closed wavy banner with no staff.
+
+## Auto-hiding Recipes header, and staples out of the grocery counter (2026-08-19)
+
+### The Recipes top bar hides on scroll
+
+The sticky header (search + filters + chips + count disc) is 188px tall and
+still ate too much of a phone screen. It now hides on scroll-down and comes
+back only after **two separate upward flicks**.
+
+`src/lib/useHideOnScroll.ts` (new, with a colocated test). Four constants,
+all named so there is one number to tune per behaviour:
+
+```
+UP_GESTURES_TO_REVEAL = 2    HIDE_AFTER_PX  = 64
+DELTA_FLOOR_PX        = 4    GESTURE_IDLE_MS = 180
+```
+
+**A "gesture" ends on a direction reversal OR on `GESTURE_IDLE_MS` of no
+scroll events.** The idle half is the load-bearing one: it is what makes two
+flicks in the same direction count as two, and one continuous drag count as
+one no matter how far it travels. Revealing on *any* upward scroll is what
+the request exists to prevent — a small upward correction mid-scroll was
+enough to pop the bar back, so it flickered in and out during ordinary
+browsing.
+
+Three rules that are not decoration:
+
+- **Within `HIDE_AFTER_PX` of the top it is always visible**, gesture count
+  reset. Without that escape hatch there is no way to reach the search box
+  except by scrolling away from it first — a worse bug than the one being
+  fixed.
+- **A downward scroll resets the upward count to 0.** Without it, upward
+  flicks accumulate across a whole browsing session and the bar reappears
+  at an unrelated moment.
+- **It never hides while the header contains `document.activeElement`.**
+  Otherwise typing in the search field scrolls the results underneath and
+  the field being typed into scrolls itself off screen.
+
+**Scroll source.** The app scrolls the window on phones, but at `lg:`
+`App.tsx` scrolls inside `lg:overflow-y-auto` containers. Rather than
+ancestor-walk, one listener sits on `window` with `capture: true` (scroll
+events don't bubble, but capture still sees them) and reads the offset off
+whichever element the event fired on.
+
+**Hidden by `transform`, never height or display** — the element keeps its
+layout box, so the list underneath doesn't reflow and jump under a thumb
+mid-scroll (`offsetHeight` stays 188 while hidden, verified). The offset is
+`translateY(calc(-100% - env(safe-area-inset-top)))`, not a plain `-100%`:
+the header is `z-10` and the global `body::before` safe-area strip is
+`z-index: 9`, so a plain `-100%` would leave the bar painting inside the
+status-bar band. `pointer-events-none` while hidden. **No `aria-hidden`** —
+the bar holds focusable controls, and `aria-hidden` over focusable content
+is an accessibility violation; the focus rule above is what covers keyboard
+and screen-reader users.
+
+**One spec bug caught during implementation, recorded so it isn't
+re-litigated.** The brief asked for both "down → up → down → up reveals it"
+and "up → down → up stays hidden". Under reset-on-down those are the same
+shape and can't have opposite outcomes — any sequence ending `down, up`
+caps the count at 1. Reset-on-down is the rule worth keeping (see above),
+so the first case was rewritten as "down → up → idle → up reveals", which
+is reachable and still exercises reversal plus idle segmentation.
+
+### Grocery: the header counter excludes staples
+
+`{doneCount} of {totalTracked} in the cart` and its progress bar counted
+the "staples you may be out of" section in **both** halves — a checked-off
+staple even counted toward "done". Both now derive from `filteredItems`
+alone.
+
+Two consequences, both kept deliberately and commented in place:
+
+- **The header and the cart drawer can legitimately disagree.** Check off a
+  staple and the header reads "3 of 11" while the drawer reads "In the cart
+  (4)". Both are right: the drawer labels a list so it counts what is in
+  it, and a bought staple really is in the cart; the header counts the
+  trip. Don't "fix" this by folding staples back into the header — there is
+  a test asserting the divergence.
+- **The bar can reach 100% before the done banner fires**, if staples
+  remain. `allDone` answers a different question — is anything left
+  *anywhere* — so it still waits on staples, and at that moment a clearly
+  labelled staples section is on screen explaining why.
+
+This brings the header into line with the tab badge rather than away from
+it: `useGroceryNeededCount` already counted `list.items` only.
+
+### Verification
+
+954 tests / 59 files green (was 941/58 — 9 new hook tests, 4 new grocery
+counter tests). `tsc -b` clean, `oxlint` 0 errors and the same 14 known
+warnings, `npm run build` clean.
+
+Driven in the harness against the real component at 375×812, all six
+behaviours confirmed by reading the rendered transform (note: `setHidden`
+re-renders asynchronously, so a probe must await a tick — a synchronous
+read after dispatching `scroll` returns the *previous* render and looks
+like an inverted result):
+
+| sequence | result |
+| --- | --- |
+| scroll down to 500 | hidden |
+| one continuous 200px upward drag, back-to-back (2ms, no idle gap) | **stays hidden** |
+| pause 400ms, then a second up-flick | shown |
+| up-flick, down-flick, single up-flick | stays hidden (reset works) |
+| scroll to y=20 | shown regardless of count |
+| scroll down with the search field focused | stays visible; hides after blur |
+
+Grocery header reads `3 of 14` where it read `3 of 15`, bar at 21%.
+
+Not verifiable anywhere but hardware: whether two flicks *feels* right with
+real touch momentum, which produces a long tail of decaying scroll events
+that this environment's synthetic dispatch does not. `UP_GESTURES_TO_REVEAL`
+and `GESTURE_IDLE_MS` are the two numbers to turn if it doesn't.

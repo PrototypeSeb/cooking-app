@@ -524,3 +524,82 @@ describe('Grocery — draft 3 subhead: source meal instead of amount', () => {
     expect(await screen.findByText('3 tbsp in all')).toBeInTheDocument()
   })
 })
+
+describe('Grocery — header trip counter excludes staples', () => {
+  it('a list with items and staples, all needed, reads "0 of 2" not "0 of 5" — staples never inflate the denominator', async () => {
+    const base = makeList().items[0]
+    const list = makeList({
+      items: [
+        { ...base, id: 1, name: 'Bacon', status: 'needed' },
+        { ...base, id: 2, name: 'Milk', status: 'needed' },
+      ],
+      staples: [
+        { ...base, id: 101, name: 'Salt', status: 'needed' },
+        { ...base, id: 102, name: 'Pepper', status: 'needed' },
+        { ...base, id: 103, name: 'Olive Oil', status: 'needed' },
+      ],
+    })
+    vi.spyOn(api, 'fetchGroceryList').mockResolvedValue(list)
+
+    render(<Grocery onUnauthorized={vi.fn()} />)
+
+    expect(await screen.findByText('0 of 2 in the cart')).toBeInTheDocument()
+    expect(screen.queryByText('0 of 5 in the cart')).not.toBeInTheDocument()
+  })
+
+  it('checking off a staple does not move the header counter', async () => {
+    const base = makeList().items[0]
+    const list = makeList({
+      items: [
+        { ...base, id: 1, name: 'Bacon', status: 'needed' },
+        { ...base, id: 2, name: 'Milk', status: 'needed' },
+      ],
+      staples: [{ ...base, id: 101, name: 'Salt', status: 'bought' }],
+    })
+    vi.spyOn(api, 'fetchGroceryList').mockResolvedValue(list)
+
+    render(<Grocery onUnauthorized={vi.fn()} />)
+
+    // The staple is bought, and it does show up in the cart drawer (it's
+    // physically in the cart) — but the header's trip count stays 0 of 2,
+    // since a staple was never part of that count in the first place.
+    expect(await screen.findByText('0 of 2 in the cart')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /In the cart \(1\)/ })).toBeInTheDocument()
+  })
+
+  it('a bought meal item does move the header counter', async () => {
+    const base = makeList().items[0]
+    const list = makeList({
+      items: [
+        { ...base, id: 1, name: 'Bacon', status: 'bought' },
+        { ...base, id: 2, name: 'Milk', status: 'needed' },
+      ],
+      staples: [],
+    })
+    vi.spyOn(api, 'fetchGroceryList').mockResolvedValue(list)
+
+    render(<Grocery onUnauthorized={vi.fn()} />)
+
+    expect(await screen.findByText('1 of 2 in the cart')).toBeInTheDocument()
+  })
+
+  it('the store filter narrows the header denominator along with the aisle view', async () => {
+    const base = makeList().items[0]
+    const list = makeList({
+      items: [
+        { ...base, id: 1, name: 'Bacon', status: 'needed', store: 'Food Lion' },
+        { ...base, id: 2, name: 'Chips', status: 'needed', store: 'Aldi' },
+      ],
+      staples: [],
+    })
+    vi.spyOn(api, 'fetchGroceryList').mockResolvedValue(list)
+
+    render(<Grocery onUnauthorized={vi.fn()} />)
+
+    expect(await screen.findByText('0 of 2 in the cart')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Food Lion' }))
+
+    expect(await screen.findByText('0 of 1 in the cart')).toBeInTheDocument()
+  })
+})
