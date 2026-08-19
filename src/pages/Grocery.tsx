@@ -47,9 +47,20 @@ import { Toast, useToast } from '../components/Toast'
  *    needed) — those are real data, not a confirmation step — behind the
  *    ×, which is the only place this screen still opens a menu.
  *
+ * 3. The row's subhead line became the MEAL, not the amount — draft 3's
+ *    own row builder is `meta: (MEALS_BY_ITEM[i.id] || [i.from]).join(', ')`.
+ *    A standalone row's second line is now the planned recipe(s) that put
+ *    it on the list, falling back to the canvas's own `i.from` strings
+ *    ("A staple you may be out of" / "Added by hand") for the lines no
+ *    meal is responsible for. Inside a same-name cluster the amount stays
+ *    on the row instead — see `hideName`'s docblock; that exception is
+ *    load-bearing rather than an inconsistency.
+ *
  * A grocery item is never dropped because its quantity failed to parse
  * (CLAUDE.md): an unparsed line still renders, saying "amount not
- * specified" rather than a blank.
+ * specified" rather than a blank. Since the change above, for a standalone
+ * row that sentence lives in the expansion rather than on the row itself —
+ * see `WhyPanel`.
  */
 
 // §8.1/§5.2: "exactly two hardcoded users" — no accounts, no login. The
@@ -171,11 +182,23 @@ function SubstitutePicker({ onPick, onClose }: { onPick: (ingredient: Ingredient
  *
  * The day chip that used to sit on each source row is gone with day
  * assignment itself — see Plan.tsx.
+ *
+ * Since draft 3 this is also the ONLY place a standalone row's aggregated
+ * quantity appears, the row's own subhead having become the source meal
+ * (see item 3 of the file-top docblock). The leading amount line below is
+ * therefore not redundant with the row, and must not be tidied away as
+ * such: it is where CLAUDE.md's "never dropped because its quantity failed
+ * to parse" is honoured for an unparsed line.
  */
 function WhyPanel({ item, onShowIngredient }: { item: GroceryItem; onShowIngredient?: () => void }) {
   return (
     <div className="mt-2 flex w-full flex-col gap-1.5 rounded-[18px] bg-neutral-100 px-3 py-2.5 text-left">
       <span className="text-[10px] font-extrabold tracking-[0.12em] text-accent-800">WHY IT'S HERE</span>
+      <span className="text-[12.5px] leading-[1.45] font-semibold text-neutral-800">
+        {item.amountTotal !== null
+          ? `${formatAmount(item.amountTotal)}${item.unit ? ` ${item.unit}` : ''}${item.sources.length > 1 ? ' in all' : ''}`
+          : 'Amount not specified'}
+      </span>
       {item.source === 'staple' && (
         <span className="text-[12.5px] leading-[1.45] font-semibold text-neutral-700">
           A staple you're usually stocked on — not tied to anything in this week's pool.
@@ -235,6 +258,14 @@ function ItemRow({
    * heading, so repeating it on every variant row is exactly what made
    * "Ginger" / "Ginger" / "Ginger" read as three duplicate items rather
    * than one ingredient with three quantity lines.
+   *
+   * Since draft 3 it also decides whether the subhead leads with the
+   * amount. A standalone row's subhead is the source meal — but two lines
+   * inside a cluster can legitimately share the same source meal (one
+   * recipe wanting ginger in two units), so the meal name alone would not
+   * tell them apart and the cluster would read as duplication again.
+   * Clustered rows therefore keep `qty · meal`. Don't "make this
+   * consistent" with the standalone case.
    */
   hideName?: boolean
   /**
@@ -271,108 +302,148 @@ function ItemRow({
   ]
     .filter((s): s is string => Boolean(s))
     .join(' · ')
-  const meta = [qty, note, showStore ? `usually ${groceryLocationLabel(item.store)}` : null].filter(Boolean).join(' · ')
+  // Blend draft 3: the row's subhead answers "what is this for", not "how
+  // much". The canvas builds it as `(MEALS_BY_ITEM[i.id] || [i.from]).join(', ')`
+  // and joins every meal; ours is bounded at two names because the canvas's
+  // demo titles are hand-shortened ("Gochujang Salmon") and the real library's
+  // are not ("Sheet-Pan Gochujang Salmon with Broccolini"). The full list is
+  // one tap away in the panel below.
+  const MEAL_NAMES_SHOWN = 2
+  const mealNames = item.sources.map((s) => s.recipeTitle)
+  const meals =
+    mealNames.length === 0
+      ? null
+      : mealNames.length <= MEAL_NAMES_SHOWN
+        ? mealNames.join(', ')
+        : `${mealNames.slice(0, MEAL_NAMES_SHOWN).join(', ')} +${mealNames.length - MEAL_NAMES_SHOWN} more`
+
+  // The canvas's own `i.from` fallbacks, for the lines no planned meal put
+  // here. (Its third string, "Marked out of stock", has no counterpart in our
+  // data: QuickAdd's out mode fires `grocery.add_manual`, so those arrive
+  // indistinguishable from a hand-added line.)
+  const origin =
+    meals ??
+    (item.source === 'staple'
+      ? 'A staple you may be out of'
+      : item.source === 'manual'
+        ? 'Added by hand'
+        : 'Not tied to a planned meal')
+
+  const meta = [hideName ? qty : null, origin, note, showStore ? `usually ${groceryLocationLabel(item.store)}` : null]
+    .filter(Boolean)
+    .join(' · ')
 
   return (
     <li
-      className={`flex items-start gap-2.5 rounded-[22px] py-2.5 pr-2.5 pl-3 transition-colors ${
+      className={`rounded-[22px] py-2.5 pr-2.5 pl-3 transition-colors ${
         resolved ? 'bg-neutral-100' : 'bg-neutral-50'
       } ${busy ? 'opacity-60' : ''}`}
     >
-      <button
-        type="button"
-        onClick={() => setStatus(resolved ? 'needed' : 'bought')}
-        aria-label={`${resolved ? 'Put back' : 'Got it'} — ${item.name}`}
-        aria-pressed={resolved}
-        // The single most-repeated interaction in the app. 44px round, at
-        // the leading edge where a thumb already rests. Checked state is
-        // never color-only — an outline becomes a filled circle with a
-        // tick, and pops once so a tap registers peripherally while you're
-        // looking at the shelf, not the phone.
-        className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full ${FOCUS_RING} ${
-          resolved ? 'blend-pop bg-sage-600 text-white' : 'border-[2.5px] border-neutral-500 bg-neutral-0 text-transparent'
-        }`}
-      >
-        <IconCheck size={20} />
-      </button>
-
-      <button
-        type="button"
-        onClick={onToggleExpand}
-        aria-expanded={expanded}
-        className={`flex min-w-0 flex-1 flex-col items-start gap-0.5 py-1 text-left ${FOCUS_RING}`}
-      >
-        {!hideName && (
-          <span
-            className={`text-[15.5px] leading-[1.3] font-bold text-pretty ${resolved ? 'text-neutral-600 line-through' : 'text-neutral-900'}`}
-          >
-            {item.name}
-          </span>
-        )}
-        <span className={`text-left text-[12.5px] font-semibold text-neutral-600 ${hideName && resolved ? 'line-through' : ''}`}>{meta}</span>
-        {expanded && <WhyPanel item={item} onShowIngredient={item.ingredientId !== null ? () => onShowIngredient(item.ingredientId) : undefined} />}
-      </button>
-
-      {!resolved && (
-        <div className="relative shrink-0">
-          <button
-            type="button"
-            onClick={() => setMenuOpen((v) => !v)}
-            aria-label={`Skip ${item.name}`}
-            aria-expanded={menuOpen}
-            className={`flex h-11 w-11 items-center justify-center rounded-full bg-neutral-100 text-neutral-600 ${FOCUS_RING}`}
-          >
-            <IconClose size={16} />
-          </button>
-          {menuOpen && (
-            <>
-              <div className="fixed inset-0 z-10" onClick={() => setMenuOpen(false)} />
-              <div className="absolute top-12 right-0 z-20 flex w-52 flex-col overflow-hidden rounded-[22px] bg-neutral-0 py-1.5 shadow-lg shadow-neutral-900/20">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setStatus('skipped', { skipReason: 'have_it' })
-                    onSkipped(item.name)
-                  }}
-                  className="px-4 py-3 text-left text-sm font-semibold"
-                >
-                  Already have it
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenuOpen(false)
-                    setSubstituteFor(true)
-                  }}
-                  className="px-4 py-3 text-left text-sm font-semibold"
-                >
-                  Substituting…
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setStatus('skipped', { skipReason: 'not_needed' })
-                    onSkipped(item.name)
-                  }}
-                  className="px-4 py-3 text-left text-sm font-semibold"
-                >
-                  Not needed
-                </button>
-              </div>
-            </>
-          )}
-        </div>
-      )}
-
-      {resolved && (
+      {/* The row proper. The expansion below is deliberately OUTSIDE this
+          div and outside the expand button: WhyPanel contains a recipe link
+          and an "About X" button, and nesting an anchor and a button inside
+          the button that toggles them open is invalid HTML — React warns,
+          the inner controls are unreachable on some mobile browsers, and a
+          tap on the recipe link would collapse the panel out from under
+          itself. Full width is the better shape for it anyway: the panel no
+          longer starts at the item name's indent. */}
+      <div className="flex items-start gap-2.5">
         <button
           type="button"
-          onClick={() => setStatus('needed')}
-          className={`inline-flex min-h-11 shrink-0 items-center rounded-full bg-neutral-0 px-3.5 text-xs font-bold text-accent-800 ${FOCUS_RING}`}
+          onClick={() => setStatus(resolved ? 'needed' : 'bought')}
+          aria-label={`${resolved ? 'Put back' : 'Got it'} — ${item.name}`}
+          aria-pressed={resolved}
+          // The single most-repeated interaction in the app. 44px round, at
+          // the leading edge where a thumb already rests. Checked state is
+          // never color-only — an outline becomes a filled circle with a
+          // tick, and pops once so a tap registers peripherally while you're
+          // looking at the shelf, not the phone.
+          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full ${FOCUS_RING} ${
+            resolved ? 'blend-pop bg-sage-600 text-white' : 'border-[2.5px] border-neutral-500 bg-neutral-0 text-transparent'
+          }`}
         >
-          Undo
+          <IconCheck size={20} />
         </button>
-      )}
+
+        <button
+          type="button"
+          onClick={onToggleExpand}
+          aria-expanded={expanded}
+          className={`flex min-w-0 flex-1 flex-col items-start gap-0.5 py-1 text-left ${FOCUS_RING}`}
+        >
+          {!hideName && (
+            <span
+              className={`text-[15.5px] leading-[1.3] font-bold text-pretty ${resolved ? 'text-neutral-600 line-through' : 'text-neutral-900'}`}
+            >
+              {item.name}
+            </span>
+          )}
+          <span className={`text-left text-[12.5px] font-semibold text-neutral-600 ${hideName && resolved ? 'line-through' : ''}`}>{meta}</span>
+        </button>
+
+        {!resolved && (
+          <div className="relative shrink-0">
+            <button
+              type="button"
+              onClick={() => setMenuOpen((v) => !v)}
+              aria-label={`Skip ${item.name}`}
+              aria-expanded={menuOpen}
+              className={`flex h-11 w-11 items-center justify-center rounded-full bg-neutral-100 text-neutral-600 ${FOCUS_RING}`}
+            >
+              <IconClose size={16} />
+            </button>
+            {menuOpen && (
+              <>
+                <div className="fixed inset-0 z-10" onClick={() => setMenuOpen(false)} />
+                <div className="absolute top-12 right-0 z-20 flex w-52 flex-col overflow-hidden rounded-[22px] bg-neutral-0 py-1.5 shadow-lg shadow-neutral-900/20">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStatus('skipped', { skipReason: 'have_it' })
+                      onSkipped(item.name)
+                    }}
+                    className="px-4 py-3 text-left text-sm font-semibold"
+                  >
+                    Already have it
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false)
+                      setSubstituteFor(true)
+                    }}
+                    className="px-4 py-3 text-left text-sm font-semibold"
+                  >
+                    Substituting…
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStatus('skipped', { skipReason: 'not_needed' })
+                      onSkipped(item.name)
+                    }}
+                    className="px-4 py-3 text-left text-sm font-semibold"
+                  >
+                    Not needed
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
+        {resolved && (
+          <button
+            type="button"
+            onClick={() => setStatus('needed')}
+            className={`inline-flex min-h-11 shrink-0 items-center rounded-full bg-neutral-0 px-3.5 text-xs font-bold text-accent-800 ${FOCUS_RING}`}
+          >
+            Undo
+          </button>
+        )}
+      </div>
+
+      {expanded && <WhyPanel item={item} onShowIngredient={item.ingredientId !== null ? () => onShowIngredient(item.ingredientId) : undefined} />}
 
       {substituteFor && (
         <SubstitutePicker

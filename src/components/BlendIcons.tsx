@@ -21,6 +21,17 @@
  * own default; the handful of places it uses a heavier 3–3.4 (plus signs,
  * checkmarks, close crosses — the glyphs that read as too thin against a
  * saturated fill at small sizes) pass it explicitly.
+ *
+ * `IconFlag`, `IconCutlery`, and `IconClock` are the one exception to
+ * "canvas set" above: the canvas has no flag, cutlery, or clock glyph, so
+ * these three are transcribed path-for-path from Hugeicons' free set
+ * (`Flag02Icon`, `Restaurant02Icon`, `Clock01Icon` in
+ * `@hugeicons/core-free-icons`) instead, under the same inline-SVG rule as
+ * everything else — no package added. Hugeicons draws at 1.5 stroke on the
+ * same 24 grid; the canvas set is 2.75, and 1.5 next to 2.75 reads as a
+ * different family, so these three default to `strokeWidth={2}` instead —
+ * heavy enough to sit with the canvas set without closing up
+ * `Restaurant02`'s crossed-fork-and-knife detail at 18px.
  */
 
 import type { ReactNode } from 'react'
@@ -221,6 +232,45 @@ export function IconCircle(props: IconProps) {
   return (
     <Svg {...props}>
       <circle cx="12" cy="12" r="8" />
+    </Svg>
+  )
+}
+
+// Hugeicons' free set, not the canvas — see the file docblock. strokeWidth
+// defaults to 2 rather than the canvas's 2.75 so the lighter Hugeicons
+// linework doesn't read as a mismatched family.
+export function IconFlag({ strokeWidth = 2, ...props }: IconProps) {
+  return (
+    <Svg strokeWidth={strokeWidth} {...props}>
+      <path d="M4 7L4 21" />
+      <path d="M11.7576 3.90865C8.45236 2.22497 5.85125 3.21144 4.55426 4.2192C4.32048 4.40085 4.20358 4.49167 4.10179 4.69967C4 4.90767 4 5.10138 4 5.4888V14.7319C4.9697 13.6342 7.87879 11.9328 11.7576 13.9086C15.224 15.6744 18.1741 14.9424 19.5697 14.1795C19.7633 14.0737 19.8601 14.0207 19.9301 13.9028C20 13.7849 20 13.6569 20 13.4009V5.87389C20 5.04538 20 4.63113 19.8027 4.48106C19.6053 4.33099 19.1436 4.459 18.2202 4.71504C16.64 5.15319 14.3423 5.22532 11.7576 3.90865Z" />
+    </Svg>
+  )
+}
+
+// Hugeicons' free set, not the canvas — see the file docblock. strokeWidth
+// defaults to 2 rather than the canvas's 2.75 so the crossed fork-and-knife
+// detail doesn't close up at 18px.
+export function IconCutlery({ strokeWidth = 2, ...props }: IconProps) {
+  return (
+    <Svg strokeWidth={strokeWidth} {...props}>
+      <path d="M4 21.001L7.00071 18" />
+      <path d="M15 10.001L14 11.001" />
+      <path d="M17.9999 3.00098L14.9999 6.00098C14.4547 6.54623 14.1821 6.81885 14.0363 7.11295C13.759 7.6725 13.759 8.32945 14.0363 8.88901C14.1821 9.1831 14.4547 9.45573 14.9999 10.001C15.5452 10.5462 15.8178 10.8189 16.1119 10.9646C16.6715 11.2419 17.3284 11.2419 17.888 10.9646C18.1821 10.8189 18.4547 10.5462 18.9999 10.001L21.9999 7.00098" />
+      <path d="M20 5L17 8" />
+      <path d="M20 21L12 13M12 13L2 3C2 6.84174 3.52612 10.5261 6.24264 13.2426L9 16L12 13Z" />
+    </Svg>
+  )
+}
+
+// Hugeicons' free set, not the canvas — see the file docblock. strokeWidth
+// defaults to 2 rather than the canvas's 2.75 so the lighter Hugeicons
+// linework doesn't read as a mismatched family.
+export function IconClock({ strokeWidth = 2, ...props }: IconProps) {
+  return (
+    <Svg strokeWidth={strokeWidth} {...props}>
+      <circle cx="12" cy="12" r="10" />
+      <path d="M12 8V12L14 14" />
     </Svg>
   )
 }

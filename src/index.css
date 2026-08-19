@@ -146,9 +146,49 @@
   their own explicit inset.
 */
 body {
+  /* Kills double-tap-to-zoom. The viewport meta's `user-scalable=no`
+     (index.html) stops pinch-zoom but does nothing about the double-tap
+     gesture — that's this property's job. Nothing in this app is worth
+     zooming into, and zooming cuts off buttons and warps the layout
+     (real-device report). */
+  touch-action: manipulation;
   padding-top: env(safe-area-inset-top);
   background: var(--color-neutral-50);
   color: var(--color-neutral-900);
+}
+
+/*
+  Real-device finding: the `body` padding-top above fixes the safe-area
+  collision only for content in its INITIAL layout position. It scrolls
+  away with the rest of the document like any other padding, so once a
+  page is scrolled, ordinary list rows pass straight through the strip
+  under the status bar / Dynamic Island and collide with the clock and
+  battery — reported on Pantry, but true of every screen without its own
+  fix. RecipeLibrary solved this locally with a sticky-header `::before`
+  (see the comment above its header in RecipeLibrary.tsx) because that
+  header is `position: sticky` and can grow its own paint area upward.
+  Pantry, Grocery, Home and the rest have no sticky header to hang a
+  pseudo-element off of, so this is a single `body::before` instead: a
+  strip fixed to the true viewport top, exactly `safe-area-inset-top`
+  tall, painted in the page background color, sitting above ordinary
+  (unpositioned) page content but below every z-indexed layer in the app —
+  RecipeLibrary's own sticky header (z-10) still wins on its screen, and
+  every sheet/modal (z-20 through z-50) still draws over it.
+  `pointer-events: none` so it can never intercept a tap. Where
+  `env(safe-area-inset-top)` is 0 — every desktop browser, and the app
+  running as an ordinary (non-installed) tab — this strip has zero height
+  and changes nothing.
+*/
+body::before {
+  content: '';
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: env(safe-area-inset-top);
+  background: var(--color-neutral-50);
+  z-index: 9;
+  pointer-events: none;
 }
 
 /*

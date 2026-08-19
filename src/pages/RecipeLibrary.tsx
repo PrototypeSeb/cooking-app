@@ -12,7 +12,17 @@ import {
   type RecipeFilters,
   type SortOption,
 } from '../lib/recipe-filters'
-import { IconFilter, IconGrid, IconPlus, IconRows, IconSearch, IconSort } from '../components/BlendIcons'
+import {
+  IconClock,
+  IconCutlery,
+  IconFilter,
+  IconFlag,
+  IconGrid,
+  IconPlus,
+  IconRows,
+  IconSearch,
+  IconSort,
+} from '../components/BlendIcons'
 import { RecipeCard, RecipeListRow } from '../components/RecipeCard'
 import { FilterSheet } from '../components/FilterSheet'
 import { SkeletonCard, SkeletonRow } from '../components/Skeleton'
@@ -57,9 +67,9 @@ const GROUP_STORAGE_KEY = 'cooking-app:recipe-group'
  * questions worth asking of 232 recipes.
  */
 const GROUP_MODES = [
-  { key: 'cuisine', label: 'Cuisine' },
-  { key: 'type', label: 'Meal Type' },
-  { key: 'time', label: 'Cook Time' },
+  { key: 'cuisine', label: 'Cuisine', icon: IconFlag },
+  { key: 'type', label: 'Meal Type', icon: IconCutlery },
+  { key: 'time', label: 'Cook Time', icon: IconClock },
 ] as const
 type GroupMode = (typeof GROUP_MODES)[number]['key']
 
@@ -460,22 +470,32 @@ export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }
             than a text line because it changes as you type and needs to be
             findable in peripheral vision. */}
         <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-            {GROUP_MODES.map((m) => (
-              <button
-                key={m.key}
-                type="button"
-                aria-pressed={groupBy === m.key}
-                // Tapping the active chip ungroups — the chips are a
-                // three-way choice plus off, not a mandatory mode.
-                onClick={() => setGroupBy(groupBy === m.key ? null : m.key)}
-                className={`inline-flex min-h-11 items-center rounded-full px-3.5 text-[12.5px] font-bold ${
-                  groupBy === m.key ? 'bg-sage-700 text-white' : 'bg-neutral-0 text-neutral-700 shadow-sm shadow-neutral-900/8'
-                } ${FOCUS_RING}`}
-              >
-                {m.label}
-              </button>
-            ))}
+          {/* Icon-only chips, not labeled ones — "Cuisine" / "Meal Type" /
+              "Cook Time" wrapped onto two rows on a real phone, eating
+              vertical space above the list. The three questions are
+              recognizable as a flag / fork-and-knife / clock at a glance,
+              and each keeps its name in `aria-label` for anyone who can't
+              see the glyph. */}
+          <div className="flex min-w-0 flex-1 items-center gap-1.5">
+            {GROUP_MODES.map((m) => {
+              const Icon = m.icon
+              return (
+                <button
+                  key={m.key}
+                  type="button"
+                  aria-pressed={groupBy === m.key}
+                  aria-label={`Group by ${m.label}`}
+                  // Tapping the active chip ungroups — the chips are a
+                  // three-way choice plus off, not a mandatory mode.
+                  onClick={() => setGroupBy(groupBy === m.key ? null : m.key)}
+                  className={`inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full ${
+                    groupBy === m.key ? 'bg-sage-700 text-white' : 'bg-neutral-0 text-neutral-700 shadow-sm shadow-neutral-900/8'
+                  } ${FOCUS_RING}`}
+                >
+                  <Icon size={18} />
+                </button>
+              )
+            })}
           </div>
           <span
             aria-label={`${results.length} recipes shown`}

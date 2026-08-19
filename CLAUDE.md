@@ -4,7 +4,38 @@ Mobile-first PWA replacing a Notion meal-planning system for a two-person
 household. Full spec: `docs/PRD.md` — read the relevant section before
 building a feature. Do not re-derive decisions already logged there (§13).
 
-## Current state (2026-08-19)
+## Current state (2026-08-19, fix pass)
+
+**A four-part fix pass shipped on top of Blend draft 3.** Read the newest
+docs/PROGRESS.md entry before touching Grocery, RecipeLibrary, Pantry, or
+anything safe-area/viewport. The load-bearing parts:
+
+- **The grocery row's subhead is the source MEAL, not the amount** — the
+  canvas's own `(MEALS_BY_ITEM[i.id] || [i.from]).join(', ')`, bounded at
+  two titles then `+N more`. The aggregate quantity moved into `WhyPanel`,
+  including the "Amount not specified" honesty case that CLAUDE.md's
+  non-negotiable requires; it is not redundant with the row. **Except
+  inside a same-name cluster**, where the row keeps `qty · meal`: two
+  clustered lines can share a source meal, so meal-only would make
+  clustering read as duplication again — the exact bug `grocery-groups.ts`
+  exists to prevent. `hideName` carries that distinction. Don't unify it.
+- **`WhyPanel` is no longer inside the expand button.** It contains an
+  anchor and a button, and nesting those inside a button was invalid HTML
+  that made them unreachable on some mobile browsers. Keep it a sibling.
+- **Recipes' grouping chips are icon-only** — `IconFlag` / `IconCutlery` /
+  `IconClock` in `BlendIcons.tsx`, transcribed from Hugeicons' free set
+  (no dependency added), at `strokeWidth={2}` rather than the canvas's
+  2.75 because Hugeicons draws at 1.5. The labels survive in `aria-label`.
+- **Zoom is disabled app-wide on purpose**, by direct user decision, in
+  three places that all matter: the viewport meta, `touch-action:
+  manipulation` on body, and a `gesturestart` `preventDefault` in
+  `main.tsx`. Don't "restore accessibility" here without asking first.
+- **`body::before` paints the safe-area strip** for every screen without a
+  sticky header of its own. `viewport-fit=cover` must stay in `index.html`
+  or the insets go to zero and both that and the zoom fix silently stop
+  working.
+
+## Earlier state (2026-08-19, Blend draft 3)
 
 **The Blend redesign shipped, then was corrected to draft 3** — the whole
 app relaid out from `Redesign C - Blend.dc.html` (Claude Design project

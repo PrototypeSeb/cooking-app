@@ -213,23 +213,37 @@ function CategoryBlock({ category, onChanged, onSwept }: { category: PantryCateg
 
   return (
     <section className={`flex flex-col overflow-hidden rounded-[30px] bg-neutral-0 shadow-sm shadow-neutral-900/8 ${busy ? 'opacity-60' : ''}`}>
+      {/* Real-device finding: the name and the counts used to share one flex
+          row (name on the left, counts on the right). Real category names
+          are up to 20 characters and some ("Spices/Seasoning",
+          "Sweeteners/Leaveners", "Legume") have no space to break on — the
+          canvas's own demo categories are all short single words and never
+          exposed this. With no break opportunity, `min-w-0` lets the row
+          shrink until the unbreakable name overflows its box and paints
+          over the counts. Stacking name-then-counts in a column makes the
+          collision structurally impossible instead of merely unlikely at
+          today's vocabulary; `[overflow-wrap:anywhere]` on the name is a
+          second line of defence for a future name with no break point at
+          all. Don't re-flatten this back to one row. */}
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
         className={`flex w-full items-center justify-between gap-2.5 px-4 py-4 text-left ${FOCUS_RING}`}
       >
-        <span className="flex min-w-0 items-center gap-2.5">
-          <span aria-hidden className="h-[13px] w-[13px] shrink-0 rounded-full" style={{ background: locationTint(category.name) }} />
-          <h2 className="text-[18px]">{category.name}</h2>
-        </span>
-        <span className="flex shrink-0 items-center gap-2.5">
-          <span className="text-[11.5px] font-bold text-neutral-600">
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="flex min-w-0 items-center gap-2.5">
+            <span aria-hidden className="h-[13px] w-[13px] shrink-0 rounded-full" style={{ background: locationTint(category.name) }} />
+            <h2 className="min-w-0 text-[18px] [overflow-wrap:anywhere]">{category.name}</h2>
+          </span>
+          {/* pl-[23px] lines the counts up under the name: 13px dot +
+              10px gap (gap-2.5 in this project's Tailwind scale). */}
+          <span className="pl-[23px] text-[11.5px] font-bold text-neutral-600">
             {category.inStock} have · {category.low} low · {category.outOfStock} out
           </span>
-          <span aria-hidden className="text-[17px] text-neutral-700">
-            {open ? '−' : '+'}
-          </span>
+        </span>
+        <span aria-hidden className="shrink-0 text-[17px] text-neutral-700">
+          {open ? '−' : '+'}
         </span>
       </button>
 

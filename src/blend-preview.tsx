@@ -90,7 +90,18 @@ const ITEMS = [
   ['Unsweetened Coconut Milk', 2, 'cans', 'GMart', 'Middle Aisles', 'needed'],
   ['Toasted Sesame Oil', null, null, 'GMart', 'Middle Aisles', 'needed'],
   ['Udon Noodles, frozen', 4, 'packs', 'GMart', 'Frozen', 'skipped'],
+  // Two same-name lines — the `clusterByName` case. Different units, so
+  // §5.3 forbids merging them, and since draft 3 moved the meal onto the
+  // row's subhead the AMOUNT is the only thing keeping the two apart (see
+  // Grocery.tsx's `hideName`). Worth having on screen in the harness.
+  ['Ginger', 1, 'tsp', 'Food Lion', 'Produce', 'needed'],
+  ['Ginger', 2, 'tbsp', 'Food Lion', 'Produce', 'needed'],
 ] as const
+
+// Ingredients that more than one planned meal needs at once. One source
+// per item — which is all this harness had — never exercises the row's
+// "two titles, then +N more" truncation, so two items get three sources.
+const MULTI_SOURCE = new Set(['Scallions', 'Boneless Skinless Chicken Thighs'])
 
 const GROCERY = {
   listId: 1,
@@ -110,7 +121,10 @@ const GROCERY = {
     skipReason: status === 'skipped' ? 'have_it' : null,
     substitutedIngredientName: null,
     pantryStatus: null,
-    sources: [{ recipeId: 1, recipeTitle: RECIPES[i % RECIPES.length].title, recipeSlug: RECIPES[i % RECIPES.length].slug, amount: amountTotal, unit, assignedDate: null }],
+    sources: Array.from({ length: MULTI_SOURCE.has(name) ? 3 : 1 }, (_, k) => {
+      const r = RECIPES[(i + k) % RECIPES.length]
+      return { recipeId: r.id, recipeTitle: r.title, recipeSlug: r.slug, amount: amountTotal, unit, assignedDate: null }
+    }),
   })),
   staples: [
     {
@@ -228,7 +242,12 @@ const ROUTES: Array<[RegExp, unknown]> = [
   // `/api/ops` is handled specially below — it has to echo the posted
   // opIds back in the `{ results: [{ opId, applied }] }` shape the write
   // queue actually parses.
-  [/\/api\/settings$/, { settings: {} }],
+  // `rotation` and the cleanup totals are not optional to the component
+  // that reads them — Settings maps straight over both, so a stub missing
+  // a key crashes the screen into the ErrorBoundary and reads exactly like
+  // an app bug. Same trap as the recipe-detail route noted below.
+  [/\/api\/settings$/, { settings: {}, rotation: [] }],
+  [/\/api\/cleanup\/unmatched$/, { totals: { groups: 0, lines: 0, suggested: 0, undecided: 0 }, groups: [] }],
 ]
 
 const originalFetch = window.fetch.bind(window)
