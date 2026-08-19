@@ -156,7 +156,7 @@ export function Settings({ onUnauthorized }: { onUnauthorized: () => void }) {
   if (error) {
     return (
       <div className="flex flex-col items-center gap-3 p-6 text-center">
-        <p className="text-sm text-neutral-500">Couldn't load settings.</p>
+        <p className="text-sm text-neutral-700">Couldn't load settings.</p>
         <button
           type="button"
           onClick={load}
@@ -168,7 +168,7 @@ export function Settings({ onUnauthorized }: { onUnauthorized: () => void }) {
     )
   }
   if (recipes === undefined || data === undefined) {
-    return <p className="p-6 text-center text-sm text-neutral-400">Loading…</p>
+    return <p className="p-6 text-center text-sm text-neutral-600">Loading…</p>
   }
 
   const inRotation = new Set(data.rotation.map((r) => r.recipeId))
@@ -178,8 +178,12 @@ export function Settings({ onUnauthorized }: { onUnauthorized: () => void }) {
     <div className={`mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 pt-4 pb-24 sm:px-6 ${busy ? 'opacity-70' : ''}`}>
       <div className="flex items-center justify-between">
         <h1 className="text-xl font-medium text-neutral-800">Settings</h1>
-        <Link to="/pantry" className="rounded-lg px-2 py-3 text-sm font-medium text-accent-600 hover:underline">
-          Pantry
+        {/* Points at Home, not Pantry: the Blend redesign moved the way IN
+            to this screen (the gear) from Pantry's header to Home's, and the
+            tab bar lights Home while you're here. A back link to the tab you
+            didn't come from strands you. */}
+        <Link to="/home" className="inline-flex min-h-11 items-center rounded-full px-3 text-sm font-bold text-accent-800">
+          Done
         </Link>
       </div>
 
@@ -199,7 +203,7 @@ export function Settings({ onUnauthorized }: { onUnauthorized: () => void }) {
                 : `${cleanupGroups} recipe lines aren't linked to an ingredient yet`}
           </span>
         </span>
-        <span className="shrink-0 text-neutral-400" aria-hidden>
+        <span className="shrink-0 text-neutral-600" aria-hidden>
           ›
         </span>
       </Link>
@@ -218,7 +222,7 @@ export function Settings({ onUnauthorized }: { onUnauthorized: () => void }) {
               {data.rotation.map((r) => (
                 <li
                   key={r.recipeId}
-                  className="flex items-center gap-1 rounded-full bg-accent-600 py-1 pr-1 pl-3 text-xs font-medium text-white"
+                  className="flex items-center gap-1 rounded-full bg-accent-700 py-1 pr-1 pl-3 text-xs font-medium text-white"
                 >
                   <span>
                     {r.title}
@@ -231,7 +235,7 @@ export function Settings({ onUnauthorized }: { onUnauthorized: () => void }) {
                     type="button"
                     onClick={() => removeFromRotation(r)}
                     aria-label={`Remove ${r.title} from the rotation`}
-                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white/80 hover:bg-accent-700 hover:text-white"
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white/80 hover:bg-accent-800 hover:text-white"
                   >
                     ✕
                   </button>
@@ -246,7 +250,7 @@ export function Settings({ onUnauthorized }: { onUnauthorized: () => void }) {
                   <button
                     type="button"
                     onClick={() => undoRemoveFromRotation(r)}
-                    className="shrink-0 rounded-full px-3 py-2 text-xs font-medium text-accent-600 hover:bg-accent-50"
+                    className="shrink-0 rounded-full px-3 py-2 text-xs font-medium text-accent-800 hover:bg-accent-50"
                   >
                     Undo
                   </button>
@@ -264,7 +268,7 @@ export function Settings({ onUnauthorized }: { onUnauthorized: () => void }) {
 
         {available.length > 0 && (
           <details>
-            <summary className="cursor-pointer text-sm font-medium text-accent-600">Add a breakfast</summary>
+            <summary className="cursor-pointer text-sm font-medium text-accent-800">Add a breakfast</summary>
             <ul className="mt-2 flex flex-wrap gap-1.5">
               {available.map((r) => (
                 <li key={r.id}>

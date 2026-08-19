@@ -34,7 +34,7 @@ export class ErrorBoundary extends Component<Props, State> {
       return (
         <div className="flex min-h-[50svh] flex-col items-center justify-center gap-2 p-6 text-center">
           <p className="text-sm font-medium text-neutral-600">Something went wrong loading this screen.</p>
-          <p className="text-sm text-neutral-500">Try another tab, or reload if it keeps happening.</p>
+          <p className="text-sm text-neutral-700">Try another tab, or reload if it keeps happening.</p>
         </div>
       )
     }

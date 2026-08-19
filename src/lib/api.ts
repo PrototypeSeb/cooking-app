@@ -291,8 +291,20 @@ export interface PlanEntry {
   recipeTitle: string
   heroImageKey: string | null
   mealType: string | null
+  /** Added with the Blend redesign: the pool's tiles overprint the cuisine
+   * on the artwork, so it has to travel with the entry rather than being
+   * looked up per-card against a recipe library that §8.4 deliberately
+   * doesn't cache offline. */
+  cuisine: string | null
   cookTimeMinutes: number | null
   isComponent: boolean
+  /**
+   * Retained in the schema and the payload but no longer set or read by
+   * any screen — the Blend redesign dropped day assignment entirely (the
+   * pool is the whole model now). Kept rather than removed because the
+   * column holds real historical data and because dropping a field from a
+   * cached payload shape is a migration this redesign doesn't need.
+   */
   assignedDate: string | null
   slot: Slot
   status: EntryStatus
@@ -726,6 +738,10 @@ export interface PickRequest {
   onSpecial?: number[]
   equipment?: string[]
   avoid?: number[]
+  /** "Nothing longer than this many minutes." A hard filter on the
+   * candidate set, not a scoring preference — see the server's
+   * pick/constraints.ts. Null or omitted means no ceiling. */
+  maxCookTime?: number | null
   seed?: number
   locked?: { slot: PickSlot; recipeId: number }[]
   exclude?: number[]

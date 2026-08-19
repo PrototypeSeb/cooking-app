@@ -1,143 +1,159 @@
 import { useState } from 'react'
-import { imageUrl, type RecipeSummary } from '../lib/api'
+import { imageUrl, submitOp, type RecipeSummary } from '../lib/api'
+import { inferSlot, SLOT_SECTION_LABELS } from '../lib/slots'
 import { Link } from '../router'
-import { RecipePlaceholderArt } from './RecipePlaceholderArt'
+import { IconPlus } from './BlendIcons'
+import { RecipeBlob, RecipeTile } from './RecipePlaceholderArt'
 
-export function RecipeCard({ recipe }: { recipe: RecipeSummary }) {
+/**
+ * Library cards, rebuilt for Blend (2026-08-18).
+ *
+ * The canvas puts the cuisine ON the artwork in white and moves the meal
+ * type down into the metadata line where the cuisine used to sit. That
+ * swap is the reason `RecipeTile` exists as a shared component — before
+ * it, a photographed recipe and an unphotographed one showed their cuisine
+ * in two different places, so a mixed grid read as two card designs
+ * interleaved.
+ *
+ * ONE DELIBERATE DEPARTURE from the canvas. There, the whole card body is
+ * an "add to the pool" button and there is no way to open the recipe at
+ * all — the canvas has no detail screen to open. Here the card navigates
+ * to the recipe (that's what a library is for, and the iPad master/detail
+ * split in App.tsx depends on it), and "Add to the pool" is its own
+ * control inside the card. Both affordances the canvas implies survive;
+ * neither one eats the other.
+ *
+ * That add is one tap, with no slot picker: the slot is inferred from
+ * `meal_type` (lib/slots.ts) and the confirmation toast names the section
+ * it landed in, so a wrong guess is visible immediately rather than
+ * discovered later on the pool screen.
+ */
+
+/** Shared by both layouts: fires `plan.add_entry` and reports what
+ * happened in the caller's own words. Returns the section name so the
+ * caller's toast can say "Added to Dinners" rather than a bare "Added". */
+function useAddToPool(recipe: RecipeSummary, onAdded: (message: string) => void) {
+  const [adding, setAdding] = useState(false)
+
+  async function add() {
+    setAdding(true)
+    const slot = inferSlot(recipe.mealType, recipe.isComponent)
+    const ok = await submitOp('plan.add_entry', { recipeId: recipe.id, slot, assignedDate: null })
+    setAdding(false)
+    if (ok) onAdded(`Added ${recipe.title} to ${SLOT_SECTION_LABELS[slot]}`)
+  }
+
+  return { adding, add }
+}
+
+export function RecipeCard({ recipe, onAdded }: { recipe: RecipeSummary; onAdded: (message: string) => void }) {
   const [imageFailed, setImageFailed] = useState(false)
+  const { adding, add } = useAddToPool(recipe, onAdded)
+
+  const meta = [recipe.mealType, recipe.cookTimeMinutes !== null ? `${recipe.cookTimeMinutes} min` : 'Time unknown']
+    .filter(Boolean)
+    .join(' · ')
+
   return (
-    <Link
-      to={`/recipes/${recipe.slug}`}
-      className="group flex flex-col overflow-hidden rounded-xl bg-neutral-0 shadow-sm shadow-neutral-900/5 ring-1 ring-neutral-200 transition-shadow hover:shadow-md hover:shadow-neutral-900/10"
-    >
-      <div className="relative aspect-4/3 w-full overflow-hidden bg-neutral-100">
-        {/* PRD §6.2: "recipe_verified = false renders a subtle 'AI draft'
-            marker" — spec'd for the library grid, but until now only
-            existed one screen later on Recipe Detail. Same condition as
-            that badge (RecipeDetail.tsx): only recipes that HAVE content
-            but aren't confirmed. The 173 with no recipe at all already say
-            so via the line below; badging those too would just be noise. */}
-        {!recipe.recipeVerified && recipe.hasRecipe && (
-          <span className="absolute top-2 left-2 z-10 rounded-full border border-amber-300 bg-amber-50/95 px-2 py-0.5 text-[10px] font-medium text-amber-800 backdrop-blur-sm">
-            Draft
-          </span>
-        )}
-        {recipe.heroImageKey && !imageFailed ? (
-          <img
-            // §8.4a: this tile renders at well under 200px on a phone — the
-            // 640px `card` variant (measured p50 ~69KB across the real
-            // library) was ~3.6x the bytes the 320px `thumb` variant
-            // (~19KB) needs there. `srcSet`/`sizes` let a wider viewport
-            // (tablet/desktop grid columns) still ask for `card` rather
-            // than upscaling a 320px image, so this isn't a quality
-            // trade-off, just not fetching more than the layout can show.
-            src={imageUrl(recipe.heroImageKey, 'thumb')}
-            srcSet={`${imageUrl(recipe.heroImageKey, 'thumb')} 320w, ${imageUrl(recipe.heroImageKey, 'card')} 640w`}
-            sizes="(min-width: 1024px) 180px, (min-width: 640px) 220px, 45vw"
-            alt=""
-            loading="lazy"
-            decoding="async"
-            // A failed/slow load on a weak connection otherwise shows a
-            // broken-image icon on the single most repeated element in the
-            // library grid — fall back to the same placeholder art an
-            // unphotographed recipe already uses.
-            onError={() => setImageFailed(true)}
-            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
-          />
-        ) : (
-          <RecipePlaceholderArt title={recipe.title} cuisine={recipe.cuisine} />
-        )}
-      </div>
-      <div className="flex flex-1 flex-col gap-1 p-3">
-        <h3 className="line-clamp-2 text-sm leading-snug font-medium text-neutral-800">{recipe.title}</h3>
-        <div className="mt-auto flex items-center gap-2 pt-1 text-xs text-neutral-500">
-          {recipe.cookTimeMinutes !== null ? (
-            <span>{recipe.cookTimeMinutes} min</span>
-          ) : (
-            // neutral-600, not -400 — ~2.5:1 on neutral-0 fails WCAG AA;
-            // this line is real information (cook time is unknown), not
-            // decoration, and needs to read in bright kitchen/aisle light.
-            <span className="text-neutral-600">Time unknown</span>
+    <div className="flex flex-col overflow-hidden rounded-[28px] bg-neutral-0 shadow-sm shadow-neutral-900/8">
+      <Link to={`/recipes/${recipe.slug}`} className="block">
+        <RecipeTile
+          title={recipe.title}
+          cuisine={recipe.cuisine}
+          // §8.4a: this tile renders at well under 200px on a phone — the
+          // 640px `card` variant (measured p50 ~69KB across the real
+          // library) was ~3.6x the bytes the 320px `thumb` variant (~19KB)
+          // needs there. `srcSet`/`sizes` let a wider viewport still ask
+          // for `card` rather than upscaling a 320px image, so this isn't a
+          // quality trade-off, just not fetching more than the layout shows.
+          imageSrc={recipe.heroImageKey && !imageFailed ? imageUrl(recipe.heroImageKey, 'thumb') : null}
+          imageSrcSet={
+            recipe.heroImageKey && !imageFailed
+              ? `${imageUrl(recipe.heroImageKey, 'thumb')} 320w, ${imageUrl(recipe.heroImageKey, 'card')} 640w`
+              : undefined
+          }
+          imageSizes="(min-width: 1024px) 180px, (min-width: 640px) 220px, 45vw"
+          onImageError={() => setImageFailed(true)}
+        >
+          {/* PRD §6.2: "recipe_verified = false renders a subtle 'AI draft'
+              marker." Same condition as Recipe Detail's badge: only recipes
+              that HAVE content but aren't confirmed. The 173 with no recipe
+              at all already say so on the line below; badging those too
+              would just be noise. */}
+          {!recipe.recipeVerified && recipe.hasRecipe && (
+            <span className="absolute top-2.5 left-2.5 rounded-full bg-neutral-0/95 px-2.5 py-1 text-[10px] font-extrabold tracking-wider text-accent-800 uppercase">
+              Draft
+            </span>
           )}
-          {recipe.cuisine && (
-            <>
-              <span aria-hidden className="text-neutral-300">
-                ·
-              </span>
-              <span className="truncate">{recipe.cuisine}</span>
-            </>
-          )}
-        </div>
-        {!recipe.hasRecipe && <span className="text-xs text-neutral-600 italic">No recipe written yet</span>}
+        </RecipeTile>
+      </Link>
+
+      <div className="flex flex-1 flex-col items-start gap-1.5 px-3 pt-2.5 pb-3">
+        <Link to={`/recipes/${recipe.slug}`} className="text-[14px] leading-[1.28] font-bold text-pretty">
+          {recipe.title}
+        </Link>
+        <span className="mt-auto text-[11.5px] font-semibold text-neutral-600">{meta}</span>
+        {!recipe.hasRecipe && <span className="text-[11.5px] font-semibold text-neutral-600 italic">No recipe written yet</span>}
+        <button
+          type="button"
+          onClick={add}
+          disabled={adding}
+          className="flex min-h-11 items-center gap-1.5 text-[12px] font-bold text-accent-800 disabled:opacity-50"
+        >
+          <IconPlus size={13} strokeWidth={3.4} />
+          {adding ? 'Adding…' : 'Add to the pool'}
+        </button>
       </div>
-    </Link>
+    </div>
   )
 }
 
 /**
- * Dense one-row-per-recipe alternative to the card grid (Fix 3, user
- * request alongside the placeholder-art change): a photo-light library is
- * faster to scan as text than as a grid of mostly-identical tiles. Same
- * link target and the same metadata as `RecipeCard`, just laid out
- * horizontally with a small leading thumbnail that stays a supporting
- * element rather than the focus — the title is what's being scanned here,
- * so unlike the card it's never clamped/truncated.
+ * Dense one-row-per-recipe alternative to the card grid (user request
+ * alongside the placeholder-art change): a photo-light library is faster to
+ * scan as text than as a grid of mostly-identical tiles. Same link target
+ * and metadata as `RecipeCard`, laid out horizontally behind a blob avatar
+ * that stays a supporting element — the title is what's being scanned here,
+ * so unlike the card it's never clamped.
  */
-export function RecipeListRow({ recipe }: { recipe: RecipeSummary }) {
-  const [imageFailed, setImageFailed] = useState(false)
+export function RecipeListRow({ recipe, onAdded }: { recipe: RecipeSummary; onAdded: (message: string) => void }) {
+  const { adding, add } = useAddToPool(recipe, onAdded)
+
+  const meta = [recipe.mealType, recipe.cookTimeMinutes !== null ? `${recipe.cookTimeMinutes} min` : 'Time unknown', recipe.cuisine]
+    .filter(Boolean)
+    .join(' · ')
+
   return (
-    <Link
-      to={`/recipes/${recipe.slug}`}
-      // min-h-11 (44px) is the ≥44px touch-target floor — with the
-      // thumbnail, gap, and padding, real rows already clear that, but a
-      // very short title (e.g. "Rice") shouldn't be allowed to shrink the
-      // row below it.
-      className="flex min-h-11 items-center gap-3 rounded-lg bg-neutral-0 p-2 ring-1 ring-neutral-200 transition-shadow hover:shadow-sm hover:shadow-neutral-900/10"
-    >
-      <div className="h-12 w-12 shrink-0 overflow-hidden rounded-md bg-neutral-100">
-        {recipe.heroImageKey && !imageFailed ? (
-          <img
-            src={imageUrl(recipe.heroImageKey, 'thumb')}
-            alt=""
-            loading="lazy"
-            decoding="async"
-            onError={() => setImageFailed(true)}
-            className="h-full w-full object-cover"
-          />
-        ) : (
-          <RecipePlaceholderArt title={recipe.title} cuisine={recipe.cuisine} compact />
-        )}
-      </div>
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-          <h3 className="text-sm leading-snug font-medium text-neutral-800">{recipe.title}</h3>
-          {/* Same condition as RecipeCard's overlay badge — see that
-              component's comment. An overlay reads fine on a photo-sized
-              tile; at 48px it would just cover the thumbnail, so this is
-              an inline pill next to the title instead. */}
-          {!recipe.recipeVerified && recipe.hasRecipe && (
-            <span className="shrink-0 rounded-full border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-800">
-              Draft
-            </span>
-          )}
-        </div>
-        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-neutral-500">
-          {recipe.cookTimeMinutes !== null ? (
-            <span>{recipe.cookTimeMinutes} min</span>
-          ) : (
-            <span className="text-neutral-600">Time unknown</span>
-          )}
-          {recipe.cuisine && (
-            <>
-              <span aria-hidden className="text-neutral-300">
-                ·
+    <li className="flex items-center gap-3 rounded-[24px] bg-neutral-0 py-2 pr-2 pl-3 shadow-sm shadow-neutral-900/8">
+      <Link to={`/recipes/${recipe.slug}`} className="flex min-w-0 flex-1 items-center gap-3">
+        <RecipeBlob title={recipe.title} />
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+            <span className="text-[14.5px] leading-[1.3] font-bold text-pretty">{recipe.title}</span>
+            {/* Same condition as the card's overlay badge. An overlay reads
+                fine on a photo-sized tile; next to a 44px blob it would
+                cover it, so this is an inline pill instead. */}
+            {!recipe.recipeVerified && recipe.hasRecipe && (
+              <span className="shrink-0 rounded-full bg-accent-100 px-2 py-0.5 text-[10px] font-extrabold tracking-wider text-accent-800 uppercase">
+                Draft
               </span>
-              <span>{recipe.cuisine}</span>
-            </>
-          )}
-          {!recipe.hasRecipe && <span className="text-neutral-600 italic">No recipe written yet</span>}
-        </div>
-      </div>
-    </Link>
+            )}
+          </span>
+          <span className="text-[11.5px] font-semibold text-neutral-600">
+            {meta}
+            {!recipe.hasRecipe && <span className="italic"> · no recipe written yet</span>}
+          </span>
+        </span>
+      </Link>
+      <button
+        type="button"
+        onClick={add}
+        disabled={adding}
+        aria-label={`Add ${recipe.title} to the pool`}
+        className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-neutral-50 text-accent-800 disabled:opacity-50"
+      >
+        <IconPlus size={18} strokeWidth={3.2} />
+      </button>
+    </li>
   )
 }

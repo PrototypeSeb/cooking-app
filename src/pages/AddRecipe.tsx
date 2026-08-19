@@ -111,7 +111,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 // `w-full` (below) plus `min-w-0` on each flex-1 wrapper (see the Serves/
 // Minutes row) fixes #1; `text-base` fixes #2.
 const inputClass =
-  'w-full rounded-lg border border-neutral-300 px-3 py-2 text-base text-neutral-800 placeholder:text-neutral-400 focus:border-accent-500 focus:outline-none'
+  'w-full rounded-lg border border-neutral-300 px-3 py-2 text-base text-neutral-800 placeholder:text-neutral-600 focus:border-accent-500 focus:outline-none'
 
 export function AddRecipe({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [stage, setStage] = useState<Stage>('start')
@@ -212,7 +212,7 @@ export function AddRecipe({ onUnauthorized }: { onUnauthorized: () => void }) {
   if (offline) {
     return (
       <div className="mx-auto w-full max-w-3xl px-4 pt-10 pb-24 sm:px-6">
-        <p className="text-center text-sm text-neutral-500">Adding a recipe needs a connection — it has to fetch the page and check your ingredients.</p>
+        <p className="text-center text-sm text-neutral-700">Adding a recipe needs a connection — it has to fetch the page and check your ingredients.</p>
       </div>
     )
   }
@@ -240,7 +240,7 @@ export function AddRecipe({ onUnauthorized }: { onUnauthorized: () => void }) {
               type="button"
               disabled={busy || url.trim().length === 0}
               onClick={() => run(() => importFromUrl(url.trim()), 'Web')}
-              className="rounded-lg bg-accent-600 px-4 py-3 text-sm font-medium text-white hover:bg-accent-700 disabled:opacity-50"
+              className="rounded-lg bg-accent-700 px-4 py-3 text-sm font-medium text-white hover:bg-accent-800 disabled:opacity-50"
             >
               {busy ? 'Reading the page…' : 'Import'}
             </button>
@@ -253,7 +253,7 @@ export function AddRecipe({ onUnauthorized }: { onUnauthorized: () => void }) {
                 could only ever save a title with nothing in it). Both
                 typing and pasting work fine in the same textareas below, so
                 one correctly-labeled entry point replaces both. */}
-            <button type="button" onClick={() => setStage('paste')} className="self-start py-3 text-accent-600 hover:underline">
+            <button type="button" onClick={() => setStage('paste')} className="self-start py-3 text-accent-800 hover:underline">
               Enter it myself
             </button>
           </div>
@@ -293,7 +293,7 @@ export function AddRecipe({ onUnauthorized }: { onUnauthorized: () => void }) {
                   'Manual',
                 )
               }
-              className="rounded-lg bg-accent-600 px-4 py-3 text-sm font-medium text-white hover:bg-accent-700 disabled:opacity-50"
+              className="rounded-lg bg-accent-700 px-4 py-3 text-sm font-medium text-white hover:bg-accent-800 disabled:opacity-50"
             >
               {busy ? 'Checking ingredients…' : 'Continue'}
             </button>
@@ -419,7 +419,7 @@ function ConfirmStep({
           type="button"
           disabled={busy || title.trim().length === 0}
           onClick={onSave}
-          className="rounded-lg bg-accent-600 px-4 py-3 text-sm font-medium text-white hover:bg-accent-700 disabled:opacity-50"
+          className="rounded-lg bg-accent-700 px-4 py-3 text-sm font-medium text-white hover:bg-accent-800 disabled:opacity-50"
         >
           {busy ? 'Saving…' : 'Save recipe'}
         </button>
@@ -435,7 +435,7 @@ function IngredientRow({ line, decision, onDecide }: { line: ImportLine; decisio
   const needs = lineNeedsDecision(line) && decision?.kind === 'text'
 
   return (
-    <div className={`rounded-lg border p-3 ${needs ? 'border-amber-300 bg-amber-50' : 'border-neutral-200'}`}>
+    <div className={`rounded-lg border p-3 ${needs ? 'border-accent-300 bg-accent-50' : 'border-neutral-200'}`}>
       <div className="flex items-baseline justify-between gap-3">
         <span className="text-sm text-neutral-800">{line.raw}</span>
         {/* neutral-600, not -500: this is the exact signal a user needs to

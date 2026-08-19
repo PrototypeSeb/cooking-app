@@ -2,27 +2,65 @@
   "version": "0.0.1",
   "configurations": [
     {
+      "name": "vite-spa",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": [
+        "vite",
+        "--port",
+        "5174"
+      ],
+      "port": 5174
+    },
+    {
       "name": "wrangler-api",
       "runtimeExecutable": "npx",
-      "runtimeArgs": ["wrangler", "dev", "--config", "workers/api/wrangler.jsonc", "--port", "8787"],
+      "runtimeArgs": [
+        "wrangler",
+        "dev",
+        "--config",
+        "workers/api/wrangler.jsonc",
+        "--port",
+        "8787"
+      ],
       "port": 8787
     },
     {
       "name": "wrangler-api-2a",
       "runtimeExecutable": "npx",
-      "runtimeArgs": ["wrangler", "dev", "--config", "workers/api/wrangler.jsonc", "--port", "8790"],
+      "runtimeArgs": [
+        "wrangler",
+        "dev",
+        "--config",
+        "workers/api/wrangler.jsonc",
+        "--port",
+        "8790"
+      ],
       "port": 8790
     },
     {
       "name": "wrangler-api-2b",
       "runtimeExecutable": "npx",
-      "runtimeArgs": ["wrangler", "dev", "--config", "workers/api/wrangler.jsonc", "--port", "8791"],
+      "runtimeArgs": [
+        "wrangler",
+        "dev",
+        "--config",
+        "workers/api/wrangler.jsonc",
+        "--port",
+        "8791"
+      ],
       "port": 8791
     },
     {
       "name": "wrangler-api-3",
       "runtimeExecutable": "npx",
-      "runtimeArgs": ["wrangler", "dev", "--config", "workers/api/wrangler.jsonc", "--port", "8792"],
+      "runtimeArgs": [
+        "wrangler",
+        "dev",
+        "--config",
+        "workers/api/wrangler.jsonc",
+        "--port",
+        "8792"
+      ],
       "port": 8792
     }
   ]

@@ -10,14 +10,47 @@ import {
   type IngredientSearchResult,
 } from '../lib/api'
 import { formatAmount } from '../lib/format'
-import { clusterByName, groupByAisle, groupByStoreAndAisle, STORE_ORDER } from '../lib/grocery-groups'
+import { clusterByName, groceryLocationLabel, groupByAisle, groupByStoreAndAisle, locationTint, STORE_ORDER } from '../lib/grocery-groups'
 import { getCachedGroceryList, subscribeCacheChanged } from '../lib/offline/cache'
 import { useVisualViewport } from '../lib/useVisualViewport'
 import { Link } from '../router'
-import { WhySheet } from '../components/WhySheet'
+import { IconCheck, IconClose, IconPlus, IconRows, IconStore } from '../components/BlendIcons'
 import { QuickAdd } from '../components/QuickAdd'
-import { SkeletonRow, SkeletonText } from '../components/Skeleton'
+import { SkeletonBlock, SkeletonText } from '../components/Skeleton'
 import { IngredientDetailModal } from '../components/IngredientDetailModal'
+import { Toast, useToast } from '../components/Toast'
+
+/**
+ * §6.5 the grocery list, rebuilt for Blend (2026-08-18).
+ *
+ * The functional model is untouched — same statuses, same skip reasons,
+ * same store/aisle projections, same same-name clustering with its whole
+ * regression history (see lib/grocery-groups.ts), same offline write
+ * queue. What changed is the shape: white sections at a 30px radius, a
+ * progress bar that answers "how much of this trip is left" at a glance,
+ * and a round check control per row instead of a Bought/Skip button pair.
+ *
+ * TWO SUBSTANTIVE CHANGES worth naming rather than burying:
+ *
+ * 1. "Why is this here" (§6.5.1) moved from a modal sheet into an inline
+ *    expansion on the row itself. The old `WhySheet` component is deleted.
+ *    Same information — the current plan's recipes that put this line on
+ *    the list, each with its own amount, plus the "About X" door into
+ *    §6.9's ingredient popup — but reachable without leaving the aisle
+ *    you're standing in. A modal for a one-line answer was always heavy;
+ *    it's heavier one-handed with a cart.
+ *
+ * 2. Bought/Skip became a check circle and a ×. The check is the action
+ *    that happens dozens of times per trip and it's now a 44px round
+ *    target at the row's leading edge, where a thumb already is. Skip
+ *    keeps its three reasons (already have it / substituting / not
+ *    needed) — those are real data, not a confirmation step — behind the
+ *    ×, which is the only place this screen still opens a menu.
+ *
+ * A grocery item is never dropped because its quantity failed to parse
+ * (CLAUDE.md): an unparsed line still renders, saying "amount not
+ * specified" rather than a blank.
+ */
 
 // §8.1/§5.2: "exactly two hardcoded users" — no accounts, no login. The
 // household's own two names, seeded in that order by migration 0001.
@@ -26,16 +59,18 @@ const SHOPPERS = [
   { id: 2, name: 'Maizah' },
 ]
 
-// Phase 7 quick wins (direct user feedback), both following RecipeLibrary's
-// sessionStorage pattern for the same reason that file documents: forgiving
-// a tab-switch is worth it, but which stores you had collapsed on some
-// unrelated past trip — or which view you happened to leave it in — isn't a
-// setting that should survive as a stale default into next week's shop.
-// try/catch on write, tolerant parse on read, spread/fallback over defaults.
+// Both of these follow RecipeLibrary's sessionStorage pattern for the same
+// reason that file documents: forgiving a tab-switch is worth it, but which
+// stores you had collapsed on some unrelated past trip — or which view you
+// happened to leave it in — isn't a setting that should survive as a stale
+// default into next week's shop. try/catch on write, tolerant parse on
+// read, spread/fallback over defaults.
 type GroceryViewMode = 'store' | 'section'
 const VIEW_STORAGE_KEY = 'cooking-app:grocery-view'
 const COLLAPSED_STORES_KEY = 'cooking-app:grocery-collapsed-stores'
 const COLLAPSED_AISLES_KEY = 'cooking-app:grocery-collapsed-aisles'
+
+const FOCUS_RING = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-400 focus-visible:ring-offset-2'
 
 function loadStoredViewMode(): GroceryViewMode {
   const raw = sessionStorage.getItem(VIEW_STORAGE_KEY)
@@ -84,39 +119,94 @@ function SubstitutePicker({ onPick, onClose }: { onPick: (ingredient: Ingredient
       onClick={onClose}
     >
       <div
-        className="flex w-full flex-col rounded-t-2xl bg-neutral-0 sm:max-w-sm sm:rounded-2xl"
+        className="blend-rise flex w-full flex-col rounded-t-[34px] bg-neutral-50 pb-6 sm:max-w-sm sm:rounded-[34px]"
         style={{ maxHeight: viewportHeight * 0.7 }}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between border-b border-neutral-200 p-4">
-          <h2 className="text-sm font-medium text-neutral-700">Substituting with…</h2>
-          <button type="button" onClick={onClose} className="text-sm text-neutral-500">
-            Cancel
+        <div className="flex items-center justify-between gap-2.5 px-4 pt-4 pb-2.5">
+          <h2 className="text-[20px]">Substituting with…</h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Cancel"
+            className="flex h-11 w-11 items-center justify-center rounded-full bg-neutral-200 text-neutral-700"
+          >
+            <IconClose />
           </button>
         </div>
-        <div className="p-4">
+        <div className="px-4 pb-3">
           <input
             autoFocus
             type="search"
-            placeholder="Type an ingredient name…"
+            placeholder="Three letters is plenty…"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            className="w-full rounded-lg border border-neutral-300 px-3 py-2.5 text-base outline-none focus:border-accent-500 focus:ring-2 focus:ring-accent-200"
+            className="w-full rounded-full border border-neutral-900/15 bg-neutral-0 px-4.5 py-3.5 text-base font-semibold outline-none focus:border-accent-600 focus:ring-2 focus:ring-accent-200"
           />
         </div>
-        <div className="flex-1 overflow-y-auto px-2 pb-4">
+        <ul className="flex flex-1 flex-col gap-2 overflow-y-auto px-3">
           {results.map((r) => (
-            <button
-              key={r.id}
-              type="button"
-              onClick={() => onPick(r)}
-              className="block w-full rounded-lg px-3 py-2.5 text-left text-sm text-neutral-800 hover:bg-neutral-50"
-            >
-              {r.name}
-            </button>
+            <li key={r.id}>
+              <button
+                type="button"
+                onClick={() => onPick(r)}
+                className="w-full rounded-[24px] bg-neutral-0 px-4 py-3.5 text-left text-[14.5px] font-bold"
+              >
+                {r.name}
+              </button>
+            </li>
           ))}
-        </div>
+        </ul>
       </div>
+    </div>
+  )
+}
+
+/**
+ * The inline "why is this here" panel (§6.5.1) that replaced the old
+ * modal. Scoped to the CURRENT plan only (`grocery_item_sources`), which
+ * is the direct fix for the Notion failure §6.5.1 names: a relation
+ * showing every recipe in the library that ever used an ingredient, with
+ * no way to tell a one-off Tuesday need from a hypothetical one.
+ *
+ * The day chip that used to sit on each source row is gone with day
+ * assignment itself — see Plan.tsx.
+ */
+function WhyPanel({ item, onShowIngredient }: { item: GroceryItem; onShowIngredient?: () => void }) {
+  return (
+    <div className="mt-2 flex w-full flex-col gap-1.5 rounded-[18px] bg-neutral-100 px-3 py-2.5 text-left">
+      <span className="text-[10px] font-extrabold tracking-[0.12em] text-accent-800">WHY IT'S HERE</span>
+      {item.source === 'staple' && (
+        <span className="text-[12.5px] leading-[1.45] font-semibold text-neutral-700">
+          A staple you're usually stocked on — not tied to anything in this week's pool.
+        </span>
+      )}
+      {item.source === 'manual' && <span className="text-[12.5px] leading-[1.45] font-semibold text-neutral-700">Added by hand.</span>}
+      {item.sources.length > 0 && (
+        <ul className="flex flex-col gap-1">
+          {item.sources.map((s) => (
+            <li key={`${s.recipeId}-${s.amount}-${s.unit}`} className="flex items-baseline justify-between gap-3">
+              <Link to={`/recipes/${s.recipeSlug}`} className="min-w-0 flex-1 text-[12.5px] leading-[1.45] font-semibold text-accent-800 underline">
+                {s.recipeTitle}
+              </Link>
+              {s.amount !== null && (
+                <span className="shrink-0 text-[12px] font-semibold text-neutral-700">
+                  {formatAmount(s.amount)}
+                  {s.unit ? ` ${s.unit}` : ''}
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {item.source !== 'staple' && item.source !== 'manual' && item.sources.length === 0 && (
+        <span className="text-[12.5px] font-semibold text-neutral-700">No planned recipes to show.</span>
+      )}
+      {onShowIngredient && (
+        <button type="button" onClick={onShowIngredient} className="self-start pt-0.5 text-[12.5px] font-bold text-accent-800 underline">
+          About {item.name}
+        </button>
+      )}
     </div>
   )
 }
@@ -125,17 +215,23 @@ function ItemRow({
   item,
   shopperId,
   onChanged,
-  onWhy,
+  onSkipped,
+  expanded,
+  onToggleExpand,
+  onShowIngredient,
   hideName,
   showStore,
 }: {
   item: GroceryItem
   shopperId: number | null
   onChanged: () => void
-  onWhy: () => void
+  onSkipped: (name: string) => void
+  expanded: boolean
+  onToggleExpand: () => void
+  onShowIngredient: (ingredientId: number | null) => void
   /**
-   * True inside a same-name cluster (see `clusterByName` / the aisle render
-   * loop below) — the name is already shown once as the cluster's shared
+   * True inside a same-name cluster (see `clusterByName` / the render loop
+   * below) — the name is already shown once as the cluster's shared
    * heading, so repeating it on every variant row is exactly what made
    * "Ginger" / "Ginger" / "Ginger" read as three duplicate items rather
    * than one ingredient with three quantity lines.
@@ -146,11 +242,8 @@ function ItemRow({
    * stores. The store is a quiet secondary label here, not a decision the
    * shopper needs made for them — they've deliberately left the store walk
    * order behind for this trip, but still want to know where the item
-   * normally comes from. Uses the same neutral-600 token as the qty/note
-   * line above (already measured ≥4.5:1 against this background) rather
-   * than reaching for an unverified lighter gray just because this label
-   * is lower priority — "quiet" here means smaller and appended, not
-   * under-contrast.
+   * normally comes from. "Quiet" means smaller and appended, never
+   * under-contrast: it takes the same neutral-600 as the qty line.
    */
   showStore?: boolean
 }) {
@@ -167,7 +260,10 @@ function ItemRow({
   }
 
   const resolved = item.status !== 'needed'
-  const qty = item.amountTotal !== null ? `${formatAmount(item.amountTotal)}${item.unit ? ` ${item.unit}` : ''}` : null
+  // No amount AND no unit is the genuinely-unparsed bucket (§5.3: never
+  // dropped, never guessed at) — said honestly rather than rendering a
+  // blank line with nothing to read.
+  const qty = item.amountTotal !== null ? `${formatAmount(item.amountTotal)}${item.unit ? ` ${item.unit}` : ''}` : 'amount not specified'
   const note = [
     item.skipReason === 'have_it' && 'already had it',
     item.skipReason === 'substituting' && item.substitutedIngredientName && `using ${item.substitutedIngredientName} instead`,
@@ -175,98 +271,107 @@ function ItemRow({
   ]
     .filter((s): s is string => Boolean(s))
     .join(' · ')
-  const storeLabel = showStore ? `usually ${item.store ?? 'Other'}` : null
+  const meta = [qty, note, showStore ? `usually ${groceryLocationLabel(item.store)}` : null].filter(Boolean).join(' · ')
 
   return (
-    <li className={`flex items-center gap-2 py-2 ${busy ? 'opacity-60' : ''}`}>
-      <button type="button" onClick={onWhy} className="flex min-w-0 flex-1 flex-col items-start text-left">
-        {hideName ? (
-          // No amount AND no unit is the genuinely-unparsed bucket (§5.3:
-          // never dropped, never guessed at) — said honestly rather than
-          // rendering a blank line with nothing to tap.
-          // neutral-600, not -400/-500: both measured under WCAG AA's 4.5:1
-          // against this background — this is quantity text a shopper needs
-          // to read fast, not decoration.
-          <span className={`text-sm ${resolved ? 'text-neutral-600 line-through' : 'text-neutral-700'}`}>
-            {qty ?? 'amount not specified'}
-            {note && <span className="text-neutral-600"> · {note}</span>}
-            {storeLabel && <span className="text-neutral-600"> · {storeLabel}</span>}
-          </span>
-        ) : (
-          <>
-            <span className={`text-sm ${resolved ? 'text-neutral-600 line-through' : 'text-neutral-800'}`}>{item.name}</span>
-            <span className="text-xs text-neutral-600">
-              {qty}
-              {note && ` · ${note}`}
-              {storeLabel && ` · ${storeLabel}`}
-            </span>
-          </>
-        )}
+    <li
+      className={`flex items-start gap-2.5 rounded-[22px] py-2.5 pr-2.5 pl-3 transition-colors ${
+        resolved ? 'bg-neutral-100' : 'bg-neutral-50'
+      } ${busy ? 'opacity-60' : ''}`}
+    >
+      <button
+        type="button"
+        onClick={() => setStatus(resolved ? 'needed' : 'bought')}
+        aria-label={`${resolved ? 'Put back' : 'Got it'} — ${item.name}`}
+        aria-pressed={resolved}
+        // The single most-repeated interaction in the app. 44px round, at
+        // the leading edge where a thumb already rests. Checked state is
+        // never color-only — an outline becomes a filled circle with a
+        // tick, and pops once so a tap registers peripherally while you're
+        // looking at the shelf, not the phone.
+        className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full ${FOCUS_RING} ${
+          resolved ? 'blend-pop bg-sage-600 text-white' : 'border-[2.5px] border-neutral-500 bg-neutral-0 text-transparent'
+        }`}
+      >
+        <IconCheck size={20} />
       </button>
 
-      {resolved ? (
-        // px-2 py-3: was a bare 30x16 underline link — the single
-        // most-repeated interaction on the app's highest-stakes screen
-        // needs a real tap target, not just legible text.
+      <button
+        type="button"
+        onClick={onToggleExpand}
+        aria-expanded={expanded}
+        className={`flex min-w-0 flex-1 flex-col items-start gap-0.5 py-1 text-left ${FOCUS_RING}`}
+      >
+        {!hideName && (
+          <span
+            className={`text-[15.5px] leading-[1.3] font-bold text-pretty ${resolved ? 'text-neutral-600 line-through' : 'text-neutral-900'}`}
+          >
+            {item.name}
+          </span>
+        )}
+        <span className={`text-left text-[12.5px] font-semibold text-neutral-600 ${hideName && resolved ? 'line-through' : ''}`}>{meta}</span>
+        {expanded && <WhyPanel item={item} onShowIngredient={item.ingredientId !== null ? () => onShowIngredient(item.ingredientId) : undefined} />}
+      </button>
+
+      {!resolved && (
+        <div className="relative shrink-0">
+          <button
+            type="button"
+            onClick={() => setMenuOpen((v) => !v)}
+            aria-label={`Skip ${item.name}`}
+            aria-expanded={menuOpen}
+            className={`flex h-11 w-11 items-center justify-center rounded-full bg-neutral-100 text-neutral-600 ${FOCUS_RING}`}
+          >
+            <IconClose size={16} />
+          </button>
+          {menuOpen && (
+            <>
+              <div className="fixed inset-0 z-10" onClick={() => setMenuOpen(false)} />
+              <div className="absolute top-12 right-0 z-20 flex w-52 flex-col overflow-hidden rounded-[22px] bg-neutral-0 py-1.5 shadow-lg shadow-neutral-900/20">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStatus('skipped', { skipReason: 'have_it' })
+                    onSkipped(item.name)
+                  }}
+                  className="px-4 py-3 text-left text-sm font-semibold"
+                >
+                  Already have it
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false)
+                    setSubstituteFor(true)
+                  }}
+                  className="px-4 py-3 text-left text-sm font-semibold"
+                >
+                  Substituting…
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStatus('skipped', { skipReason: 'not_needed' })
+                    onSkipped(item.name)
+                  }}
+                  className="px-4 py-3 text-left text-sm font-semibold"
+                >
+                  Not needed
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
+      {resolved && (
         <button
           type="button"
           onClick={() => setStatus('needed')}
-          className="shrink-0 px-2 py-3 text-xs font-medium text-accent-600 hover:underline"
+          className={`inline-flex min-h-11 shrink-0 items-center rounded-full bg-neutral-0 px-3.5 text-xs font-bold text-accent-800 ${FOCUS_RING}`}
         >
           Undo
         </button>
-      ) : (
-        // gap-3, not -1.5: Bought/Skip sat 6px apart at 28-30px tall,
-        // exactly the shape of a mis-tap one-handed with a cart.
-        <div className="flex shrink-0 items-center gap-3">
-          <button
-            type="button"
-            onClick={() => setStatus('bought')}
-            className="rounded-md bg-accent-600 px-2.5 py-3 text-xs font-medium text-white hover:bg-accent-700"
-          >
-            Bought
-          </button>
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setMenuOpen((v) => !v)}
-              className="rounded-md border border-neutral-300 px-2.5 py-3 text-xs font-medium text-neutral-600 hover:border-neutral-400"
-            >
-              Skip
-            </button>
-            {menuOpen && (
-              <>
-                <div className="fixed inset-0 z-10" onClick={() => setMenuOpen(false)} />
-                <div className="absolute top-8 right-0 z-20 flex w-48 flex-col overflow-hidden rounded-lg border border-neutral-200 bg-neutral-0 py-1 shadow-lg">
-                  <button
-                    type="button"
-                    onClick={() => setStatus('skipped', { skipReason: 'have_it' })}
-                    className="px-3 py-2 text-left text-sm text-neutral-700 hover:bg-neutral-50"
-                  >
-                    Already have it
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false)
-                      setSubstituteFor(true)
-                    }}
-                    className="px-3 py-2 text-left text-sm text-neutral-700 hover:bg-neutral-50"
-                  >
-                    Substituting…
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setStatus('skipped', { skipReason: 'not_needed' })}
-                    className="px-3 py-2 text-left text-sm text-neutral-700 hover:bg-neutral-50"
-                  >
-                    Not needed
-                  </button>
-                </div>
-              </>
-            )}
-          </div>
-        </div>
       )}
 
       {substituteFor && (
@@ -275,6 +380,7 @@ function ItemRow({
           onPick={(ingredient) => {
             setSubstituteFor(false)
             setStatus('skipped', { skipReason: 'substituting', substitutedIngredientId: ingredient.id })
+            onSkipped(item.name)
           }}
         />
       )}
@@ -286,7 +392,7 @@ function ItemRow({
  * Renders `items` as same-name clusters (see `clusterByName`'s header for
  * why a single-line "Ginger" and a three-line "Bell Pepper" both need to
  * render correctly from the same loop) into `<li>`s for a parent `<ul>`.
- * Shared between the aisle groups and the "My Cart" drawer below so the
+ * Shared between the aisle groups and the cart drawer below so the
  * clustering behaviour — and its regression history — lives in exactly one
  * place rather than being copy-pasted per section.
  */
@@ -294,14 +400,18 @@ function ItemCluster({
   items,
   shopperId,
   onChanged,
-  onWhy,
+  onSkipped,
+  expandedId,
+  onToggleExpand,
   onShowIngredient,
   showStore,
 }: {
   items: GroceryItem[]
   shopperId: number | null
   onChanged: () => void
-  onWhy: (item: GroceryItem) => void
+  onSkipped: (name: string) => void
+  expandedId: number | null
+  onToggleExpand: (id: number) => void
   onShowIngredient: (ingredientId: number | null) => void
   /** Forwarded to every `ItemRow` — see that prop's docblock. Only ever
    * true for By Section aisle groups, which are the one place on this
@@ -318,7 +428,10 @@ function ItemCluster({
             item={cluster.items[0]}
             shopperId={shopperId}
             onChanged={onChanged}
-            onWhy={() => onWhy(cluster.items[0])}
+            onSkipped={onSkipped}
+            expanded={expandedId === cluster.items[0].id}
+            onToggleExpand={() => onToggleExpand(cluster.items[0].id)}
+            onShowIngredient={onShowIngredient}
             showStore={showStore}
           />
         ) : (
@@ -326,30 +439,33 @@ function ItemCluster({
           // (different units, or one couldn't be parsed at all) — grouped
           // under one heading so it reads as "Ginger: three amounts"
           // instead of three unrelated rows that happen to share a name.
-          <li key={`${cluster.name}-${cluster.items[0].id}`} className="py-1.5">
+          <li key={`${cluster.name}-${cluster.items[0].id}`} className="rounded-[22px] bg-neutral-50 px-3 py-2.5">
             {cluster.items[0].ingredientId !== null ? (
               // The one place on this screen where the name is a label
               // about the *ingredient*, not about a line — sends straight
-              // to §6.9's detail popup rather than the per-line WhySheet
+              // to §6.9's detail popup rather than the per-line expansion
               // the individual rows below use.
               <button
                 type="button"
                 onClick={() => onShowIngredient(cluster.items[0].ingredientId)}
-                className="pt-0.5 pb-1 text-sm font-medium text-neutral-800 hover:underline"
+                className="pb-1 text-left text-[15.5px] leading-[1.3] font-bold text-pretty underline"
               >
                 {cluster.name}
               </button>
             ) : (
-              <p className="pt-0.5 pb-1 text-sm font-medium text-neutral-800">{cluster.name}</p>
+              <p className="pb-1 text-[15.5px] leading-[1.3] font-bold text-pretty">{cluster.name}</p>
             )}
-            <ul className="flex flex-col divide-y divide-neutral-100 border-l-2 border-neutral-100 pl-3">
+            <ul className="flex flex-col gap-1.5">
               {cluster.items.map((item) => (
                 <ItemRow
                   key={item.id}
                   item={item}
                   shopperId={shopperId}
                   onChanged={onChanged}
-                  onWhy={() => onWhy(item)}
+                  onSkipped={onSkipped}
+                  expanded={expandedId === item.id}
+                  onToggleExpand={() => onToggleExpand(item.id)}
+                  onShowIngredient={onShowIngredient}
                   hideName
                   showStore={showStore}
                 />
@@ -369,7 +485,7 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [error, setError] = useState(false)
   const [rebuilding, setRebuilding] = useState(false)
   const [rebuildError, setRebuildError] = useState<RebuildError | null>(null)
-  const [whyItem, setWhyItem] = useState<GroceryItem | null>(null)
+  const [expandedId, setExpandedId] = useState<number | null>(null)
   const [ingredientModalId, setIngredientModalId] = useState<number | null>(null)
   const [quickAddOpen, setQuickAddOpen] = useState(false)
   const [stapleOpen, setStapleOpen] = useState(false)
@@ -385,6 +501,7 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
   // forth doesn't clobber either one's collapsed state.
   const [collapsedStores, setCollapsedStores] = useState<Set<string>>(() => loadStoredCollapsedSet(COLLAPSED_STORES_KEY))
   const [collapsedAisles, setCollapsedAisles] = useState<Set<string>>(() => loadStoredCollapsedSet(COLLAPSED_AISLES_KEY))
+  const { message, flash } = useToast()
 
   const load = useCallback(() => {
     setError(false)
@@ -435,22 +552,17 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
     }
   }, [collapsedAisles])
 
-  function toggleStoreCollapsed(store: string) {
-    setCollapsedStores((prev) => {
+  function toggleCollapsed(setter: typeof setCollapsedStores, key: string) {
+    setter((prev) => {
       const next = new Set(prev)
-      if (next.has(store)) next.delete(store)
-      else next.add(store)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
       return next
     })
   }
 
-  function toggleAisleCollapsed(aisle: string) {
-    setCollapsedAisles((prev) => {
-      const next = new Set(prev)
-      if (next.has(aisle)) next.delete(aisle)
-      else next.add(aisle)
-      return next
-    })
+  function toggleExpand(id: number) {
+    setExpandedId((prev) => (prev === id ? null : id))
   }
 
   async function handleRebuild() {
@@ -461,9 +573,9 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
     } catch (err) {
       if (err instanceof UnauthorizedError) {
         onUnauthorized()
-      // Checked by name rather than `instanceof DOMException`: DOMException
-      // does not inherit from Error in every browser, and this has to be
-      // right on iOS Safari specifically, where it can't be tested here.
+        // Checked by name rather than `instanceof DOMException`: DOMException
+        // does not inherit from Error in every browser, and this has to be
+        // right on iOS Safari specifically, where it can't be tested here.
       } else if ((err as { name?: string } | null)?.name === 'AbortError') {
         // fetchWithTimeout's abort — the rebuild is a long-running bulk
         // write (see REBUILD_TIMEOUT_MS in lib/api.ts) that can still
@@ -482,143 +594,182 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
   async function handleCompleteTrip() {
     if (!list) return
     const ok = await submitOp('grocery.complete_trip', { listId: list.listId })
-    if (ok) load()
+    if (ok) {
+      flash('Trip filed')
+      load()
+    }
   }
 
   if (error) {
     return (
-      <div className="flex flex-col items-center gap-3 p-6 text-center">
-        <p className="text-sm text-neutral-500">Couldn't load the grocery list.</p>
-        <button
-          type="button"
-          onClick={load}
-          className="rounded-lg border border-neutral-300 bg-neutral-0 px-4 py-2 text-sm font-medium text-neutral-700 hover:border-accent-400 hover:text-accent-700"
-        >
+      <div className="flex flex-col items-center gap-4 p-8 text-center">
+        <p className="text-sm font-semibold text-neutral-700">Couldn't load the grocery list.</p>
+        <button type="button" onClick={load} className="rounded-full bg-neutral-200 px-5 py-3 text-sm font-bold text-neutral-800">
           Reload
         </button>
       </div>
     )
   }
+
   if (list === undefined) {
     // §8.4a: fetchGroceryList is cache-first now (api.ts), so this is the
     // genuine cold-start case — the store screen is exactly where a
     // barely-visible "Loading…" reading as "broken" (Addendum 2) matters
-    // most. Shaped like a real store/aisle grouping, not a spinner.
+    // most. Shaped like real sections, not a spinner.
     return (
-      <div className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-4 pt-4 pb-24 sm:px-6" aria-busy="true" aria-label="Loading your grocery list">
-        <SkeletonText className="h-6 w-40" />
-        {[0, 1].map((store) => (
-          <div key={store} className="flex flex-col gap-1">
-            <SkeletonText className="h-4 w-24" />
-            <SkeletonRow />
-            <SkeletonRow />
-            <SkeletonRow />
-          </div>
-        ))}
+      <div
+        className="mx-auto flex w-full max-w-3xl flex-col gap-3.5 px-3.5 pt-1.5 pb-28 sm:px-6"
+        aria-busy="true"
+        aria-label="Loading your grocery list"
+      >
+        <SkeletonText className="h-8 w-44" />
+        <SkeletonBlock className="h-3 w-full rounded-full" />
+        <SkeletonBlock className="h-52 w-full" />
+        <SkeletonBlock className="h-40 w-full" />
       </div>
     )
   }
 
-  // Deliberately computed from list.items *unfiltered by resolved status*
-  // (only the store filter narrows it, and even that doesn't apply here —
-  // see below). These chips answer "which stores does today's trip
-  // involve," a fixed fact about the list, not "which stores still have
-  // work left." Dropping a chip the instant its last item gets bought
-  // would shrink this row mid-trip for no real gain — the aisle/cart split
-  // below already tells the shopper what's left — and would make a row
-  // that's meant to stay put jitter while everything under it changes.
-  const storesPresent = [...new Set(list.items.map((i) => i.store ?? 'Other'))].sort(
+  // Deliberately computed from list.items *unfiltered by resolved status*.
+  // These chips answer "which stores does today's trip involve," a fixed
+  // fact about the list, not "which stores still have work left." Dropping
+  // a chip the instant its last item gets bought would shrink this row
+  // mid-trip for no real gain — the section/cart split below already tells
+  // the shopper what's left — and would make a row that's meant to stay
+  // put jitter while everything under it changes.
+  const storesPresent = [...new Set(list.items.map((i) => groceryLocationLabel(i.store)))].sort(
     (a, b) => STORE_ORDER.indexOf(a) - STORE_ORDER.indexOf(b),
   )
-  const filteredItems = shopModeStores === null ? list.items : list.items.filter((i) => shopModeStores.has(i.store ?? 'Other'))
-  // Bought/skipped items leave the aisle groups entirely — they live in
-  // "My Cart" below instead. groupByStoreAndAisle only ever creates a
+  const filteredItems = shopModeStores === null ? list.items : list.items.filter((i) => shopModeStores.has(groceryLocationLabel(i.store)))
+  // Bought/skipped items leave the sections entirely — they live in the
+  // cart drawer below instead. groupByStoreAndAisle only ever creates a
   // store/aisle entry for items actually passed to it, so filtering to
   // `needed` first is sufficient on its own to keep an all-resolved aisle
-  // or store from rendering as an empty husk — no separate "is this group
-  // empty" check needed.
+  // or store from rendering as an empty husk.
   const neededItems = filteredItems.filter((i) => i.status === 'needed')
-  // The two views are just two different projections of the same
-  // `neededItems` — no separate fetch, no separate filtering. By Store is
-  // the existing store→aisle walk; By Section (Phase 7 quick win, direct
-  // user feedback: "the sorting by store gets in the way" of deliberately
-  // buying something at whichever store you're actually standing in) is
-  // aisle→(all stores). The "Shopping today" store-filter chips above
-  // already ran on `filteredItems`, so a store hidden by that filter simply
-  // never contributes items to either projection — collapsing (below) is a
-  // lighter-weight, purely-visual layer on top of that, never a competing
-  // way to hide a store.
+  // The two views are just two projections of the same `neededItems` — no
+  // separate fetch, no separate filtering. By Store is the store→aisle
+  // walk; By Section (direct user feedback: "the sorting by store gets in
+  // the way" of deliberately buying something at whichever store you're
+  // actually standing in) is aisle→(all stores).
   const storeGroups = viewMode === 'store' ? groupByStoreAndAisle(neededItems) : null
   const aisleGroups = viewMode === 'section' ? groupByAisle(neededItems) : null
   const hasNeededGroups = viewMode === 'store' ? (storeGroups?.length ?? 0) > 0 : (aisleGroups?.length ?? 0) > 0
   const neededCount = list.items.filter((i) => i.status === 'needed').length
 
-  // Staples were never filtered by shopModeStores before this change, so
-  // resolved staples are pulled into the cart unconditionally (from
-  // list.staples, not filteredItems) to keep that pre-existing behaviour.
+  // Staples were never filtered by shopModeStores, so resolved staples are
+  // pulled into the cart unconditionally (from list.staples, not
+  // filteredItems) to keep that pre-existing behaviour.
   const neededStaples = list.staples.filter((i) => i.status === 'needed')
   const resolvedStaples = list.staples.filter((i) => i.status !== 'needed')
 
-  // One "My Cart" drawer for the whole screen — the user explicitly asked
-  // for a single drawer, not one per section. A resolved staple reads the
-  // same to a shopper mid-aisle as any other resolved item: something now
+  // ONE cart drawer for the whole screen — the user explicitly asked for a
+  // single drawer, not one per section. A resolved staple reads the same
+  // to a shopper mid-aisle as any other resolved item: something now
   // physically in the cart. A second "done" location just for staples
   // would mean checking two places to see everything that's been bought.
   const cartItems = [...filteredItems.filter((i) => i.status !== 'needed'), ...resolvedStaples]
 
+  const totalTracked = filteredItems.length + list.staples.length
+  const doneCount = cartItems.length
+  const progressPct = totalTracked === 0 ? 0 : Math.round((doneCount / totalTracked) * 100)
+  const allDone = list.items.length > 0 && neededCount === 0 && neededStaples.length === 0
+
+  const segOn = 'flex min-h-11 items-center gap-1.5 rounded-full bg-sage-700 px-4 text-[13px] font-bold text-white'
+  const segOff = 'flex min-h-11 items-center gap-1.5 rounded-full bg-neutral-0 px-4 text-[13px] font-bold text-neutral-700 shadow-sm shadow-neutral-900/8'
+
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-4 pt-4 pb-24 sm:px-6">
-      <div className="flex items-center justify-between">
-        <h1 className="text-xl font-medium text-neutral-800">
-          Grocery <span className="text-sm font-normal text-neutral-600">({neededCount} needed)</span>
-        </h1>
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-3.5 px-3.5 pt-1.5 pb-28 sm:px-6">
+      <div className="flex items-center justify-between gap-2.5">
+        <div className="min-w-0">
+          <h1 className="text-[27px] leading-[1.05]">Grocery list</h1>
+          <p className="mt-1 text-[13px] font-semibold text-neutral-700">
+            {doneCount} of {totalTracked} in the cart
+          </p>
+        </div>
         <button
           type="button"
-          onClick={handleRebuild}
-          disabled={rebuilding}
-          className="py-2.5 text-sm font-medium text-accent-600 hover:underline disabled:opacity-50"
+          onClick={() => setQuickAddOpen(true)}
+          aria-label="Quick-add an item"
+          className={`flex h-13 w-13 shrink-0 items-center justify-center rounded-full bg-accent-700 text-white shadow-md shadow-neutral-900/15 ${FOCUS_RING}`}
         >
-          {rebuilding ? 'Rebuilding…' : 'Rebuild from plan'}
+          <IconPlus size={27} />
         </button>
       </div>
 
-      {/* By Store / By Section (Phase 7 quick win, direct user feedback:
-          "I'd like to be able to swap views on the fly like the list/grid
-          view on the recipes page"). The persistence mechanic — one piece
-          of state, sessionStorage-backed, flipped by a single control — is
-          modelled directly on RecipeLibrary's grid/list toggle. The visual
-          form deliberately isn't a copy of that icon-only button, though:
-          "grid vs. list" has a near-universal glyph pair, but "by store"
-          vs. "by aisle" doesn't, and this screen already has its own
-          established toggle idiom directly below (the "Shopping today" /
-          "Who's shopping" chip rows) — a two-chip segmented control reusing
-          that exact pattern needs no new legend and stays consistent with
-          the rest of this screen rather than importing a different
-          screen's affordance wholesale. */}
-      <div className="flex items-center gap-2">
-        <span className="text-xs font-medium tracking-wide text-neutral-500 uppercase">View:</span>
-        <div className="flex overflow-hidden rounded-full border border-neutral-200">
-          <button
-            type="button"
-            onClick={() => setViewMode('store')}
-            aria-pressed={viewMode === 'store'}
-            className={`px-3 py-3 text-xs font-medium ${viewMode === 'store' ? 'bg-accent-600 text-white' : 'bg-neutral-0 text-neutral-600'}`}
-          >
-            By Store
+      {/* The one number a shopper checks without reading anything: how much
+          of this trip is behind them. `aria-hidden` on the bar itself
+          because the line above already states it in words — a progressbar
+          role here would announce the same fact twice. */}
+      <div aria-hidden className="h-3 overflow-hidden rounded-full bg-neutral-300">
+        <div className="h-full rounded-full bg-sage-600 transition-[width] duration-300" style={{ width: `${progressPct}%` }} />
+      </div>
+
+      <div className="flex gap-2">
+        <button type="button" onClick={() => setViewMode('store')} aria-pressed={viewMode === 'store'} className={viewMode === 'store' ? segOn : segOff}>
+          <IconStore size={15} />
+          By store
+        </button>
+        <button
+          type="button"
+          onClick={() => setViewMode('section')}
+          aria-pressed={viewMode === 'section'}
+          className={viewMode === 'section' ? segOn : segOff}
+        >
+          <IconRows size={15} />
+          By section
+        </button>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-[10.5px] font-extrabold tracking-[0.1em] text-neutral-600">SHOPPING TODAY</span>
+        {storesPresent.map((store) => {
+          const on = shopModeStores === null ? false : shopModeStores.has(store)
+          return (
+            <button
+              key={store}
+              type="button"
+              aria-pressed={on}
+              onClick={() =>
+                setShopModeStores((prev) => {
+                  const next = new Set(prev ?? [])
+                  if (next.has(store)) next.delete(store)
+                  else next.add(store)
+                  return next.size === 0 ? null : next
+                })
+              }
+              className={`inline-flex min-h-11 items-center rounded-full px-3.5 text-[12.5px] font-bold ${on ? 'bg-sage-700 text-white' : 'bg-neutral-100 text-neutral-700'}`}
+            >
+              {store}
+            </button>
+          )
+        })}
+        {shopModeStores !== null && (
+          <button type="button" onClick={() => setShopModeStores(null)} className="inline-flex min-h-11 items-center px-2 text-xs font-bold text-accent-800 underline">
+            Show all
           </button>
+        )}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-[10.5px] font-extrabold tracking-[0.1em] text-neutral-600">WHO'S SHOPPING</span>
+        {SHOPPERS.map((s) => (
           <button
+            key={s.id}
             type="button"
-            onClick={() => setViewMode('section')}
-            aria-pressed={viewMode === 'section'}
-            className={`px-3 py-3 text-xs font-medium ${viewMode === 'section' ? 'bg-accent-600 text-white' : 'bg-neutral-0 text-neutral-600'}`}
+            aria-pressed={shopperId === s.id}
+            onClick={() => setShopperId(shopperId === s.id ? null : s.id)}
+            className={`inline-flex min-h-11 items-center rounded-full px-3.5 text-[12.5px] font-bold ${
+              shopperId === s.id ? 'bg-sage-700 text-white' : 'bg-neutral-100 text-neutral-700'
+            }`}
           >
-            By Section
+            {s.name}
           </button>
-        </div>
+        ))}
       </div>
 
       {rebuildError && (
-        <div className="flex flex-col gap-2 rounded-xl border border-accent-200 bg-accent-50 p-3 text-sm text-accent-900 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-2 rounded-[26px] bg-accent-100 p-4 text-[13px] font-semibold text-accent-900">
           <p>
             {/*
               Deliberately does NOT claim the list is unchanged. A rebuild
@@ -629,136 +780,97 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
               say and also the true one.
             */}
             {rebuildError === 'timeout'
-              ? "The rebuild ran out of time and may have only partly finished. Rebuilding again will finish it — nothing gets duplicated."
-              : "The rebuild didn't go through. Try again to bring the list back in step with your plan."}
+              ? 'The rebuild ran out of time and may have only partly finished. Rebuilding again will finish it — nothing gets duplicated.'
+              : "The rebuild didn't go through. Try again to bring the list back in step with your pool."}
           </p>
-          <div className="flex shrink-0 items-center gap-3">
-            <button type="button" onClick={handleRebuild} disabled={rebuilding} className="text-sm font-medium text-accent-700 hover:underline disabled:opacity-50">
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={handleRebuild}
+              disabled={rebuilding}
+              className="inline-flex min-h-11 items-center rounded-full bg-neutral-0 px-3.5 text-xs font-bold text-accent-800 disabled:opacity-50"
+            >
               {rebuilding ? 'Trying…' : 'Try again'}
             </button>
-            <button type="button" onClick={() => setRebuildError(null)} className="text-sm text-accent-600 hover:underline">
+            <button type="button" onClick={() => setRebuildError(null)} className="inline-flex min-h-11 items-center px-2 text-xs font-bold text-accent-800 underline">
               Dismiss
             </button>
           </div>
         </div>
       )}
 
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-xs font-medium tracking-wide text-neutral-500 uppercase">Shopping today:</span>
-        {storesPresent.map((store) => {
-          const on = shopModeStores === null ? false : shopModeStores.has(store)
-          return (
-            <button
-              key={store}
-              type="button"
-              onClick={() =>
-                setShopModeStores((prev) => {
-                  const next = new Set(prev ?? [])
-                  if (next.has(store)) next.delete(store)
-                  else next.add(store)
-                  return next.size === 0 ? null : next
-                })
-              }
-              className={`rounded-full px-2.5 py-3 text-xs font-medium ${on ? 'bg-accent-600 text-white' : 'bg-neutral-100 text-neutral-600'}`}
-            >
-              {store}
-            </button>
-          )
-        })}
-        {shopModeStores !== null && (
-          <button type="button" onClick={() => setShopModeStores(null)} className="text-xs text-neutral-400 hover:underline">
-            Show all
-          </button>
-        )}
-      </div>
-
-      <div className="flex items-center gap-2">
-        <span className="text-xs font-medium tracking-wide text-neutral-500 uppercase">Who's shopping:</span>
-        {SHOPPERS.map((s) => (
-          <button
-            key={s.id}
-            type="button"
-            onClick={() => setShopperId(shopperId === s.id ? null : s.id)}
-            className={`rounded-full px-2.5 py-3 text-xs font-medium ${
-              shopperId === s.id ? 'bg-accent-600 text-white' : 'bg-neutral-100 text-neutral-600'
-            }`}
-          >
-            {s.name}
-          </button>
-        ))}
-      </div>
-
       {list.items.length === 0 && (
-        <p className="rounded-xl border border-dashed border-neutral-300 p-5 text-center text-sm text-neutral-500">
+        <p className="rounded-[30px] bg-neutral-0 p-6 text-center text-[13px] font-semibold text-neutral-700 shadow-sm shadow-neutral-900/8">
           Nothing on the list yet —{' '}
-          <Link to="/plan" className="text-accent-600 hover:underline">
-            plan some meals
+          <Link to="/plan" className="font-bold text-accent-800 underline">
+            fill the pool
           </Link>
           , then rebuild.
         </p>
       )}
 
-      {/* Everything on the list is resolved: no aisle groups, no staples
-          left to check. Without this, the screen between the filter chips
-          and the collapsed cart would just be blank, which reads as broken
-          rather than done (CLAUDE.md: "if a screen needs explaining, it's
-          a bug"). */}
-      {list.items.length > 0 && !hasNeededGroups && neededStaples.length === 0 && (
-        <p className="rounded-xl border border-dashed border-neutral-300 p-5 text-center text-sm text-neutral-500">
-          Everything's in My Cart — you're ready to check out.
-        </p>
+      {/* Everything on the list is resolved. Without this the screen
+          between the chips and the collapsed cart would just be blank,
+          which reads as broken rather than done (CLAUDE.md: "if a screen
+          needs explaining, it's a bug"). */}
+      {allDone && (
+        <div className="blend-rise flex items-center gap-3.5 rounded-[30px] bg-sage-700 px-4 py-5 text-white">
+          <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-neutral-0 text-sage-800">
+            <IconCheck size={26} />
+          </span>
+          <span>
+            <span className="font-display block text-[22px] leading-[1.1]">Cart's full!</span>
+            {/* sage-100 on sage-700 measures 8.4:1 — a secondary line in a
+                colored panel is still a line someone has to read. */}
+            <span className="mt-1 block text-[13px] font-semibold text-sage-100">Nothing left on this trip. Go home and cook.</span>
+          </span>
+        </div>
       )}
 
       {viewMode === 'store' &&
         storeGroups!.map((storeGroup) => {
           const collapsed = collapsedStores.has(storeGroup.store)
           return (
-            <section key={storeGroup.store} className="flex flex-col gap-3">
-              {/* Reuses the same +/− disclosure language already on this
-                  screen (Staples / My Cart below) rather than inventing a
-                  third pattern. The whole header row is the tap target —
-                  min-h-11 keeps it ≥44px even though the text itself is
-                  shorter than that. */}
+            <section key={storeGroup.store} className="flex flex-col gap-2.5 rounded-[30px] bg-neutral-0 px-3 pt-3.5 pb-3 shadow-sm shadow-neutral-900/8">
               <button
                 type="button"
-                onClick={() => toggleStoreCollapsed(storeGroup.store)}
+                onClick={() => toggleCollapsed(setCollapsedStores, storeGroup.store)}
                 aria-expanded={!collapsed}
-                // Explicit aria-label rather than relying on the button's
-                // inferred text content: the "Shopping today" filter chips
-                // above render this same store name as their own button
-                // text, and without a distinct accessible name a screen
-                // reader (and testing-library's role query) can't tell
-                // "filter to Food Lion" and "collapse Food Lion's section"
-                // apart.
+                // Explicit aria-label rather than relying on inferred text:
+                // the "Shopping today" chips above render this same store
+                // name as their own button text, and without a distinct
+                // accessible name a screen reader (and testing-library's
+                // role query) can't tell "filter to Food Lion" from
+                // "collapse Food Lion's section".
                 aria-label={`${collapsed ? 'Expand' : 'Collapse'} ${storeGroup.store}${collapsed ? `, ${storeGroup.items.length} needed` : ''}`}
-                className="flex min-h-11 items-center justify-between gap-2 text-left"
+                className="flex min-h-11 items-center justify-between gap-2 px-1 text-left"
               >
-                <h2 className="flex items-center gap-2 text-sm font-medium text-neutral-700">
+                <h2 className="flex items-center gap-2.5 text-[19px]">
+                  <span aria-hidden className="h-[13px] w-[13px] shrink-0 rounded-full" style={{ background: locationTint(storeGroup.store) }} />
                   {storeGroup.store}
                   {(storeGroup.store === 'GMart' || storeGroup.store === 'Compare Foods') && (
-                    <span className="rounded-full bg-accent-100 px-1.5 py-0.5 text-[10px] font-medium text-accent-700">Specialty trip</span>
+                    <span className="rounded-full bg-accent-100 px-2 py-0.5 text-[10px] font-bold text-accent-800">Specialty trip</span>
                   )}
-                  {/* Collapsed-header count: a collapsed store isn't opaque
-                      about how much work is still in it. storeGroup.items is
-                      already the needed-only subset (groupByStoreAndAisle is
-                      only ever handed neededItems above), so its length is
-                      exactly the "still needed" count with no extra filter. */}
-                  {collapsed && <span className="text-xs font-normal text-neutral-500">· {storeGroup.items.length} needed</span>}
                 </h2>
-                <span className="text-neutral-400">{collapsed ? '+' : '−'}</span>
+                <span className="flex shrink-0 items-center gap-2.5">
+                  <span className="text-xs font-bold text-neutral-600">{storeGroup.items.length} to get</span>
+                  <span aria-hidden className="text-[17px] text-neutral-700">
+                    {collapsed ? '+' : '−'}
+                  </span>
+                </span>
               </button>
               {!collapsed &&
                 storeGroup.aisleGroups.map((aisleGroup) => (
-                  <div key={aisleGroup.aisle}>
-                    {/* neutral-600, not -400: -400 on this background measured
-                        ~2.36:1, under the 3:1 non-text floor. */}
-                    <p className="pb-1 text-xs font-medium tracking-wide text-neutral-600 uppercase">{aisleGroup.aisle}</p>
-                    <ul className="divide-y divide-neutral-100">
+                  <div key={aisleGroup.aisle} className="flex flex-col gap-2">
+                    <p className="px-1 text-[10.5px] font-extrabold tracking-[0.1em] text-neutral-600">{aisleGroup.aisle.toUpperCase()}</p>
+                    <ul className="flex flex-col gap-2">
                       <ItemCluster
                         items={aisleGroup.items}
                         shopperId={shopperId}
                         onChanged={load}
-                        onWhy={(item) => setWhyItem(item)}
+                        onSkipped={(name) => flash(`Skipped ${name}`)}
+                        expandedId={expandedId}
+                        onToggleExpand={toggleExpand}
                         onShowIngredient={(id) => setIngredientModalId(id)}
                       />
                     </ul>
@@ -772,27 +884,34 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
         aisleGroups!.map((aisleGroup) => {
           const collapsed = collapsedAisles.has(aisleGroup.aisle)
           return (
-            <section key={aisleGroup.aisle} className="flex flex-col gap-3">
+            <section key={aisleGroup.aisle} className="flex flex-col gap-2.5 rounded-[30px] bg-neutral-0 px-3 pt-3.5 pb-3 shadow-sm shadow-neutral-900/8">
               <button
                 type="button"
-                onClick={() => toggleAisleCollapsed(aisleGroup.aisle)}
+                onClick={() => toggleCollapsed(setCollapsedAisles, aisleGroup.aisle)}
                 aria-expanded={!collapsed}
                 aria-label={`${collapsed ? 'Expand' : 'Collapse'} ${aisleGroup.aisle}${collapsed ? `, ${aisleGroup.items.length} needed` : ''}`}
-                className="flex min-h-11 items-center justify-between gap-2 text-left"
+                className="flex min-h-11 items-center justify-between gap-2 px-1 text-left"
               >
-                <h2 className="flex items-center gap-2 text-sm font-medium text-neutral-700">
+                <h2 className="flex items-center gap-2.5 text-[19px]">
+                  <span aria-hidden className="h-[13px] w-[13px] shrink-0 rounded-full" style={{ background: locationTint(aisleGroup.aisle) }} />
                   {aisleGroup.aisle}
-                  {collapsed && <span className="text-xs font-normal text-neutral-500">· {aisleGroup.items.length} needed</span>}
                 </h2>
-                <span className="text-neutral-400">{collapsed ? '+' : '−'}</span>
+                <span className="flex shrink-0 items-center gap-2.5">
+                  <span className="text-xs font-bold text-neutral-600">{aisleGroup.items.length} to get</span>
+                  <span aria-hidden className="text-[17px] text-neutral-700">
+                    {collapsed ? '+' : '−'}
+                  </span>
+                </span>
               </button>
               {!collapsed && (
-                <ul className="divide-y divide-neutral-100">
+                <ul className="flex flex-col gap-2">
                   <ItemCluster
                     items={aisleGroup.items}
                     shopperId={shopperId}
                     onChanged={load}
-                    onWhy={(item) => setWhyItem(item)}
+                    onSkipped={(name) => flash(`Skipped ${name}`)}
+                    expandedId={expandedId}
+                    onToggleExpand={toggleExpand}
                     onShowIngredient={(id) => setIngredientModalId(id)}
                     showStore
                   />
@@ -802,44 +921,79 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
           )
         })}
 
+      {list.items.length > 0 && !hasNeededGroups && neededStaples.length === 0 && !allDone && (
+        <p className="rounded-[30px] bg-neutral-0 p-6 text-center text-[13px] font-semibold text-neutral-700 shadow-sm shadow-neutral-900/8">
+          Everything's in the cart for the stores you're shopping today.
+        </p>
+      )}
+
       {/* Only still-needed staples render here — a resolved staple moves
-          into "My Cart" below like any other resolved item (see the
+          into the cart below like any other resolved item (see the
           cartItems comment above for why there's one drawer, not two). */}
       {neededStaples.length > 0 && (
-        <section className="flex flex-col gap-2 rounded-xl border border-neutral-200 p-3">
-          <button type="button" onClick={() => setStapleOpen((v) => !v)} className="flex items-center justify-between text-left">
-            <h2 className="text-sm font-medium text-neutral-700">Staples you may be out of ({neededStaples.length})</h2>
-            <span className="text-neutral-400">{stapleOpen ? '−' : '+'}</span>
+        <section className="flex flex-col overflow-hidden rounded-[30px] bg-neutral-0 shadow-sm shadow-neutral-900/8">
+          <button
+            type="button"
+            onClick={() => setStapleOpen((v) => !v)}
+            aria-expanded={stapleOpen}
+            className="flex items-center justify-between gap-2 px-4 py-4 text-left text-[18px]"
+          >
+            <h2 className="text-[18px]">Staples you may be out of ({neededStaples.length})</h2>
+            <span aria-hidden className="text-[17px] text-neutral-700">
+              {stapleOpen ? '−' : '+'}
+            </span>
           </button>
           {stapleOpen && (
-            <ul className="divide-y divide-neutral-100">
+            <ul className="flex flex-col gap-2 px-3 pb-3.5">
               {neededStaples.map((item) => (
-                <ItemRow key={item.id} item={item} shopperId={shopperId} onChanged={load} onWhy={() => setWhyItem(item)} />
+                <ItemRow
+                  key={item.id}
+                  item={item}
+                  shopperId={shopperId}
+                  onChanged={load}
+                  onSkipped={(name) => flash(`Skipped ${name}`)}
+                  expanded={expandedId === item.id}
+                  onToggleExpand={() => toggleExpand(item.id)}
+                  onShowIngredient={(id) => setIngredientModalId(id)}
+                />
               ))}
             </ul>
           )}
         </section>
       )}
 
-      {/* Collapsed by default, matching the staples disclosure's visual
-          language above rather than inventing a second pattern. Undo
-          inside here calls the same `setStatus('needed')` / onChanged=load
-          path as every other row — the item just re-derives its way back
-          into neededItems/neededStaples on the next render, no special
-          "move it back" logic needed. */}
+      {/* Collapsed by default, same disclosure language as the staples
+          block above rather than a second pattern. Undo inside here calls
+          the same `setStatus('needed')` path as every other row — the item
+          just re-derives its way back into the sections on the next
+          render, no special "move it back" logic needed. */}
       {cartItems.length > 0 && (
-        <section className="flex flex-col gap-2 rounded-xl border border-neutral-200 p-3">
-          <button type="button" onClick={() => setCartOpen((v) => !v)} className="flex items-center justify-between text-left">
-            <h2 className="text-sm font-medium text-neutral-700">My Cart ({cartItems.length})</h2>
-            <span className="text-neutral-400">{cartOpen ? '−' : '+'}</span>
+        <section className="flex flex-col overflow-hidden rounded-[30px] bg-neutral-0 shadow-sm shadow-neutral-900/8">
+          <button
+            type="button"
+            onClick={() => setCartOpen((v) => !v)}
+            aria-expanded={cartOpen}
+            className="flex items-center justify-between gap-2 px-4 py-4 text-left"
+          >
+            <h2 className="flex items-center gap-2.5 text-[18px]">
+              <span className="text-sage-700">
+                <IconCheck size={19} />
+              </span>
+              In the cart ({cartItems.length})
+            </h2>
+            <span aria-hidden className="text-[17px] text-neutral-700">
+              {cartOpen ? '−' : '+'}
+            </span>
           </button>
           {cartOpen && (
-            <ul className="divide-y divide-neutral-100">
+            <ul className="flex flex-col gap-2 px-3 pb-3.5">
               <ItemCluster
                 items={cartItems}
                 shopperId={shopperId}
                 onChanged={load}
-                onWhy={(item) => setWhyItem(item)}
+                onSkipped={(name) => flash(`Skipped ${name}`)}
+                expandedId={expandedId}
+                onToggleExpand={toggleExpand}
                 onShowIngredient={(id) => setIngredientModalId(id)}
               />
             </ul>
@@ -850,44 +1004,34 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
       <div className="flex gap-2">
         <button
           type="button"
-          onClick={() => setQuickAddOpen(true)}
-          className="flex-1 rounded-lg border border-neutral-300 bg-neutral-0 px-3 py-3 text-sm font-medium text-neutral-700 hover:border-neutral-400"
+          onClick={handleRebuild}
+          disabled={rebuilding}
+          className={`font-display flex flex-1 items-center justify-center rounded-full bg-neutral-200 px-4 py-4 text-[15px] text-neutral-900 disabled:opacity-50 ${FOCUS_RING}`}
         >
-          Quick-add item
+          {rebuilding ? 'Rebuilding…' : 'Rebuild from pool'}
         </button>
         <button
           type="button"
           onClick={handleCompleteTrip}
-          className="flex-1 rounded-lg bg-accent-600 px-3 py-3 text-sm font-medium text-white hover:bg-accent-700"
+          className={`font-display flex flex-1 items-center justify-center gap-2 rounded-full bg-sage-700 px-4 py-4 text-[15px] text-white ${FOCUS_RING}`}
         >
-          Complete trip
+          Finish the trip
+          <IconCheck size={19} />
         </button>
       </div>
 
-      {whyItem && (
-        <WhySheet
-          item={whyItem}
-          onClose={() => setWhyItem(null)}
-          onShowIngredient={
-            whyItem.ingredientId !== null
-              ? () => {
-                  setIngredientModalId(whyItem.ingredientId)
-                  setWhyItem(null)
-                }
-              : undefined
-          }
-        />
-      )}
       {ingredientModalId !== null && <IngredientDetailModal ingredientId={ingredientModalId} onClose={() => setIngredientModalId(null)} />}
       {quickAddOpen && (
         <QuickAdd
           onClose={() => setQuickAddOpen(false)}
-          onAdded={() => {
+          onAdded={(name) => {
             setQuickAddOpen(false)
+            flash(`Popped ${name} on the list`)
             load()
           }}
         />
       )}
+      <Toast message={message} />
     </div>
   )
 }

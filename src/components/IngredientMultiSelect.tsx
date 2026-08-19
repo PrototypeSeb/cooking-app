@@ -40,7 +40,7 @@ export function IngredientMultiSelect({
     <div className="flex flex-col gap-2">
       <div>
         <label className="text-sm font-medium text-neutral-700">{label}</label>
-        {hint && <p className="text-xs text-neutral-400">{hint}</p>}
+        {hint && <p className="text-xs text-neutral-600">{hint}</p>}
       </div>
 
       {selected.length > 0 && (
@@ -50,7 +50,7 @@ export function IngredientMultiSelect({
               key={id}
               type="button"
               onClick={() => onChange(selected.filter((s) => s !== id))}
-              className="rounded-full bg-accent-600 px-2.5 py-1 text-xs font-medium text-white"
+              className="rounded-full bg-accent-700 px-2.5 py-1 text-xs font-medium text-white"
             >
               {byId.get(id)?.name ?? `#${id}`} ✕
             </button>
@@ -63,7 +63,7 @@ export function IngredientMultiSelect({
         value={query}
         onChange={(e) => setQuery(e.target.value)}
         placeholder="Type to search…"
-        className="w-full rounded-lg border border-neutral-200 bg-neutral-0 px-3 py-2 text-sm text-neutral-800 placeholder:text-neutral-400"
+        className="w-full rounded-lg border border-neutral-200 bg-neutral-0 px-3 py-2 text-sm text-neutral-800 placeholder:text-neutral-600"
       />
 
       {matches.length > 0 && (

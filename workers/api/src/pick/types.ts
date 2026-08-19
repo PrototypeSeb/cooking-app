@@ -53,6 +53,9 @@ export interface PickInputs {
   equipment: string[]
   /** Ingredient ids to avoid this week. A hard exclusion, unlike the two lists above. */
   avoid: number[]
+  /** "Nothing longer than this", in minutes, or null for no ceiling. A hard
+   * filter applied in constraints.ts — see EligibilityContext.maxCookTime. */
+  maxCookTime: number | null
 }
 
 export const DEFAULT_INPUTS: PickInputs = {
@@ -65,6 +68,7 @@ export const DEFAULT_INPUTS: PickInputs = {
   onSpecial: [],
   equipment: [],
   avoid: [],
+  maxCookTime: null,
 }
 
 /**

@@ -13,26 +13,55 @@ import {
   type PickSlot,
 } from '../lib/api'
 import { IngredientMultiSelect } from '../components/IngredientMultiSelect'
-import { RecipePlaceholderArt } from '../components/RecipePlaceholderArt'
+import { IconArrowLeft, IconCheck, IconRefresh } from '../components/BlendIcons'
+import { RecipeTile } from '../components/RecipePlaceholderArt'
+import { Toast, useToast } from '../components/Toast'
 import { Link, navigate } from '../router'
 
 /**
- * §6.4 guided pick — "the flow Notion structurally could not offer."
+ * §6.4 guided pick — "the flow Notion structurally could not offer" —
+ * rebuilt for Blend (2026-08-18).
  *
- * Deliberately ONE scrolling sheet of inputs, not a seven-step wizard.
- * §6.4 lists seven inputs and calls every one skippable; rendering them as
- * seven modal steps would mean seven taps before the app tells you
- * anything, which fails CLAUDE.md's "if a screen needs explaining, it's a
- * bug" harder than the Notion flow this replaces. The three inputs that
- * change the answer most (how many, which cuisines, effort) are visible on
- * open; the rest sit behind one "More options" disclosure. "Surprise me"
- * is reachable without touching any of it.
+ * THE SHAPE CHANGED, and it's worth saying what from and to. The old
+ * screen was a form you filled in (three steppers, cuisine chips, an
+ * effort-mix checkbox, a "More options" disclosure) and then submitted, to
+ * get a shortlist you accepted wholesale. Blend makes it a BOARD: a small
+ * filter card at the top, then six suggestion cards you reroll one at a
+ * time or all at once, adding each to the pool as you decide on it. The
+ * decision is now per-meal and reversible at every step, instead of one
+ * all-or-nothing "Add 7 to this week" at the end.
  *
- * Online-only, and honest about it: the recommender ranks against the whole
- * library, which §8.4 explicitly excludes from the offline cache.
+ * WHAT THAT PRESERVES. The server contract is untouched — reroll is still
+ * "another call with a new seed and the rerolled-away card in `exclude`",
+ * lock is still "another call with that card in `locked`", and the pick
+ * endpoint is still a read with no writes (shortlist.ts's own header). The
+ * hard dietary filter still runs before any scoring. What changed is when
+ * the write happens: `plan.add_entry` now fires per card as you add it,
+ * rather than in a loop at the end.
+ *
+ * THE FILTER ROWS map to real inputs, not decoration:
+ *   - cuisine chips  → `cuisines`, unchanged.
+ *   - meal-type chips → which slots the six board positions are asked for.
+ *     Selecting none asks for the §6.4 default mix; selecting "Dinner"
+ *     alone asks for six dinners.
+ *   - time chips     → `maxCookTime`, a filter added to the recommender
+ *     for this screen. Honest caveat, carried from pick/types.ts: cook
+ *     times in this library are §9.3's four migrated buckets ({25, 45, 90,
+ *     150, null}), so "≤ 30 min" means "the 25-minute bucket", not a
+ *     measured 30. Recipes with no recorded time are never filtered out.
+ *
+ * WHAT MOVED BEHIND "MORE": use-up / on-special / avoid / equipment. All
+ * four survive intact — they're §6.4 inputs 4–7 and they genuinely change
+ * the answer — but they're the ones nobody touches on an ordinary
+ * Saturday, which is what the canvas's tighter filter card implies.
+ *
+ * Online-only, and honest about it: the recommender ranks against the
+ * whole library, which §8.4 explicitly excludes from the offline cache.
  */
 
 const SLOT_LABELS: Record<PickSlot, string> = { dinner: 'Dinners', lunch: 'Lunches', batch_prep: 'Batch prep' }
+const SLOT_CHIP_LABELS: Record<PickSlot, string> = { dinner: 'Dinner', lunch: 'Lunch', batch_prep: 'Batch prep' }
+const PICK_SLOTS: PickSlot[] = ['dinner', 'lunch', 'batch_prep']
 
 const REASON_LABELS: Record<string, string> = {
   cuisine: 'Cuisine you picked',
@@ -44,55 +73,63 @@ const REASON_LABELS: Record<string, string> = {
 
 const EFFORT_LABELS: Record<string, string> = { low: 'Quick', medium: 'Medium', project: 'Project' }
 
+/** The canvas's TIME row. `null` is "Any". */
+const TIME_CHIPS: Array<{ label: string; value: number | null }> = [
+  { label: 'Any', value: null },
+  { label: '≤ 30 min', value: 30 },
+  { label: '≤ 45 min', value: 45 },
+  { label: '≤ 90 min', value: 90 },
+]
+
+/** How many cards the board shows when no meal-type chip narrows it. Six
+ * is the canvas's grid (three rows of two) and close to §6.4's default
+ * 4 dinners + 2 lunches + 1 batch prep. */
+const BOARD_SIZE = 6
+
 // This page unmounts on every non-Pick tab (App.tsx renders exactly one
-// route at a time, `Pick` included) — without this, shortlisting a few
-// meals, tapping into a card's Recipe Detail, then hitting back wipes the
-// whole in-progress session back to defaults. Reported bug.
+// route at a time, `Pick` included) — without this, filtering a board,
+// tapping into a card's Recipe Detail, then hitting back wipes the whole
+// in-progress session back to defaults. Reported bug.
 //
 // sessionStorage (not localStorage) is the same deliberate tradeoff
 // RecipeLibrary.tsx's filter persistence documents: forgiving a tab-switch
-// is worth it, but a half-finished Saturday shortlist must not reappear
-// next Saturday looking like a real plan.
+// is worth it, but a half-finished Saturday board must not reappear next
+// Saturday looking like a real plan.
 //
 // One versioned key holding one object, so a future schema change is one
-// key to bump rather than several storage keys to individually invalidate.
-const PICK_SESSION_STORAGE_KEY = 'cooking-app:pick-session:v1'
+// key to bump rather than several to individually invalidate. Bumped to v2
+// with Blend: the old shape's `dinners`/`lunches`/`batchPrep`/`kept` fields
+// don't exist here, and a stale v1 blob restoring into this screen would
+// silently reinstate a shortlist the user never built.
+const PICK_SESSION_STORAGE_KEY = 'cooking-app:pick-session:v2'
 
 type PersistedPickSession = {
-  dinners: number
-  lunches: number
-  batchPrep: number
   cuisines: string[]
-  useEffortMix: boolean
-  lowCount: number
-  projectCount: number
+  slots: PickSlot[]
+  maxCookTime: number | null
   useUp: number[]
   onSpecial: number[]
   equipment: string[]
   avoid: number[]
   result: PickResult | null
-  kept: { slot: PickSlot; recipeId: number }[]
   excluded: number[]
+  added: number[]
   showMore: boolean
   acceptedNudge: boolean
   nudgeDismissed: boolean
 }
 
 const DEFAULT_PICK_SESSION: PersistedPickSession = {
-  dinners: 4,
-  lunches: 2,
-  batchPrep: 1,
   cuisines: [],
-  useEffortMix: false,
-  lowCount: 2,
-  projectCount: 1,
+  slots: [],
+  maxCookTime: null,
   useUp: [],
   onSpecial: [],
   equipment: [],
   avoid: [],
   result: null,
-  kept: [],
   excluded: [],
+  added: [],
   showMore: false,
   acceptedNudge: false,
   nudgeDismissed: false,
@@ -101,25 +138,20 @@ const DEFAULT_PICK_SESSION: PersistedPickSession = {
 // `options`, `busy`, `error`, and `offline` are deliberately NOT part of
 // this shape: `options` is small server-derived reference data that should
 // just be refetched (a stale cuisine list would be worse than a refetch),
-// and a restored session must never come back stuck "Thinking…" or
-// showing a stale error.
+// and a restored session must never come back stuck "Thinking…" or showing
+// a stale error.
 function loadPersistedPickSession(): PersistedPickSession {
   try {
     const raw = sessionStorage.getItem(PICK_SESSION_STORAGE_KEY)
     if (!raw) return DEFAULT_PICK_SESSION
-    // Spread over the defaults, never trust the parsed object directly —
-    // a stale stored shape from a future code change must not crash the
-    // page.
+    // Spread over the defaults, never trust the parsed object directly — a
+    // stale stored shape from a future code change must not crash the page.
     return { ...DEFAULT_PICK_SESSION, ...JSON.parse(raw) }
   } catch {
     return DEFAULT_PICK_SESSION
   }
 }
 
-// Called when the session is genuinely finished (accept()) or abandoned
-// (Start over / Surprise me) — restoring the same shortlist after either
-// would be wrong (double-adding meals, or resurrecting a shortlist the
-// user explicitly threw away).
 function clearPersistedPickSession() {
   try {
     sessionStorage.removeItem(PICK_SESSION_STORAGE_KEY)
@@ -129,94 +161,90 @@ function clearPersistedPickSession() {
   }
 }
 
-function Stepper({ label, value, onChange, max = 10 }: { label: string; value: number; onChange: (n: number) => void; max?: number }) {
-  return (
-    <div className="flex items-center justify-between gap-3">
-      <span className="text-sm text-neutral-700">{label}</span>
-      <div className="flex items-center gap-2">
-        <button
-          type="button"
-          onClick={() => onChange(Math.max(0, value - 1))}
-          aria-label={`One fewer ${label}`}
-          className="h-11 w-11 rounded-full bg-neutral-100 text-neutral-600 hover:bg-neutral-200"
-        >
-          −
-        </button>
-        <span className="w-5 text-center text-sm font-medium tabular-nums text-neutral-800">{value}</span>
-        <button
-          type="button"
-          onClick={() => onChange(Math.min(max, value + 1))}
-          aria-label={`One more ${label}`}
-          className="h-11 w-11 rounded-full bg-neutral-100 text-neutral-600 hover:bg-neutral-200"
-        >
-          +
-        </button>
-      </div>
-    </div>
-  )
+const FOCUS_RING = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-400 focus-visible:ring-offset-2'
+
+function chipClass(on: boolean): string {
+  return `inline-flex min-h-11 items-center rounded-full px-3.5 text-[12.5px] font-bold ${on ? 'bg-sage-700 text-white' : 'bg-neutral-50 text-neutral-700'} ${FOCUS_RING}`
 }
 
-function CardTile({
+function SuggestionCard({
   card,
-  kept,
-  onToggleKeep,
-  onReroll,
+  added,
   busy,
+  onAdd,
+  onReroll,
 }: {
   card: PickCard
-  kept: boolean
-  onToggleKeep: () => void
-  onReroll: () => void
+  added: boolean
   busy: boolean
+  onAdd: () => void
+  onReroll: () => void
 }) {
+  const meta = [SLOT_CHIP_LABELS[card.slot], EFFORT_LABELS[card.effort], card.cookTimeMinutes ? `${card.cookTimeMinutes} min` : null]
+    .filter(Boolean)
+    .join(' · ')
+  const why = card.reasons.map((r) => REASON_LABELS[r]).filter(Boolean).join(' · ')
+
   return (
-    <div className={`flex gap-3 rounded-lg border p-2.5 ${kept ? 'border-accent-600 bg-accent-50' : 'border-neutral-200 bg-neutral-0'}`}>
-      <Link to={`/recipes/${card.slug}`} className="h-16 w-16 shrink-0 overflow-hidden rounded-md bg-neutral-100">
-        {card.heroImageKey ? (
-          <img src={imageUrl(card.heroImageKey, 'thumb')} alt="" className="h-full w-full object-cover" />
-        ) : (
-          <RecipePlaceholderArt title={card.title} cuisine={card.cuisine} />
-        )}
-      </Link>
-
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <Link to={`/recipes/${card.slug}`} className="truncate text-sm font-medium text-neutral-800">
-          {card.title}
-        </Link>
-        <p className="text-xs text-neutral-500">
-          {[card.cuisine, EFFORT_LABELS[card.effort], card.cookTimeMinutes ? `~${card.cookTimeMinutes} min` : null]
-            .filter(Boolean)
-            .join(' · ')}
-        </p>
-        {card.reasons.length > 0 && (
-          <p className="text-xs text-accent-700">{card.reasons.map((r) => REASON_LABELS[r]).filter(Boolean).join(' · ')}</p>
-        )}
-        {card.missingComponents.length > 0 && (
-          <p className="text-xs text-amber-700">Needs a component you haven't made yet</p>
-        )}
-      </div>
-
-      <div className="flex shrink-0 flex-col gap-1">
-        <button
-          type="button"
-          onClick={onToggleKeep}
-          aria-pressed={kept}
-          className={`rounded-full px-2.5 py-3.5 text-xs font-medium ${
-            kept ? 'bg-accent-600 text-white' : 'bg-neutral-100 text-neutral-600 hover:bg-neutral-200'
-          }`}
+    <div className="flex flex-col overflow-hidden rounded-[26px] bg-neutral-0 shadow-sm shadow-neutral-900/8">
+      <Link to={`/recipes/${card.slug}`} className="block">
+        <RecipeTile
+          title={card.title}
+          cuisine={card.cuisine}
+          imageSrc={card.heroImageKey ? imageUrl(card.heroImageKey, 'thumb') : null}
+          imageSizes="45vw"
         >
-          {kept ? 'Kept' : 'Keep'}
-        </button>
-        {!kept && (
+          {/* Sits on the artwork rather than in the body so the body's
+              vertical rhythm (title, meta, why, action) is identical on
+              every card regardless of how long the title runs. */}
           <button
             type="button"
-            onClick={onReroll}
+            onClick={(e) => {
+              e.preventDefault()
+              onReroll()
+            }}
             disabled={busy}
-            className="rounded-full bg-neutral-100 px-2.5 py-3.5 text-xs font-medium text-neutral-600 hover:bg-neutral-200 disabled:opacity-50"
+            aria-label={`Swap this suggestion — ${card.title}`}
+            // The button box is the full 44px tap target; the VISIBLE
+            // circle inside it is the canvas's 36px. Sizing the button
+            // itself to 36 would have shipped a sub-target control (caught
+            // by measuring the rendered page, not by any test), but growing
+            // the visible chip to 44 would eat a third of a ~145px tile on
+            // a phone. Separating the two is the only way to have both.
+            className={`absolute top-0 right-0 flex h-11 w-11 items-center justify-center disabled:opacity-50 ${FOCUS_RING}`}
           >
-            Swap
+            <span className="flex h-9 w-9 items-center justify-center rounded-full bg-neutral-0/90 text-neutral-700">
+              <IconRefresh size={16} strokeWidth={2.9} />
+            </span>
           </button>
+        </RecipeTile>
+      </Link>
+      <div className="flex flex-1 flex-col gap-1.5 px-3 pt-2.5 pb-3">
+        <Link to={`/recipes/${card.slug}`} className="text-[13.5px] leading-[1.28] font-bold text-pretty">
+          {card.title}
+        </Link>
+        <span className="text-[11.5px] font-semibold text-neutral-600">{meta}</span>
+        {why && <span className="text-[11.5px] leading-[1.4] font-semibold text-sage-800">{why}</span>}
+        {card.missingComponents.length > 0 && (
+          <span className="text-[11.5px] leading-[1.4] font-semibold text-accent-800">Needs a component you haven't made yet</span>
         )}
+        <button
+          type="button"
+          onClick={onAdd}
+          disabled={busy || added}
+          className={`mt-auto flex min-h-11 items-center justify-center gap-1.5 rounded-full px-3 text-[12.5px] font-bold disabled:opacity-70 ${
+            added ? 'bg-sage-700 text-white' : 'bg-accent-700 text-white'
+          } ${FOCUS_RING}`}
+        >
+          {added ? (
+            <>
+              <IconCheck size={14} strokeWidth={3.2} />
+              In the pool
+            </>
+          ) : (
+            'Add to the pool'
+          )}
+        </button>
       </div>
     </div>
   )
@@ -234,61 +262,42 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [offline, setOffline] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [showMore, setShowMore] = useState(initialSession.showMore)
-  const [accepted, setAccepted] = useState(false)
+  const [spin, setSpin] = useState(0)
 
-  const [dinners, setDinners] = useState(initialSession.dinners)
-  const [lunches, setLunches] = useState(initialSession.lunches)
-  const [batchPrep, setBatchPrep] = useState(initialSession.batchPrep)
   const [cuisines, setCuisines] = useState<string[]>(initialSession.cuisines)
-  const [useEffortMix, setUseEffortMix] = useState(initialSession.useEffortMix)
-  const [lowCount, setLowCount] = useState(initialSession.lowCount)
-  const [projectCount, setProjectCount] = useState(initialSession.projectCount)
+  const [slots, setSlots] = useState<PickSlot[]>(initialSession.slots)
+  const [maxCookTime, setMaxCookTime] = useState<number | null>(initialSession.maxCookTime)
   const [useUp, setUseUp] = useState<number[]>(initialSession.useUp)
   const [onSpecial, setOnSpecial] = useState<number[]>(initialSession.onSpecial)
   const [equipment, setEquipment] = useState<string[]>(initialSession.equipment)
   const [avoid, setAvoid] = useState<number[]>(initialSession.avoid)
 
-  // Kept cards and rerolled-away recipes are the only state that has to
-  // survive between calls — the shortlist itself is recomputed server-side
-  // from them every time (see routes/pick.ts).
-  //
-  // `kept` holds ONLY the recipes the user explicitly tapped Keep on — it is
-  // the single source of truth for every card's Kept/Keep UI (see `isKept`
-  // below). It is a *different* thing from the `locked` field sent on a
-  // `requestPick` call: that field is a call-time pin list used to freeze
-  // every other card in place for a reroll (see `reroll`'s comment). A
-  // reroll's pin list must never be written into `kept` — do that and every
-  // card the user never touched renders as "Kept" the moment a sibling card
-  // is swapped, because the server dutifully echoes `locked: true` back on
-  // each pinned card. That is the bug this comment exists to prevent: keep
-  // "what the user chose" and "what this one request pinned" as two
-  // variables, always.
-  const [kept, setKept] = useState<{ slot: PickSlot; recipeId: number }[]>(initialSession.kept)
+  // Rerolled-away recipe ids, so a reroll never hands back what was just
+  // rejected — and the ids already added to the pool this session, which
+  // is both the "In the pool" badge on a card AND (via `alreadyPlanned`
+  // server-side, once the plan refetches) a belt-and-braces guard against
+  // offering the same meal twice.
   const [excluded, setExcluded] = useState<number[]>(initialSession.excluded)
+  const [added, setAdded] = useState<number[]>(initialSession.added)
 
   const [acceptedNudge, setAcceptedNudge] = useState(initialSession.acceptedNudge)
   const [nudgeDismissed, setNudgeDismissed] = useState(initialSession.nudgeDismissed)
+  const { message, flash } = useToast()
 
   // A plain `clearPersistedPickSession()` call from a handler races the
   // persist effect below: React batches the handler's other `setState`
-  // calls (e.g. `setKept([])`) into the same commit, which reruns the
-  // effect on its next dependency change and immediately rewrites storage
-  // with whatever's still in state — silently undoing the clear before the
-  // fresh shortlist has even been requested. This ref makes "clear" mean
-  // "skip the next scheduled write, don't just remove-then-immediately-
-  // reinstate," while still letting the effect resume normal persistence
-  // once the next real state change (e.g. the new shortlist) lands.
+  // calls into the same commit, which reruns the effect on its next
+  // dependency change and immediately rewrites storage with whatever's
+  // still in state — silently undoing the clear before the fresh board has
+  // even been requested. This ref makes "clear" mean "skip the next
+  // scheduled write," while still letting the effect resume normal
+  // persistence once the next real state change lands.
   const skipNextPersistRef = useRef(false)
   const clearSession = useCallback(() => {
     skipNextPersistRef.current = true
     clearPersistedPickSession()
   }, [])
 
-  // Persist the in-progress session on every change so leaving (tab
-  // switch, or tapping into a card's Recipe Detail and hitting back) and
-  // returning restores it instead of wiping it back to defaults — see the
-  // storage helpers above the component for what's deliberately excluded
-  // and why.
   useEffect(() => {
     if (skipNextPersistRef.current) {
       skipNextPersistRef.current = false
@@ -296,20 +305,16 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
     }
     try {
       const session: PersistedPickSession = {
-        dinners,
-        lunches,
-        batchPrep,
         cuisines,
-        useEffortMix,
-        lowCount,
-        projectCount,
+        slots,
+        maxCookTime,
         useUp,
         onSpecial,
         equipment,
         avoid,
         result,
-        kept,
         excluded,
+        added,
         showMore,
         acceptedNudge,
         nudgeDismissed,
@@ -320,25 +325,7 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
       // broken screen; losing persistence for this session is a minor
       // regression, not a crash.
     }
-  }, [
-    dinners,
-    lunches,
-    batchPrep,
-    cuisines,
-    useEffortMix,
-    lowCount,
-    projectCount,
-    useUp,
-    onSpecial,
-    equipment,
-    avoid,
-    result,
-    kept,
-    excluded,
-    showMore,
-    acceptedNudge,
-    nudgeDismissed,
-  ])
+  }, [cuisines, slots, maxCookTime, useUp, onSpecial, equipment, avoid, result, excluded, added, showMore, acceptedNudge, nudgeDismissed])
 
   const loadOptions = useCallback(() => {
     setError(null)
@@ -353,21 +340,40 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
 
   useEffect(loadOptions, [loadOptions])
 
+  /**
+   * Turns the meal-type chips into the three slot counts the API takes.
+   * No chips selected → §6.4's default mix. One or more selected → the
+   * six board positions split evenly between them, remainder to the first,
+   * so "Dinner + Lunch" is 3 and 3 rather than 6 and 0.
+   */
+  const slotCounts = useCallback(
+    (selected: PickSlot[]) => {
+      if (selected.length === 0) return { dinners: 4, lunches: 2, batchPrep: 1 }
+      const per = Math.floor(BOARD_SIZE / selected.length)
+      const remainder = BOARD_SIZE % selected.length
+      const counts: Record<PickSlot, number> = { dinner: 0, lunch: 0, batch_prep: 0 }
+      selected.forEach((slot, i) => {
+        counts[slot] = per + (i < remainder ? 1 : 0)
+      })
+      return { dinners: counts.dinner, lunches: counts.lunch, batchPrep: counts.batch_prep }
+    },
+    [],
+  )
+
   const run = useCallback(
-    async (overrides: Partial<PickRequest> = {}) => {
+    async (overrides: Partial<PickRequest> = {}, nextSlots: PickSlot[] = slots) => {
       setBusy(true)
       setError(null)
       const request: PickRequest = {
-        dinners,
-        lunches,
-        batchPrep,
+        ...slotCounts(nextSlots),
         cuisines,
-        effortMix: useEffortMix ? { low: lowCount, project: projectCount } : null,
+        maxCookTime,
+        effortMix: null,
         useUp,
         onSpecial,
         equipment,
         avoid,
-        locked: kept,
+        locked: [],
         exclude: excluded,
         ...overrides,
       }
@@ -376,31 +382,27 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
       } catch (err) {
         if (err instanceof UnauthorizedError) onUnauthorized()
         else if (err instanceof OfflineError) setOffline(true)
-        else setError('Could not build a shortlist. Try again.')
+        else setError('Could not build a board. Try again.')
       } finally {
         setBusy(false)
       }
     },
-    [dinners, lunches, batchPrep, cuisines, useEffortMix, lowCount, projectCount, useUp, onSpecial, equipment, avoid, kept, excluded, onUnauthorized],
+    [slots, slotCounts, cuisines, maxCookTime, useUp, onSpecial, equipment, avoid, excluded, onUnauthorized],
   )
 
-  // The only place `kept` is written to from user action — this is what
-  // decides a card's Kept/Keep state (see `isKept`), never `card.locked`
-  // from the server response.
-  function toggleKeep(card: PickCard) {
-    setKept((prev) =>
-      prev.some((k) => k.recipeId === card.recipeId)
-        ? prev.filter((k) => k.recipeId !== card.recipeId)
-        : [...prev, { slot: card.slot, recipeId: card.recipeId }],
-    )
-  }
-
-  // A card reads as "Kept" only if the user explicitly tapped Keep on it —
-  // never from `card.locked`, which the server also sets true on every card
-  // pinned by a reroll (see `kept`'s comment above and `reroll` below).
-  function isKept(card: PickCard) {
-    return kept.some((k) => k.recipeId === card.recipeId)
-  }
+  // The board is the screen — there's nothing to look at until one exists,
+  // so it builds itself on arrival rather than waiting behind a "Show me
+  // options" button. Only on a genuinely fresh visit: a restored session
+  // already has its board, and refetching would shuffle it under the user.
+  useEffect(() => {
+    if (result === null && options !== null && !busy) void run()
+    // Deliberately depends only on `options` arriving. `run`, `result` and
+    // `busy` are all read above but intentionally omitted: `run` changes
+    // identity on every filter edit, so including it would rebuild the
+    // board on each chip tap — on top of the rebuild the chip handler
+    // already asks for — and `result` changing is the very thing this
+    // effect causes, so depending on it would loop.
+  }, [options])
 
   /**
    * §6.4's "reroll any single card without losing the others." Everything
@@ -409,50 +411,51 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
    * excluded, and a fresh seed is sent — so only that one position can
    * change.
    *
-   * That pin list is deliberately NOT written into `kept`. `kept` is the
-   * user's explicit Keep choices and drives the UI; the pin list is a
-   * call-time-only override that tells the server "hold everything else
-   * steady while you replace this one." Merging the two was the original
-   * bug: writing the pin list into the same state that drives the Kept
-   * badge made every card the user never tapped Keep on light up as
-   * "Kept" after a single Swap.
+   * That pin list is call-time only and is deliberately not stored. In the
+   * screen this replaced, merging the two was a real shipped bug: writing
+   * the pin list into the state that drove the "Kept" badge made every card
+   * the user never touched light up as kept after a single swap. Blend has
+   * no keep concept at all — a card is either in the pool or it isn't — so
+   * that class of bug is now structurally impossible here, which is worth
+   * more than the comment warning about it was.
    */
   async function reroll(card: PickCard) {
     if (result === null) return
-    const pinned = result.cards
-      .filter((c) => c.recipeId !== card.recipeId)
-      .map((c) => ({ slot: c.slot, recipeId: c.recipeId }))
+    const pinned = result.cards.filter((c) => c.recipeId !== card.recipeId).map((c) => ({ slot: c.slot, recipeId: c.recipeId }))
     const nextExcluded = [...excluded, card.recipeId]
     setExcluded(nextExcluded)
     await run({ locked: pinned, exclude: nextExcluded, seed: Math.floor(Math.random() * 1_000_000) })
   }
 
-  async function surprise() {
-    setKept([])
-    setExcluded([])
-    clearSession()
-    await run({ surprise: true, locked: [], exclude: [], seed: Math.floor(Math.random() * 1_000_000) })
+  async function rerollAll() {
+    setSpin((s) => s + 1)
+    await run({ locked: [], seed: Math.floor(Math.random() * 1_000_000) })
+    flash('Fresh suggestions')
   }
 
   /**
-   * Accept → §6.4's "meals land in the week's pool, unassigned. Day
-   * assignment happens in F6." Written through the existing `plan.add_entry`
-   * op — guided pick adds no new write path (routes/pick.ts's header).
+   * §6.4's "meals land in the week's pool, unassigned" — now one card at a
+   * time rather than a single accept at the end. Written through the
+   * existing `plan.add_entry` op; guided pick still adds no new write path
+   * (routes/pick.ts's header).
    */
-  async function accept() {
-    if (result === null) return
+  async function addCard(card: PickCard) {
     setBusy(true)
-    for (const card of result.cards) {
-      await submitOp('plan.add_entry', { recipeId: card.recipeId, slot: card.slot, assignedDate: null })
+    const ok = await submitOp('plan.add_entry', { recipeId: card.recipeId, slot: card.slot, assignedDate: null })
+    setBusy(false)
+    if (ok) {
+      setAdded((prev) => [...prev, card.recipeId])
+      flash(`Added ${card.title} to ${SLOT_LABELS[card.slot]}`)
     }
-    if (result.nudge !== null && acceptedNudge) {
+  }
+
+  async function finish() {
+    if (result?.nudge && acceptedNudge) {
       await submitOp('plan.add_entry', { recipeId: result.nudge.recipeId, slot: 'breakfast', assignedDate: null })
       await submitOp('breakfast.resolve_suggestion', { recipeId: result.nudge.recipeId, outcome: 'accepted' })
     }
-    setBusy(false)
-    setAccepted(true)
-    // Those meals are now in the plan — restoring the same shortlist on a
-    // later visit would invite double-adding them.
+    // Those meals are in the pool now — restoring this board on a later
+    // visit would invite adding them twice.
     clearSession()
     navigate('/plan')
   }
@@ -463,222 +466,249 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
     await submitOp('breakfast.resolve_suggestion', { recipeId: result.nudge.recipeId, outcome: 'dismissed' })
   }
 
+  function toggleCuisine(name: string) {
+    const next = cuisines.includes(name) ? cuisines.filter((c) => c !== name) : [...cuisines, name]
+    setCuisines(next)
+    void run({ cuisines: next, locked: [], seed: Math.floor(Math.random() * 1_000_000) })
+  }
+
+  function toggleSlot(slot: PickSlot) {
+    const next = slots.includes(slot) ? slots.filter((s) => s !== slot) : [...slots, slot]
+    setSlots(next)
+    void run({ ...slotCounts(next), locked: [], seed: Math.floor(Math.random() * 1_000_000) }, next)
+  }
+
+  function pickTime(value: number | null) {
+    setMaxCookTime(value)
+    void run({ maxCookTime: value, locked: [], seed: Math.floor(Math.random() * 1_000_000) })
+  }
+
+  function clearFilters() {
+    setCuisines([])
+    setSlots([])
+    setMaxCookTime(null)
+    void run({ cuisines: [], maxCookTime: null, dinners: 4, lunches: 2, batchPrep: 1, locked: [], seed: Math.floor(Math.random() * 1_000_000) }, [])
+  }
+
   if (offline) {
     return (
-      <div className="mx-auto w-full max-w-3xl px-4 pt-10 pb-24 text-center sm:px-6">
-        <p className="text-sm text-neutral-600">Choosing meals needs a connection — it looks across your whole library.</p>
-        <p className="mt-2 text-sm text-neutral-400">Your plan and grocery list still work offline.</p>
+      <div className="mx-auto w-full max-w-3xl px-4 pt-10 pb-28 text-center sm:px-6">
+        <p className="text-sm font-semibold text-neutral-700">Choosing meals needs a connection — it looks across your whole library.</p>
+        <p className="mt-2 text-sm font-semibold text-neutral-600">Your pool and grocery list still work offline.</p>
       </div>
     )
   }
 
-  const bySlot = new Map<PickSlot, PickCard[]>()
-  for (const card of result?.cards ?? []) {
-    if (!bySlot.has(card.slot)) bySlot.set(card.slot, [])
-    bySlot.get(card.slot)!.push(card)
-  }
+  const filterCount = cuisines.length + slots.length + (maxCookTime !== null ? 1 : 0)
+  const cards = result?.cards ?? []
 
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 pt-4 pb-28 sm:px-6">
-      <div>
-        <h1 className="text-xl font-medium text-neutral-800">Pick this week's meals</h1>
-        <p className="text-sm text-neutral-500">Answer as much or as little as you like.</p>
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-3.5 pt-1.5 pb-28 sm:px-6">
+      <div className="flex items-center gap-2.5">
+        <button
+          type="button"
+          onClick={() => navigate('/home')}
+          aria-label="Back"
+          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-neutral-200 text-neutral-700 ${FOCUS_RING}`}
+        >
+          <IconArrowLeft />
+        </button>
+        <div className="min-w-0 flex-1">
+          <h1 className="text-[20px] leading-[1.1]">What are we eating?</h1>
+          <p className="text-[11.5px] font-bold tracking-[0.05em] text-neutral-600">reroll any card, or all six</p>
+        </div>
+        <button
+          type="button"
+          onClick={rerollAll}
+          disabled={busy}
+          className={`flex min-h-11 shrink-0 items-center gap-2 rounded-full bg-neutral-200 px-3.5 text-[12.5px] font-bold text-neutral-900 disabled:opacity-50 ${FOCUS_RING}`}
+        >
+          {/* Keyed on the spin counter so the animation replays on every
+              press — a CSS animation only runs once per element mount
+              otherwise, so the second tap would look like nothing happened. */}
+          <span key={spin} className="blend-spin flex">
+            <IconRefresh size={15} strokeWidth={2.9} />
+          </span>
+          Reroll all
+        </button>
       </div>
 
       {error && (
-        <div className="flex items-center justify-between gap-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
+        <div className="flex items-center justify-between gap-3 rounded-[22px] bg-accent-100 px-4 py-3 text-sm font-semibold text-accent-900">
           <span>{error}</span>
-          {!options && (
-            <button type="button" onClick={loadOptions} className="shrink-0 font-medium underline hover:no-underline">
-              Reload
-            </button>
-          )}
+          <button type="button" onClick={options ? () => run() : loadOptions} className="shrink-0 font-bold underline">
+            Try again
+          </button>
         </div>
       )}
 
-      <section className="flex flex-col gap-3 rounded-xl border border-neutral-200 bg-neutral-0 p-4">
-        <h2 className="text-sm font-medium text-neutral-700">How many?</h2>
-        <Stepper label="Dinners" value={dinners} onChange={setDinners} />
-        <Stepper label="Lunches" value={lunches} onChange={setLunches} />
-        <Stepper label="Batch prep" value={batchPrep} onChange={setBatchPrep} max={5} />
-        {/* §6.4.1: breakfasts are deliberately not asked about. */}
-        <p className="text-xs text-neutral-400">Breakfasts fill themselves in from your rotation.</p>
-      </section>
+      <section className="flex flex-col gap-2.5 rounded-[26px] bg-neutral-0 p-3 shadow-sm shadow-neutral-900/8">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[10.5px] font-extrabold tracking-[0.1em] text-neutral-600">NARROW IT DOWN</span>
+          <button
+            type="button"
+            onClick={clearFilters}
+            disabled={filterCount === 0}
+            className="inline-flex min-h-11 items-center px-1 text-xs font-bold text-accent-800 disabled:text-neutral-600"
+          >
+            {filterCount ? `Clear ${filterCount} filter${filterCount === 1 ? '' : 's'}` : 'No filters yet'}
+          </button>
+        </div>
 
-      {options && options.cuisines.length > 0 && (
-        <section className="flex flex-col gap-2 rounded-xl border border-neutral-200 bg-neutral-0 p-4">
-          <h2 className="text-sm font-medium text-neutral-700">In the mood for…</h2>
+        {options && options.cuisines.length > 0 && (
           <div className="flex flex-wrap gap-1.5">
             {options.cuisines.map((c) => (
-              <button
-                key={c.name}
-                type="button"
-                onClick={() => setCuisines((prev) => (prev.includes(c.name) ? prev.filter((x) => x !== c.name) : [...prev, c.name]))}
-                className={`rounded-full px-3 py-3.5 text-xs font-medium ${
-                  cuisines.includes(c.name) ? 'bg-accent-600 text-white' : 'bg-neutral-100 text-neutral-600 hover:bg-neutral-200'
-                }`}
-              >
+              <button key={c.name} type="button" aria-pressed={cuisines.includes(c.name)} onClick={() => toggleCuisine(c.name)} className={chipClass(cuisines.includes(c.name))}>
                 {c.name}
               </button>
             ))}
           </div>
-        </section>
-      )}
+        )}
 
-      <section className="flex flex-col gap-3 rounded-xl border border-neutral-200 bg-neutral-0 p-4">
-        <label className="flex items-center gap-2 text-sm font-medium text-neutral-700">
-          <input type="checkbox" checked={useEffortMix} onChange={(e) => setUseEffortMix(e.target.checked)} className="h-4 w-4" />
-          Mix of quick and project meals
-        </label>
-        {useEffortMix && (
-          <>
-            <Stepper label="Quick" value={lowCount} onChange={setLowCount} max={dinners} />
-            <Stepper label="Project" value={projectCount} onChange={setProjectCount} max={dinners} />
-            {/* Honest about a shallow tier rather than silently backfilling
-                without saying so — only 6 recipes qualify as `project`. */}
-            {options && projectCount > options.effortCounts.project && (
-              <p className="text-xs text-amber-700">
-                Only {options.effortCounts.project} project-length recipes exist so far — the rest will be filled with whatever fits best.
-              </p>
+        <div className="flex flex-wrap gap-1.5">
+          {PICK_SLOTS.map((slot) => (
+            <button key={slot} type="button" aria-pressed={slots.includes(slot)} onClick={() => toggleSlot(slot)} className={chipClass(slots.includes(slot))}>
+              {SLOT_CHIP_LABELS[slot]}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="pr-0.5 text-[10.5px] font-extrabold tracking-[0.08em] text-neutral-600">TIME</span>
+          {TIME_CHIPS.map((t) => (
+            <button key={t.label} type="button" aria-pressed={maxCookTime === t.value} onClick={() => pickTime(t.value)} className={chipClass(maxCookTime === t.value)}>
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        <button type="button" onClick={() => setShowMore((s) => !s)} className="inline-flex min-h-11 items-center self-start text-xs font-bold text-accent-800">
+          {showMore ? 'Fewer options' : 'More options'}
+        </button>
+
+        {showMore && (
+          <div className="flex flex-col gap-4 border-t border-neutral-300 pt-3">
+            <IngredientMultiSelect label="Use up" hint="Leftovers you'd like to cook through" selected={useUp} onChange={setUseUp} />
+            <IngredientMultiSelect label="On special this week" selected={onSpecial} onChange={setOnSpecial} />
+            <IngredientMultiSelect label="Avoid this week" selected={avoid} onChange={setAvoid} />
+            {options && options.equipment.length > 0 && (
+              <div className="flex flex-col gap-2">
+                <span className="text-[10.5px] font-extrabold tracking-[0.1em] text-neutral-600">COOKING ON</span>
+                <div className="flex flex-wrap gap-1.5">
+                  {options.equipment.map((e) => (
+                    <button
+                      key={e.name}
+                      type="button"
+                      aria-pressed={equipment.includes(e.name)}
+                      onClick={() => setEquipment((prev) => (prev.includes(e.name) ? prev.filter((x) => x !== e.name) : [...prev, e.name]))}
+                      className={chipClass(equipment.includes(e.name))}
+                    >
+                      {e.name}
+                    </button>
+                  ))}
+                </div>
+              </div>
             )}
-          </>
+            <button
+              type="button"
+              onClick={() => run({ locked: [], seed: Math.floor(Math.random() * 1_000_000) })}
+              disabled={busy}
+              className="inline-flex min-h-11 items-center self-start rounded-full bg-neutral-200 px-4 text-[12.5px] font-bold text-neutral-900 disabled:opacity-50"
+            >
+              {busy ? 'Thinking…' : 'Apply these'}
+            </button>
+          </div>
         )}
       </section>
 
-      <button
-        type="button"
-        onClick={() => setShowMore((s) => !s)}
-        className="self-start text-sm font-medium text-accent-600 hover:underline"
-      >
-        {showMore ? 'Fewer options' : 'More options'}
-      </button>
+      <div className="flex items-center justify-between gap-2 px-1">
+        <span className="text-xs font-bold text-neutral-700">{busy ? 'Thinking…' : `${cards.length} on the board`}</span>
+        <span className="text-xs font-bold text-sage-800">
+          {added.length} added{added.length === 1 ? '' : ''}
+        </span>
+      </div>
 
-      {showMore && (
-        <section className="flex flex-col gap-5 rounded-xl border border-neutral-200 bg-neutral-0 p-4">
-          <IngredientMultiSelect label="Use up" hint="Leftovers you'd like to cook through" selected={useUp} onChange={setUseUp} />
-          <IngredientMultiSelect label="On special this week" selected={onSpecial} onChange={setOnSpecial} />
-          <IngredientMultiSelect label="Avoid this week" selected={avoid} onChange={setAvoid} />
-          {options && options.equipment.length > 0 && (
-            <div className="flex flex-col gap-2">
-              <span className="text-sm font-medium text-neutral-700">Cooking on…</span>
-              <div className="flex flex-wrap gap-1.5">
-                {options.equipment.map((e) => (
-                  <button
-                    key={e.name}
-                    type="button"
-                    onClick={() => setEquipment((prev) => (prev.includes(e.name) ? prev.filter((x) => x !== e.name) : [...prev, e.name]))}
-                    className={`rounded-full px-3 py-3.5 text-xs font-medium ${
-                      equipment.includes(e.name) ? 'bg-accent-600 text-white' : 'bg-neutral-100 text-neutral-600 hover:bg-neutral-200'
-                    }`}
-                  >
-                    {e.name}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
+      {result && result.shortfalls.length > 0 && (
+        <p className="rounded-[22px] bg-accent-100 px-4 py-3 text-xs font-semibold text-accent-900">
+          {result.shortfalls
+            .map((s) => `Only found ${s.filled} of ${s.requested} ${SLOT_LABELS[s.slot].toLowerCase()} that fit`)
+            .join(' · ')}{' '}
+          — try loosening a filter.
+        </p>
+      )}
+
+      {cards.length > 0 && (
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+          {cards.map((card) => (
+            <SuggestionCard
+              key={card.recipeId}
+              card={card}
+              added={added.includes(card.recipeId)}
+              busy={busy}
+              onAdd={() => addCard(card)}
+              onReroll={() => reroll(card)}
+            />
+          ))}
+        </div>
+      )}
+
+      {result !== null && cards.length === 0 && !busy && (
+        <div className="rounded-[26px] bg-neutral-0 px-4 py-6 shadow-sm shadow-neutral-900/8">
+          <p className="text-[19px]">Nothing matches all of that.</p>
+          <p className="mt-1.5 text-[13px] font-semibold text-neutral-700">
+            Loosen a filter — or clear them above and let the whole library have a go.
+          </p>
+        </div>
+      )}
+
+      {result && result.breakfasts.length > 0 && (
+        <section className="flex flex-col gap-2 rounded-[26px] bg-neutral-0 p-4 shadow-sm shadow-neutral-900/8">
+          <h2 className="text-[18px]">Breakfasts</h2>
+          {/* §6.4.1: breakfasts are deliberately never asked about — they
+              fill themselves in from the standing rotation. */}
+          <p className="text-[12.5px] font-semibold text-neutral-600">From your standing rotation.</p>
+          <ul className="flex flex-wrap gap-1.5">
+            {result.breakfasts.map((b) => (
+              <li key={b.recipeId} className="rounded-full bg-neutral-50 px-3.5 py-2 text-[12.5px] font-semibold text-neutral-700">
+                {b.title}
+              </li>
+            ))}
+          </ul>
         </section>
       )}
 
-      <div className="flex gap-2">
-        <button
-          type="button"
-          onClick={() => {
-            setKept([])
-            setExcluded([])
-            clearSession()
-            run({ locked: [], exclude: [], seed: Math.floor(Math.random() * 1_000_000) })
-          }}
-          disabled={busy}
-          className="flex-1 rounded-lg bg-accent-600 px-4 py-3 text-sm font-medium text-white hover:bg-accent-700 disabled:opacity-50"
-        >
-          {busy ? 'Thinking…' : result ? 'Start over' : 'Show me options'}
-        </button>
-        <button
-          type="button"
-          onClick={surprise}
-          disabled={busy}
-          className="rounded-lg border border-neutral-200 bg-neutral-0 px-4 py-3 text-sm font-medium text-neutral-700 hover:bg-neutral-100 disabled:opacity-50"
-        >
-          Surprise me
-        </button>
-      </div>
-
-      {result && (
-        <>
-          {result.shortfalls.map((s) => (
-            <p key={s.slot} className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
-              Only found {s.filled} of {s.requested} {SLOT_LABELS[s.slot].toLowerCase()} that fit — try loosening a filter.
-            </p>
-          ))}
-
-          {(['dinner', 'lunch', 'batch_prep'] as const).map((slot) => {
-            const cards = bySlot.get(slot) ?? []
-            if (cards.length === 0) return null
-            return (
-              <section key={slot} className="flex flex-col gap-2">
-                <h2 className="text-sm font-medium text-neutral-700">{SLOT_LABELS[slot]}</h2>
-                {cards.map((card) => (
-                  <CardTile
-                    key={card.recipeId}
-                    card={card}
-                    kept={isKept(card)}
-                    busy={busy}
-                    onToggleKeep={() => toggleKeep(card)}
-                    onReroll={() => reroll(card)}
-                  />
-                ))}
-              </section>
-            )
-          })}
-
-          {result.breakfasts.length > 0 && (
-            <section className="flex flex-col gap-1.5">
-              <h2 className="text-sm font-medium text-neutral-700">Breakfasts</h2>
-              <p className="text-xs text-neutral-400">From your standing rotation.</p>
-              <ul className="flex flex-wrap gap-1.5">
-                {result.breakfasts.map((b) => (
-                  <li key={b.recipeId} className="rounded-full bg-neutral-100 px-3 py-1.5 text-xs text-neutral-600">
-                    {b.title}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-
-          {/* §6.4.1's nudge — one card, never a list, dismissible in one tap. */}
-          {result.nudge && !nudgeDismissed && (
-            <section className="flex flex-col gap-2 rounded-xl border border-accent-200 bg-accent-50 p-4">
-              <p className="text-xs font-medium uppercase tracking-wide text-accent-700">Something new for breakfast?</p>
-              <p className="text-sm font-medium text-neutral-800">{result.nudge.title}</p>
-              <p className="text-xs text-neutral-500">You've never made this one.</p>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => setAcceptedNudge((a) => !a)}
-                  className={`rounded-full px-3 py-3.5 text-xs font-medium ${
-                    acceptedNudge ? 'bg-accent-600 text-white' : 'bg-neutral-0 text-accent-700 ring-1 ring-accent-200'
-                  }`}
-                >
-                  {acceptedNudge ? 'Added' : 'Add it'}
-                </button>
-                <button type="button" onClick={dismissNudge} className="rounded-full px-3 py-3.5 text-xs font-medium text-neutral-500">
-                  Not this time
-                </button>
-              </div>
-            </section>
-          )}
-
-          <button
-            type="button"
-            onClick={accept}
-            disabled={busy || accepted || result.cards.length === 0}
-            className="rounded-lg bg-accent-600 px-4 py-3 text-sm font-medium text-white hover:bg-accent-700 disabled:opacity-50"
-          >
-            Add {result.cards.length} to this week
-          </button>
-        </>
+      {/* §6.4.1's nudge — one card, never a list, dismissible in one tap. */}
+      {result?.nudge && !nudgeDismissed && (
+        <section className="flex flex-col gap-2 rounded-[26px] bg-sage-100 p-4">
+          <p className="text-[10.5px] font-extrabold tracking-[0.1em] text-sage-900">SOMETHING NEW FOR BREAKFAST?</p>
+          <p className="text-[15px] font-bold">{result.nudge.title}</p>
+          <p className="text-[12.5px] font-semibold text-neutral-700">You've never made this one.</p>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => setAcceptedNudge((a) => !a)}
+              aria-pressed={acceptedNudge}
+              className={`inline-flex min-h-11 items-center rounded-full px-3.5 text-xs font-bold ${acceptedNudge ? 'bg-sage-700 text-white' : 'bg-neutral-0 text-sage-800'}`}
+            >
+              {acceptedNudge ? 'Added' : 'Add it'}
+            </button>
+            <button type="button" onClick={dismissNudge} className="inline-flex min-h-11 items-center rounded-full px-3.5 text-xs font-bold text-neutral-700">
+              Not this time
+            </button>
+          </div>
+        </section>
       )}
+
+      <button
+        type="button"
+        onClick={finish}
+        className={`font-display flex items-center justify-center gap-2.5 rounded-full bg-sage-700 px-4 py-4 text-[16px] text-white ${FOCUS_RING}`}
+      >
+        Done — {added.length} added to the pool
+        <IconCheck size={19} />
+      </button>
+
+      <Toast message={message} />
     </div>
   )
 }

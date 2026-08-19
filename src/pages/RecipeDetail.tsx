@@ -62,7 +62,7 @@ function IngredientLine({
           ingredient.name
         )}
         {ingredient.prepNote && <span className="text-neutral-600">, {ingredient.prepNote}</span>}
-        {ingredient.isOptional && <span className="text-neutral-400 italic"> (optional)</span>}
+        {ingredient.isOptional && <span className="text-neutral-600 italic"> (optional)</span>}
       </span>
     </li>
   )
@@ -114,7 +114,7 @@ function NoRecipeYet({ ingredients }: { ingredients: RecipeIngredientView[] }) {
   return (
     <div className="rounded-xl border border-dashed border-neutral-300 bg-neutral-50 p-5">
       <p className="text-sm font-medium text-neutral-600">No recipe written yet</p>
-      <p className="mt-1 text-sm text-neutral-500">
+      <p className="mt-1 text-sm text-neutral-700">
         This dish is on the list, but the steps and amounts haven't been written down. Here's what goes in it:
       </p>
       {ingredients.length > 0 && (
@@ -220,7 +220,7 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
 
   if (error === 'offline') {
     return (
-      <p className="p-6 text-center text-sm text-neutral-500">
+      <p className="p-6 text-center text-sm text-neutral-700">
         This recipe isn't available offline — only this week's planned recipes are cached for the store.
       </p>
     )
@@ -228,7 +228,7 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
   if (error === 'other') {
     return (
       <div className="flex flex-col items-center gap-3 p-6 text-center">
-        <p className="text-sm text-neutral-500">Couldn't load this recipe.</p>
+        <p className="text-sm text-neutral-700">Couldn't load this recipe.</p>
         <button
           type="button"
           onClick={load}
@@ -264,8 +264,8 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
   if (recipe === null) {
     return (
       <div className="p-6 text-center">
-        <p className="text-sm text-neutral-500">Recipe not found.</p>
-        <Link to="/recipes" className="mt-2 inline-block text-sm text-accent-600">
+        <p className="text-sm text-neutral-700">Recipe not found.</p>
+        <Link to="/recipes" className="mt-2 inline-block text-sm text-accent-800">
           Back to recipes
         </Link>
       </div>
@@ -328,7 +328,7 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
             <p className="text-sm text-neutral-600">
               Source:{' '}
               {recipe.sourceUrl ? (
-                <a href={recipe.sourceUrl} target="_blank" rel="noreferrer" className="text-accent-600 hover:underline">
+                <a href={recipe.sourceUrl} target="_blank" rel="noreferrer" className="text-accent-800 hover:underline">
                   {recipe.sourceUrl}
                 </a>
               ) : (
@@ -345,7 +345,7 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
             noise; badging a recipe whose quantities came from an importer or
             a generator is the actual signal. */}
         {!recipe.recipeVerified && recipe.hasRecipe && (
-          <p className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+          <p className="rounded-lg border border-accent-300 bg-accent-50 p-3 text-sm text-accent-900">
             Unconfirmed draft — the quantities came from the source, not from cooking it. Worth checking as you go.
           </p>
         )}
@@ -358,7 +358,7 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
           <button
             type="button"
             onClick={() => setAddToPlanOpen(true)}
-            className="rounded-lg bg-accent-600 px-4 py-3 text-sm font-medium text-white hover:bg-accent-700"
+            className="rounded-lg bg-accent-700 px-4 py-3 text-sm font-medium text-white hover:bg-accent-800"
           >
             Add to plan
           </button>
@@ -404,7 +404,7 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
                     {c.heroImageKey && <img src={imageUrl(c.heroImageKey, 'thumb')} alt="" className="h-full w-full object-cover" />}
                   </div>
                   <span className="text-sm text-neutral-700">{c.title}</span>
-                  {!c.isRequired && <span className="ml-auto text-xs text-neutral-400">optional</span>}
+                  {!c.isRequired && <span className="ml-auto text-xs text-neutral-600">optional</span>}
                 </Link>
               ))}
             </div>

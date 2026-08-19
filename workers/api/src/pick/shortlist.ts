@@ -240,6 +240,10 @@ function selectForSlot(
     avoid: request.surprise ? [] : request.inputs.avoid,
     alreadyPlanned: request.alreadyPlanned,
     exclude: [...request.exclude, ...alreadyTaken],
+    // Dropped under surprise-me for the same reason `avoid` above it is:
+    // §6.4 calls it a "pure randomizer, NO INPUTS", and a cook-time ceiling
+    // is an input. The hard rules two lines up are not, and stay.
+    maxCookTime: request.surprise ? null : request.inputs.maxCookTime,
   }
 
   const eligible = eligibleCandidates(request.candidates, ctx)

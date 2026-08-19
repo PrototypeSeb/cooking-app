@@ -62,7 +62,7 @@ export function PhotoStrip({ slug, onHeroChanged }: { slug: string; onHeroChange
     <section className="flex flex-col gap-2">
       <div className="flex items-center justify-between">
         <h2 className="text-sm font-medium text-neutral-700">Photos</h2>
-        <label className="cursor-pointer text-sm font-medium text-accent-600 hover:underline">
+        <label className="cursor-pointer text-sm font-medium text-accent-800 hover:underline">
           {busy ? 'Working…' : 'Add photo'}
           <input
             type="file"
@@ -84,11 +84,11 @@ export function PhotoStrip({ slug, onHeroChanged }: { slug: string; onHeroChange
       {error && <p className="text-sm text-neutral-600">{error}</p>}
 
       {photos === null ? (
-        <button type="button" onClick={() => void refresh()} className="self-start text-sm text-neutral-500 hover:underline">
+        <button type="button" onClick={() => void refresh()} className="self-start text-sm text-neutral-700 hover:underline">
           Show photos
         </button>
       ) : photos.length === 0 ? (
-        <p className="text-sm text-neutral-400">No photos yet.</p>
+        <p className="text-sm text-neutral-600">No photos yet.</p>
       ) : (
         <div className="flex flex-wrap gap-2">
           {photos.map((photo) => (

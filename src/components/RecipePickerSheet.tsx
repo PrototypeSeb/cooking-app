@@ -72,7 +72,7 @@ export function RecipePickerSheet({ slot, onClose, onPicked }: { slot: Slot; onC
       >
         <div className="flex items-center justify-between border-b border-neutral-200 p-4">
           <h2 className="text-sm font-medium text-neutral-700">Add a recipe</h2>
-          <button type="button" onClick={handleDismiss} className="text-sm font-medium text-accent-600 hover:text-accent-700">
+          <button type="button" onClick={handleDismiss} className="text-sm font-medium text-accent-800 hover:text-accent-700">
             {addedIds.size > 0 ? `Done (${addedIds.size} added)` : 'Close'}
           </button>
         </div>
@@ -88,12 +88,12 @@ export function RecipePickerSheet({ slot, onClose, onPicked }: { slot: Slot; onC
         </div>
         <div className="flex-1 overflow-y-auto px-2 pb-4">
           {q.length === 0 && recent.length > 0 && (
-            <p className="px-2 pt-1 pb-2 text-xs font-medium text-neutral-400">Recently added</p>
+            <p className="px-2 pt-1 pb-2 text-xs font-medium text-neutral-600">Recently added</p>
           )}
           {q.length === 0 && recent.length === 0 && (
-            <p className="px-2 py-4 text-center text-sm text-neutral-400">Start typing to search.</p>
+            <p className="px-2 py-4 text-center text-sm text-neutral-600">Start typing to search.</p>
           )}
-          {q.length > 0 && results.length === 0 && <p className="px-2 py-4 text-center text-sm text-neutral-500">No matches.</p>}
+          {q.length > 0 && results.length === 0 && <p className="px-2 py-4 text-center text-sm text-neutral-700">No matches.</p>}
           {results.map((recipe) => {
             const added = addedIds.has(recipe.id)
             const busy = addingId === recipe.id
@@ -129,7 +129,7 @@ export function RecipePickerSheet({ slot, onClose, onPicked }: { slot: Slot; onC
                 <span
                   aria-hidden="true"
                   className={`flex h-5 w-5 shrink-0 items-center justify-center rounded border-2 ${
-                    added ? 'border-accent-600 bg-accent-600 text-white' : 'border-neutral-300 bg-neutral-0'
+                    added ? 'border-accent-600 bg-accent-700 text-white' : 'border-neutral-300 bg-neutral-0'
                   }`}
                 >
                   {added && (
@@ -142,8 +142,8 @@ export function RecipePickerSheet({ slot, onClose, onPicked }: { slot: Slot; onC
                   {recipe.heroImageKey && <img src={imageUrl(recipe.heroImageKey, 'thumb')} alt="" className="h-full w-full object-cover" />}
                 </div>
                 <span className="min-w-0 flex-1 truncate text-sm text-neutral-800">{recipe.title}</span>
-                {busy && <span className="shrink-0 text-xs text-neutral-400">Adding…</span>}
-                {added && !busy && <span className="shrink-0 text-xs font-medium text-accent-600">Added</span>}
+                {busy && <span className="shrink-0 text-xs text-neutral-600">Adding…</span>}
+                {added && !busy && <span className="shrink-0 text-xs font-medium text-accent-800">Added</span>}
               </div>
             )
           })}

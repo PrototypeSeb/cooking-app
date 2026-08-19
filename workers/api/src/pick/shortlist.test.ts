@@ -215,6 +215,46 @@ describe('surprise me (§6.4 — "pure randomizer, no inputs")', () => {
     )
     expect(result.cards.map((c) => c.candidate.recipeId)).toEqual([2])
   })
+
+  it('ignores a cook-time ceiling, which is an input like any other', () => {
+    // §6.4 calls surprise-me a "pure randomizer, NO INPUTS". `maxCookTime`
+    // is a preference the household expressed, so it goes with `avoid` and
+    // the cuisine list rather than with the dietary rules, which stay.
+    const candidates = [candidate({ recipeId: 1, cookTimeMinutes: 150 }), candidate({ recipeId: 2, cookTimeMinutes: 150 })]
+    const inputs = { ...DEFAULT_INPUTS, dinners: 2, lunches: 0, batchPrep: 0, maxCookTime: 30 }
+
+    // Ranked, the ceiling empties the board.
+    expect(buildShortlist(request({ candidates, inputs })).cards).toHaveLength(0)
+
+    // Surprised, the ceiling is not consulted at all.
+    expect(buildShortlist(request({ candidates, inputs, surprise: true })).cards).toHaveLength(2)
+  })
+})
+
+describe('cook-time ceiling (the Blend pick board\'s TIME chips)', () => {
+  it('drops candidates over the ceiling before any scoring runs', () => {
+    const candidates = [
+      candidate({ recipeId: 1, cookTimeMinutes: 25 }),
+      candidate({ recipeId: 2, cookTimeMinutes: 45 }),
+      candidate({ recipeId: 3, cookTimeMinutes: 150 }),
+    ]
+    const result = buildShortlist(
+      request({ candidates, inputs: { ...DEFAULT_INPUTS, dinners: 3, lunches: 0, batchPrep: 0, maxCookTime: 45 } }),
+    )
+    expect(result.cards.map((c) => c.candidate.recipeId).sort()).toEqual([1, 2])
+  })
+
+  it('reports a shortfall rather than quietly topping up with over-length recipes', () => {
+    // The honest failure mode: a ceiling that can't be filled says so, so
+    // the screen can tell the user to loosen a filter. Silently ignoring
+    // the ceiling to hit the requested count would be the bad version.
+    const candidates = [candidate({ recipeId: 1, cookTimeMinutes: 25 }), candidate({ recipeId: 2, cookTimeMinutes: 150 })]
+    const result = buildShortlist(
+      request({ candidates, inputs: { ...DEFAULT_INPUTS, dinners: 2, lunches: 0, batchPrep: 0, maxCookTime: 30 } }),
+    )
+    expect(result.cards).toHaveLength(1)
+    expect(result.shortfalls).toEqual([expect.objectContaining({ slot: 'dinner', requested: 2, filled: 1 })])
+  })
 })
 
 describe('cuisine cap (Change 1 — max dinners per cuisine)', () => {

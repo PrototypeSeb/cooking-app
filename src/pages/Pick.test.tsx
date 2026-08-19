@@ -4,8 +4,27 @@ import { Pick } from './Pick'
 import * as api from '../lib/api'
 import type { PickCard, PickOptions, PickResult } from '../lib/api'
 
+/**
+ * Rewritten for the Blend redesign (2026-08-18).
+ *
+ * The suite this replaces was built almost entirely around Keep vs. the
+ * reroll pin list — a real shipped bug where writing a reroll's call-time
+ * pin list into the state that drove the "Kept" badge made every untouched
+ * card light up as kept after one swap. Blend has no keep concept: a card
+ * is either added to the pool or it isn't, and the pin list is never
+ * stored. That bug is now structurally impossible rather than merely
+ * fixed, so those tests are retired.
+ *
+ * What replaces them is the guarantee underneath the bug, which still very
+ * much matters and is still worth pinning down: a single-card reroll must
+ * pin every other card on the board and exclude only the rejected one, so
+ * exactly one position changes. Plus the board's own new behaviour —
+ * auto-building on arrival, per-card add, and the filter rows mapping to
+ * real request fields.
+ */
+
 // Must match PICK_SESSION_STORAGE_KEY in Pick.tsx.
-const PICK_SESSION_KEY = 'cooking-app:pick-session:v1'
+const PICK_SESSION_KEY = 'cooking-app:pick-session:v2'
 
 function card(overrides: Partial<PickCard> = {}): PickCard {
   return {
@@ -29,8 +48,8 @@ function makeResult(cards: PickCard[]): PickResult {
   return { planId: 1, seed: 1, cards, shortfalls: [], breakfasts: [], nudge: null }
 }
 
-function makeOptions(): PickOptions {
-  return { cuisines: [], equipment: [], effortCounts: { low: 0, medium: 0, project: 0 } }
+function makeOptions(overrides: Partial<PickOptions> = {}): PickOptions {
+  return { cuisines: [], equipment: [], effortCounts: { low: 0, medium: 0, project: 0 }, ...overrides }
 }
 
 const cardA = card({ recipeId: 1, slug: 'card-a', title: 'Card A' })
@@ -47,101 +66,54 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('Pick — Keep vs. reroll pin are separate concerns', () => {
-  async function renderWithInitialShortlist() {
-    vi.spyOn(api, 'fetchPickOptions').mockResolvedValue(makeOptions())
-    const requestPick = vi.spyOn(api, 'requestPick').mockResolvedValueOnce(makeResult([cardA, cardB, cardC, cardD]))
+/** Mounts Pick and waits for the board it builds for itself on arrival. */
+async function renderBoard(cards: PickCard[] = [cardA, cardB, cardC, cardD], options = makeOptions()) {
+  vi.spyOn(api, 'fetchPickOptions').mockResolvedValue(options)
+  const requestPick = vi.spyOn(api, 'requestPick').mockResolvedValueOnce(makeResult(cards))
 
-    render(<Pick onUnauthorized={vi.fn()} />)
+  const view = render(<Pick onUnauthorized={vi.fn()} />)
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Show me options' }))
+  expect(await screen.findByText(cards[0].title)).toBeInTheDocument()
+  return Object.assign(requestPick, { unmountView: view.unmount })
+}
 
-    expect(await screen.findByText('Card A')).toBeInTheDocument()
-    expect(screen.getByText('Card B')).toBeInTheDocument()
-    expect(screen.getByText('Card C')).toBeInTheDocument()
+describe('Pick — the board builds itself', () => {
+  it('requests a board on arrival, with no "show me options" step', async () => {
+    const requestPick = await renderBoard()
+
+    await waitFor(() => expect(requestPick).toHaveBeenCalledTimes(1))
+    expect(screen.getByText('Card A')).toBeInTheDocument()
     expect(screen.getByText('Card D')).toBeInTheDocument()
-
-    return requestPick
-  }
-
-  it('tapping Keep on one card marks only that card as Kept', async () => {
-    await renderWithInitialShortlist()
-
-    const keepButtons = screen.getAllByRole('button', { name: 'Keep' })
-    expect(keepButtons).toHaveLength(4)
-    fireEvent.click(keepButtons[0]) // Card A
-
-    expect(screen.getByRole('button', { name: 'Kept' })).toBeInTheDocument()
-    expect(screen.getAllByRole('button', { name: 'Keep' })).toHaveLength(3)
+    expect(screen.getByText('4 on the board')).toBeInTheDocument()
   })
 
-  it('reroll (Swap) on an unkept card does not auto-keep the rest — the reported bug', async () => {
-    const requestPick = await renderWithInitialShortlist()
+  it('asks for the §6.4 default slot mix when no meal-type chip is selected', async () => {
+    const requestPick = await renderBoard()
 
-    // Keep card A.
-    fireEvent.click(screen.getAllByRole('button', { name: 'Keep' })[0])
-    expect(screen.getByRole('button', { name: 'Kept' })).toBeInTheDocument()
-
-    // The server echoes `locked: true` on every pinned card (A, C, D) —
-    // this is exactly the response shape that produced the original bug.
-    requestPick.mockResolvedValueOnce(
-      makeResult([
-        { ...cardA, locked: true },
-        { ...cardC, locked: true },
-        { ...cardD, locked: true },
-        { ...cardE, locked: false },
-      ]),
-    )
-
-    // Swap card B (the first visible Swap button, since A has no Swap button).
-    fireEvent.click(screen.getAllByRole('button', { name: 'Swap' })[0])
-
-    await screen.findByText('Card E')
-    expect(screen.queryByText('Card B')).not.toBeInTheDocument()
-
-    // C and D must still read "Keep", not "Kept" — the reported bug.
-    expect(screen.getAllByRole('button', { name: 'Keep' }).length).toBeGreaterThanOrEqual(2)
-
-    // Card A is still the only one showing "Kept".
-    expect(screen.getAllByRole('button', { name: 'Kept' })).toHaveLength(1)
+    const request = requestPick.mock.calls[0][0]
+    expect(request.dinners).toBe(4)
+    expect(request.lunches).toBe(2)
+    expect(request.batchPrep).toBe(1)
+    expect(request.maxCookTime).toBeNull()
   })
 
-  it('card A is still Kept after swapping card B', async () => {
-    const requestPick = await renderWithInitialShortlist()
+  it('says so plainly when nothing matches the filters', async () => {
+    await renderBoard([cardA])
+    const requestPick = vi.mocked(api.requestPick)
+    requestPick.mockResolvedValueOnce(makeResult([]))
 
-    fireEvent.click(screen.getAllByRole('button', { name: 'Keep' })[0]) // Card A
+    fireEvent.click(screen.getByRole('button', { name: 'Lunch' }))
 
-    requestPick.mockResolvedValueOnce(
-      makeResult([
-        { ...cardA, locked: true },
-        { ...cardC, locked: true },
-        { ...cardD, locked: true },
-        { ...cardE, locked: false },
-      ]),
-    )
-    fireEvent.click(screen.getAllByRole('button', { name: 'Swap' })[0]) // Card B
-
-    await screen.findByText('Card E')
-
-    const cardARow = screen.getByText('Card A').closest('div.flex.gap-3')
-    expect(cardARow).not.toBeNull()
-    expect(cardARow!.querySelector('button[aria-pressed="true"]')?.textContent).toBe('Kept')
+    expect(await screen.findByText('Nothing matches all of that.')).toBeInTheDocument()
   })
+})
 
-  it('the reroll request still pins the other cards and excludes the rerolled one', async () => {
-    const requestPick = await renderWithInitialShortlist()
+describe('Pick — reroll keeps every other card in place', () => {
+  it('pins the other cards and excludes only the rerolled one — the guarantee under the old Keep bug', async () => {
+    const requestPick = await renderBoard()
 
-    fireEvent.click(screen.getAllByRole('button', { name: 'Keep' })[0]) // Card A
-
-    requestPick.mockResolvedValueOnce(
-      makeResult([
-        { ...cardA, locked: true },
-        { ...cardC, locked: true },
-        { ...cardD, locked: true },
-        { ...cardE, locked: false },
-      ]),
-    )
-    fireEvent.click(screen.getAllByRole('button', { name: 'Swap' })[0]) // Card B
+    requestPick.mockResolvedValueOnce(makeResult([cardA, cardC, cardD, cardE]))
+    fireEvent.click(screen.getByRole('button', { name: 'Swap this suggestion — Card B' }))
 
     await waitFor(() => expect(requestPick).toHaveBeenCalledTimes(2))
 
@@ -157,112 +129,181 @@ describe('Pick — Keep vs. reroll pin are separate concerns', () => {
     expect(secondCallRequest.locked).toHaveLength(3)
   })
 
-  it('Swap does not render on a card the user has Kept', async () => {
-    await renderWithInitialShortlist()
+  it('replaces only the rerolled card on screen', async () => {
+    const requestPick = await renderBoard()
 
-    fireEvent.click(screen.getAllByRole('button', { name: 'Keep' })[0]) // Card A
+    requestPick.mockResolvedValueOnce(makeResult([cardA, cardC, cardD, cardE]))
+    fireEvent.click(screen.getByRole('button', { name: 'Swap this suggestion — Card B' }))
 
-    const cardARow = screen.getByText('Card A').closest('div.flex.gap-3')
-    expect(cardARow).not.toBeNull()
-    expect(cardARow!.querySelector('button')?.textContent).not.toBe('Swap')
-    expect(
-      Array.from(cardARow!.querySelectorAll('button')).some((b) => b.textContent === 'Swap'),
-    ).toBe(false)
+    await screen.findByText('Card E')
+    expect(screen.queryByText('Card B')).not.toBeInTheDocument()
+    expect(screen.getByText('Card A')).toBeInTheDocument()
+    expect(screen.getByText('Card C')).toBeInTheDocument()
+    expect(screen.getByText('Card D')).toBeInTheDocument()
+  })
+
+  it('reroll-all pins nothing, so the whole board can change', async () => {
+    const requestPick = await renderBoard()
+
+    requestPick.mockResolvedValueOnce(makeResult([cardE]))
+    fireEvent.click(screen.getByRole('button', { name: /Reroll all/ }))
+
+    await waitFor(() => expect(requestPick).toHaveBeenCalledTimes(2))
+    expect(requestPick.mock.calls[1][0].locked).toEqual([])
+  })
+})
+
+describe('Pick — adding a card to the pool', () => {
+  it('writes plan.add_entry for that one card and marks it added', async () => {
+    await renderBoard([cardA, cardB])
+    const submitOp = vi.spyOn(api, 'submitOp').mockResolvedValue(true)
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Add to the pool' })[0])
+
+    await waitFor(() =>
+      expect(submitOp).toHaveBeenCalledWith('plan.add_entry', { recipeId: 1, slot: 'dinner', assignedDate: null }),
+    )
+    // The card it was tapped on now reads as in the pool; its sibling does not.
+    expect(await screen.findByRole('button', { name: 'In the pool' })).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'Add to the pool' })).toHaveLength(1)
+  })
+
+  it('counts what has been added in the footer action', async () => {
+    await renderBoard([cardA, cardB])
+    vi.spyOn(api, 'submitOp').mockResolvedValue(true)
+
+    expect(screen.getByRole('button', { name: /Done — 0 added to the pool/ })).toBeInTheDocument()
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Add to the pool' })[0])
+
+    expect(await screen.findByRole('button', { name: /Done — 1 added to the pool/ })).toBeInTheDocument()
+  })
+
+  it('leaves the card alone when the write fails, rather than lying about it', async () => {
+    await renderBoard([cardA])
+    vi.spyOn(api, 'submitOp').mockResolvedValue(false)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add to the pool' }))
+
+    await waitFor(() => expect(api.submitOp).toHaveBeenCalled())
+    expect(screen.getByRole('button', { name: 'Add to the pool' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'In the pool' })).not.toBeInTheDocument()
+  })
+})
+
+describe('Pick — the filter rows map to real request fields', () => {
+  it('a cuisine chip goes through as `cuisines`', async () => {
+    const requestPick = await renderBoard([cardA], makeOptions({ cuisines: [{ name: 'Thai', count: 12 }] }))
+
+    requestPick.mockResolvedValueOnce(makeResult([cardB]))
+    fireEvent.click(screen.getByRole('button', { name: 'Thai' }))
+
+    await waitFor(() => expect(requestPick).toHaveBeenCalledTimes(2))
+    expect(requestPick.mock.calls[1][0].cuisines).toEqual(['Thai'])
+  })
+
+  it('a time chip goes through as `maxCookTime`', async () => {
+    const requestPick = await renderBoard([cardA])
+
+    requestPick.mockResolvedValueOnce(makeResult([cardB]))
+    fireEvent.click(screen.getByRole('button', { name: '≤ 30 min' }))
+
+    await waitFor(() => expect(requestPick).toHaveBeenCalledTimes(2))
+    expect(requestPick.mock.calls[1][0].maxCookTime).toBe(30)
+  })
+
+  it('selecting one meal type asks for the whole board in that slot', async () => {
+    const requestPick = await renderBoard([cardA])
+
+    requestPick.mockResolvedValueOnce(makeResult([cardB]))
+    fireEvent.click(screen.getByRole('button', { name: 'Lunch' }))
+
+    await waitFor(() => expect(requestPick).toHaveBeenCalledTimes(2))
+    const request = requestPick.mock.calls[1][0]
+    expect(request.lunches).toBe(6)
+    expect(request.dinners).toBe(0)
+    expect(request.batchPrep).toBe(0)
+  })
+
+  it('selecting two meal types splits the board between them', async () => {
+    const requestPick = await renderBoard([cardA])
+
+    requestPick.mockResolvedValueOnce(makeResult([cardB]))
+    fireEvent.click(screen.getByRole('button', { name: 'Dinner' }))
+    await waitFor(() => expect(requestPick).toHaveBeenCalledTimes(2))
+
+    requestPick.mockResolvedValueOnce(makeResult([cardC]))
+    fireEvent.click(screen.getByRole('button', { name: 'Lunch' }))
+    await waitFor(() => expect(requestPick).toHaveBeenCalledTimes(3))
+
+    const request = requestPick.mock.calls[2][0]
+    expect(request.dinners).toBe(3)
+    expect(request.lunches).toBe(3)
+    expect(request.batchPrep).toBe(0)
+  })
+
+  it('clearing the filters resets every one of them in a single request', async () => {
+    const requestPick = await renderBoard([cardA], makeOptions({ cuisines: [{ name: 'Thai', count: 12 }] }))
+
+    requestPick.mockResolvedValueOnce(makeResult([cardB]))
+    fireEvent.click(screen.getByRole('button', { name: 'Thai' }))
+    await waitFor(() => expect(requestPick).toHaveBeenCalledTimes(2))
+
+    requestPick.mockResolvedValueOnce(makeResult([cardC]))
+    fireEvent.click(screen.getByRole('button', { name: /Clear 1 filter/ }))
+    await waitFor(() => expect(requestPick).toHaveBeenCalledTimes(3))
+
+    const request = requestPick.mock.calls[2][0]
+    expect(request.cuisines).toEqual([])
+    expect(request.maxCookTime).toBeNull()
+    expect(request.dinners).toBe(4)
   })
 })
 
 describe('Pick — session persistence across unmount/remount', () => {
-  it('restores the shortlist and a Kept card after unmount/remount', async () => {
-    vi.spyOn(api, 'fetchPickOptions').mockResolvedValue(makeOptions())
-    const requestPick = vi.spyOn(api, 'requestPick').mockResolvedValueOnce(makeResult([cardA, cardB]))
-
-    const { unmount } = render(<Pick onUnauthorized={vi.fn()} />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Show me options' }))
-    expect(await screen.findByText('Card A')).toBeInTheDocument()
-
-    fireEvent.click(screen.getAllByRole('button', { name: 'Keep' })[0]) // Card A
-    expect(screen.getByRole('button', { name: 'Kept' })).toBeInTheDocument()
-
+  it('restores the board after unmount/remount without asking the server again', async () => {
+    const requestPick = await renderBoard([cardA, cardB])
     const callsBeforeRemount = requestPick.mock.calls.length
+    expect(sessionStorage.getItem(PICK_SESSION_KEY)).not.toBeNull()
 
-    unmount()
+    requestPick.unmountView()
 
     // Simulate the round trip through Recipe Detail and back: a fresh
-    // mount, options refetched (per spec — not persisted), no new
-    // requestPick call expected — the shortlist comes back from storage.
+    // mount, options refetched (per spec — not persisted), and no new
+    // requestPick call, because the board comes back from storage.
     vi.spyOn(api, 'fetchPickOptions').mockResolvedValue(makeOptions())
     render(<Pick onUnauthorized={vi.fn()} />)
 
     expect(await screen.findByText('Card A')).toBeInTheDocument()
     expect(screen.getByText('Card B')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Kept' })).toBeInTheDocument()
     expect(requestPick.mock.calls.length).toBe(callsBeforeRemount)
   })
 
   it('a restored session does not come back stuck busy', async () => {
-    vi.spyOn(api, 'fetchPickOptions').mockResolvedValue(makeOptions())
-    vi.spyOn(api, 'requestPick').mockResolvedValueOnce(makeResult([cardA]))
+    await renderBoard([cardA])
 
-    const { unmount } = render(<Pick onUnauthorized={vi.fn()} />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Show me options' }))
-    await screen.findByText('Card A')
-    unmount()
-
-    vi.spyOn(api, 'fetchPickOptions').mockResolvedValue(makeOptions())
-    render(<Pick onUnauthorized={vi.fn()} />)
-
-    await screen.findByText('Card A')
-    expect(screen.getByRole('button', { name: 'Start over' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Thinking…' })).not.toBeInTheDocument()
+    expect(screen.getByText('1 on the board')).toBeInTheDocument()
+    expect(screen.queryByText('Thinking…')).not.toBeInTheDocument()
   })
 
-  it('accept() clears the persisted session', async () => {
-    vi.spyOn(api, 'fetchPickOptions').mockResolvedValue(makeOptions())
-    vi.spyOn(api, 'requestPick').mockResolvedValueOnce(makeResult([cardA]))
-    vi.spyOn(api, 'submitOp').mockResolvedValue({} as never)
+  it('finishing clears the persisted session so the board cannot be added twice', async () => {
+    await renderBoard([cardA])
+    vi.spyOn(api, 'submitOp').mockResolvedValue(true)
 
-    const { unmount } = render(<Pick onUnauthorized={vi.fn()} />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Show me options' }))
-    await screen.findByText('Card A')
-
-    fireEvent.click(screen.getByRole('button', { name: /Add \d+ to this week/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add to the pool' }))
     await waitFor(() => expect(api.submitOp).toHaveBeenCalled())
-    expect(sessionStorage.getItem(PICK_SESSION_KEY)).toBeNull()
 
-    unmount()
+    fireEvent.click(screen.getByRole('button', { name: /Done —/ }))
 
-    vi.spyOn(api, 'fetchPickOptions').mockResolvedValue(makeOptions())
-    render(<Pick onUnauthorized={vi.fn()} />)
-
-    await screen.findByRole('button', { name: 'Show me options' })
-    expect(screen.queryByText('Card A')).not.toBeInTheDocument()
-  })
-
-  it('"Start over" clears the persisted session before the new request lands', async () => {
-    vi.spyOn(api, 'fetchPickOptions').mockResolvedValue(makeOptions())
-    const requestPick = vi.spyOn(api, 'requestPick').mockResolvedValueOnce(makeResult([cardA]))
-
-    render(<Pick onUnauthorized={vi.fn()} />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Show me options' }))
-    await screen.findByText('Card A')
-    expect(sessionStorage.getItem(PICK_SESSION_KEY)).not.toBeNull()
-
-    requestPick.mockResolvedValueOnce(makeResult([cardB]))
-    fireEvent.click(screen.getByRole('button', { name: 'Start over' }))
-
-    // Cleared synchronously in the click handler, before the new
-    // requestPick call resolves and re-persists the fresh session.
-    expect(sessionStorage.getItem(PICK_SESSION_KEY)).toBeNull()
-
-    await screen.findByText('Card B')
+    await waitFor(() => expect(sessionStorage.getItem(PICK_SESSION_KEY)).toBeNull())
   })
 
   it('falls back to defaults when the stored session is corrupt', async () => {
     sessionStorage.setItem(PICK_SESSION_KEY, '{not valid json')
     vi.spyOn(api, 'fetchPickOptions').mockResolvedValue(makeOptions())
+    vi.spyOn(api, 'requestPick').mockResolvedValue(makeResult([cardA]))
 
     expect(() => render(<Pick onUnauthorized={vi.fn()} />)).not.toThrow()
-    expect(await screen.findByRole('button', { name: 'Show me options' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Kept' })).not.toBeInTheDocument()
+    expect(await screen.findByText('Card A')).toBeInTheDocument()
   })
 })

@@ -7,6 +7,7 @@ import { PendingChangesIndicator } from './components/PendingChangesIndicator'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { Home } from './pages/Home'
 import { RouterProvider, useRoute } from './router'
+import { useGroceryNeededCount } from './lib/useGroceryCount'
 
 // Phase 5 hardening: `Home` is the default landing route and stays eager
 // (there's no meaningful "later" to defer it to — it's what every cold
@@ -70,6 +71,11 @@ function AppRoutes({ onUnauthorized }: { onUnauthorized: () => void }) {
 
 function AppShell({ onUnauthorized }: { onUnauthorized: () => void }) {
   const route = useRoute()
+  // Lives in the shell rather than inside TabBar so the badge doesn't
+  // remount (and refetch) on every navigation — the tab bar is the one
+  // element that survives every route change, and this is the one number
+  // that should be true on all of them.
+  const groceryCount = useGroceryNeededCount()
   // Keyed so switching screens always mounts a fresh boundary — a crash on
   // one screen shouldn't follow you to the next, and shouldn't take the
   // chrome (InstallBanner/indicator/TabBar) down with it either, which is
@@ -91,7 +97,7 @@ function AppShell({ onUnauthorized }: { onUnauthorized: () => void }) {
         </Suspense>
       </ErrorBoundary>
       <PendingChangesIndicator />
-      <TabBar current={route.name} />
+      <TabBar current={route.name} groceryCount={groceryCount} />
     </>
   )
 }

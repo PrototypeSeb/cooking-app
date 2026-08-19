@@ -71,6 +71,19 @@ self.addEventListener('activate', (event) => {
 
 const THUMBS_CACHE = 'thumbs-v1'
 const THUMB_PATH = /^\/images\/[^/]+\/thumb$/
+
+/*
+ * NOTE for anyone looking for font handling here: there isn't any, on
+ * purpose. Blend's two faces were briefly loaded from Google Fonts, which
+ * forced a bespoke fourth job in this file (a cache-first handler for the
+ * two Google origins) because cross-origin assets are invisible to
+ * `self.__WB_MANIFEST`. They are now self-hosted from `public/fonts/`, so
+ * they are ordinary build assets: `precacheAndRoute` above already covers
+ * them, correctly, on the very first offline launch. Don't reintroduce a
+ * font-specific route — if fonts are ever missing offline, the bug is in
+ * vite.config.ts's `globPatterns` (which must keep listing `woff2`), not
+ * here.
+ */
 // Real-device finding (see docs/PROGRESS.md's Phase 2B addenda): a bare
 // `fetch()` here can hang far longer than a plain "offline" should, tying
 // up the browser's per-origin connection pool and slowing down every other
@@ -84,7 +97,9 @@ const NETWORK_TIMEOUT_MS = 4000
 
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url)
-  if (event.request.method !== 'GET' || !THUMB_PATH.test(url.pathname)) return
+  if (event.request.method !== 'GET') return
+
+  if (!THUMB_PATH.test(url.pathname)) return
 
   event.respondWith(
     (async () => {

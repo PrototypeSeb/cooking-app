@@ -3,8 +3,31 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#1a1a1a" />
+    <!-- Blend's ground color, so the installed PWA's chrome matches the app
+         instead of the near-black this carried from Phase 0. -->
+    <meta name="theme-color" content="#f3f2f2" />
     <link rel="manifest" href="/manifest.json" />
+    <!--
+      Blend's two faces are self-hosted from /fonts — the @font-face rules
+      live in src/index.css, which explains why (short version: §8.4 makes
+      offline P0, and a cross-origin font is the one asset the precache
+      manifest can't see).
+
+      These two preloads are the `latin` subsets only. Both are certain to
+      be needed on every screen — Figtree is the body face and Caprasimo
+      renders every heading — so preloading them costs nothing and skips a
+      round trip: without it the browser can't discover a font until it has
+      downloaded and parsed the CSS that references it. The `latin-ext`
+      subsets are deliberately NOT preloaded; `unicode-range` means most
+      loads never need them, and preloading an unused font is a wasted
+      request plus a console warning.
+
+      `crossorigin` is required even for same-origin font preloads — fonts
+      are always fetched in CORS mode, and a preload whose mode doesn't
+      match the real request is simply downloaded twice.
+    -->
+    <link rel="preload" as="font" type="font/woff2" href="/fonts/figtree-latin.woff2" crossorigin />
+    <link rel="preload" as="font" type="font/woff2" href="/fonts/caprasimo-latin.woff2" crossorigin />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
     <meta name="apple-mobile-web-app-capable" content="yes" />

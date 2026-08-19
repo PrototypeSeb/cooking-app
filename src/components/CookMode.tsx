@@ -300,15 +300,15 @@ export function CookMode({
           <p className="truncate text-xs font-medium tracking-wide text-neutral-600 uppercase">{title}</p>
           <p className="text-sm font-medium text-neutral-600 tabular-nums">
             Step {clampedIndex + 1} of {steps.length}
-            {meta && <span className="text-neutral-400"> · {meta}</span>}
+            {meta && <span className="text-neutral-600"> · {meta}</span>}
           </p>
-          {step.station && <p className="text-[11px] font-medium tracking-wide text-neutral-400 uppercase">{step.station}</p>}
+          {step.station && <p className="text-[11px] font-medium tracking-wide text-neutral-600 uppercase">{step.station}</p>}
         </div>
         <button
           type="button"
           onClick={onClose}
           aria-label="Close Cook Mode"
-          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-2xl text-neutral-400 hover:bg-neutral-100 hover:text-neutral-600"
+          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-2xl text-neutral-600 hover:bg-neutral-100 hover:text-neutral-600"
         >
           ✕
         </button>
@@ -335,7 +335,7 @@ export function CookMode({
                 </span>
                 <div aria-hidden="true" className="flex items-center gap-1.5">
                   {chunks.map((_, i) => (
-                    <span key={i} className={`h-1.5 w-1.5 rounded-full ${i === chunkIndex ? 'bg-accent-600' : 'bg-neutral-300'}`} />
+                    <span key={i} className={`h-1.5 w-1.5 rounded-full ${i === chunkIndex ? 'bg-accent-700' : 'bg-neutral-300'}`} />
                   ))}
                 </div>
               </>
@@ -359,7 +359,7 @@ export function CookMode({
         <button
           type="button"
           onClick={goNext}
-          className="flex-1 rounded-xl bg-accent-600 py-4 text-lg font-medium text-white hover:bg-accent-700"
+          className="flex-1 rounded-xl bg-accent-700 py-4 text-lg font-medium text-white hover:bg-accent-800"
         >
           {isLastScreen ? 'Done' : 'Next'}
         </button>
