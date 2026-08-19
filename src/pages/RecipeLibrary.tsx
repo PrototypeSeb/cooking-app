@@ -48,8 +48,100 @@ const FILTERS_STORAGE_KEY = 'cooking-app:recipe-filters'
 const SORT_STORAGE_KEY = 'cooking-app:recipe-sort'
 const VIEW_STORAGE_KEY = 'cooking-app:recipe-view'
 const SORT_OPTIONS: SortOption[] = ['recent', 'leastCooked', 'mostCooked', 'az']
+const GROUP_STORAGE_KEY = 'cooking-app:recipe-group'
+
+/**
+ * The three ways the library can be bucketed, plus off. Cuisine is the
+ * default the canvas ships because it's how this household actually talks
+ * about food ("something Thai"); meal type and cook time are the other two
+ * questions worth asking of 232 recipes.
+ */
+const GROUP_MODES = [
+  { key: 'cuisine', label: 'Cuisine' },
+  { key: 'type', label: 'Meal Type' },
+  { key: 'time', label: 'Cook Time' },
+] as const
+type GroupMode = (typeof GROUP_MODES)[number]['key']
+
+/** Cook-time buckets. Chosen to line up with §9.3's four migrated
+ * cook-time values ({25, 45, 90, 150, null}) rather than round numbers
+ * that would leave a bucket permanently empty. */
+const TIME_BUCKETS = ['20 minutes or less', '21–45 minutes', '46–90 minutes', 'Over 90 minutes'] as const
+const UNKNOWN_TIME_BUCKET = 'Time unknown'
+
+/** Meal types in menu order rather than alphabetical — a library grouped
+ * by meal type should read breakfast-to-batch-prep, not alphabetically. */
+const MEAL_TYPE_ORDER = ['Breakfast', 'Lunch', 'Dinner', 'Side', 'Batch prep', 'Component']
+
+function timeBucket(minutes: number | null): string {
+  if (minutes === null) return UNKNOWN_TIME_BUCKET
+  if (minutes <= 20) return TIME_BUCKETS[0]
+  if (minutes <= 45) return TIME_BUCKETS[1]
+  if (minutes <= 90) return TIME_BUCKETS[2]
+  return TIME_BUCKETS[3]
+}
+
+function bucketFor(recipe: RecipeSummary, mode: GroupMode): string {
+  if (mode === 'cuisine') return recipe.cuisine ?? 'Other'
+  if (mode === 'type') return recipe.mealType ?? 'Other'
+  return timeBucket(recipe.cookTimeMinutes)
+}
+
+/** Bucket order per mode: time and meal type have a natural sequence and
+ * must not be alphabetised; cuisine has none, so it sorts A–Z. "Other" and
+ * "Time unknown" always sort last — they're the residue, not a category. */
+function orderBuckets(names: string[], mode: GroupMode): string[] {
+  const residue = (n: string) => n === 'Other' || n === UNKNOWN_TIME_BUCKET
+  const known = names.filter((n) => !residue(n))
+  const rest = names.filter(residue)
+  if (mode === 'time') known.sort((a, b) => TIME_BUCKETS.indexOf(a as never) - TIME_BUCKETS.indexOf(b as never))
+  else if (mode === 'type')
+    known.sort((a, b) => {
+      const ai = MEAL_TYPE_ORDER.indexOf(a)
+      const bi = MEAL_TYPE_ORDER.indexOf(b)
+      return (ai === -1 ? MEAL_TYPE_ORDER.length : ai) - (bi === -1 ? MEAL_TYPE_ORDER.length : bi) || a.localeCompare(b)
+    })
+  else known.sort((a, b) => a.localeCompare(b))
+  return [...known, ...rest]
+}
+
+/** Deterministic dot color per bucket — the same rotation the grocery
+ * sections use, so a colored disc next to a heading means the same kind of
+ * thing everywhere in the app. */
+const GROUP_DOTS = ['#7a8a5e', '#c67139', '#6f6b6b', '#8fa073', '#8c491a']
 
 const FOCUS_RING = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-400 focus-visible:ring-offset-2'
+
+/** The grid/list body, shared by the ungrouped library and each group's
+ * contents so the two can never drift apart — a group rendering a
+ * different card than the flat list would be the kind of inconsistency
+ * nobody notices until it looks broken. */
+function RecipeResults({
+  recipes,
+  viewMode,
+  onAdded,
+}: {
+  recipes: RecipeSummary[]
+  viewMode: ViewMode
+  onAdded: (message: string) => void
+}) {
+  if (viewMode === 'list') {
+    return (
+      <ul className="flex flex-col gap-2">
+        {recipes.map((recipe) => (
+          <RecipeListRow key={recipe.id} recipe={recipe} onAdded={onAdded} />
+        ))}
+      </ul>
+    )
+  }
+  return (
+    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+      {recipes.map((recipe) => (
+        <RecipeCard key={recipe.id} recipe={recipe} onAdded={onAdded} />
+      ))}
+    </div>
+  )
+}
 
 type ViewMode = 'grid' | 'list'
 
@@ -75,6 +167,15 @@ function loadStoredViewMode(): ViewMode {
   return raw === 'list' ? 'list' : 'grid'
 }
 
+/** Null means ungrouped — a real, chooseable state, so it has to survive
+ * a tab switch like the other three preferences. 'cuisine' is the default
+ * on a first visit. */
+function loadStoredGroup(): GroupMode | null {
+  const raw = sessionStorage.getItem(GROUP_STORAGE_KEY)
+  if (raw === 'none') return null
+  return GROUP_MODES.some((m) => m.key === raw) ? (raw as GroupMode) : 'cuisine'
+}
+
 /**
  * §6.2 the recipe library, restyled for Blend (2026-08-18). The controls
  * are unchanged in behaviour — search, a filter sheet, a native sort
@@ -95,6 +196,8 @@ export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }
   const [filters, setFilters] = useState<RecipeFilters>(loadStoredFilters)
   const [sortBy, setSortBy] = useState<SortOption>(loadStoredSort)
   const [viewMode, setViewMode] = useState<ViewMode>(loadStoredViewMode)
+  const [groupBy, setGroupBy] = useState<GroupMode | null>(loadStoredGroup)
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({})
   const [sheetOpen, setSheetOpen] = useState(false)
   const { message, flash } = useToast()
 
@@ -140,6 +243,14 @@ export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }
     }
   }, [viewMode])
 
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(GROUP_STORAGE_KEY, groupBy ?? 'none')
+    } catch {
+      // Same tradeoff as above.
+    }
+  }, [groupBy])
+
   // §8.4a: this read has no cache to fail fast into (fetchRecipes now waits
   // up to SLOW_READ_TIMEOUT_MS, 12s, rather than the old 4s), so a slow-but-
   // working connection can leave the skeleton up for a while. Past the point
@@ -167,6 +278,31 @@ export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }
 
   const results = useMemo(() => (recipes ? filterAndSort(recipes, filters, sortBy) : []), [recipes, filters, sortBy])
   const activeFilters = countActiveFilters(filters)
+
+  /** Groups are derived from the ALREADY filtered-and-sorted results, so
+   * grouping never reorders within a bucket and never resurrects a recipe
+   * the filters excluded — it only decides where the section breaks fall. */
+  const groups = useMemo(() => {
+    if (groupBy === null) return []
+    const byBucket = new Map<string, RecipeSummary[]>()
+    for (const recipe of results) {
+      const key = bucketFor(recipe, groupBy)
+      if (!byBucket.has(key)) byBucket.set(key, [])
+      byBucket.get(key)!.push(recipe)
+    }
+    return orderBuckets([...byBucket.keys()], groupBy).map((name, i) => ({
+      name,
+      items: byBucket.get(name)!,
+      dot: GROUP_DOTS[i % GROUP_DOTS.length],
+    }))
+  }, [results, groupBy])
+
+  /** First group open, the rest closed, until the user says otherwise —
+   * an all-closed library looks empty, and an all-open one is the
+   * ungrouped list with extra headings in it. */
+  const isGroupOpen = (name: string, index: number) => openGroups[name] ?? index === 0
+  const toggleGroup = (name: string, index: number) =>
+    setOpenGroups((prev) => ({ ...prev, [name]: !(prev[name] ?? index === 0) }))
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-3.5 px-3.5 pt-1.5 pb-28 sm:px-6">
@@ -212,9 +348,6 @@ export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }
         <div className="flex items-end justify-between gap-2.5">
           <div className="min-w-0">
             <h1 className="text-[27px] leading-[1.05]">Recipes</h1>
-            <p className="mt-1 text-[13px] font-semibold text-neutral-700">
-              {recipes === null ? 'Loading your library…' : `${recipes.length} dishes you two actually cook`}
-            </p>
           </div>
           <button
             type="button"
@@ -319,6 +452,44 @@ export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }
           </button>
         </div>
 
+        {/* Grouping chips + a live "shown" count.
+            The count replaces the old "232 dishes you two actually cook"
+            subtitle, which stated a constant while the thing a user
+            actually wants to know — how much survived the filters they
+            just set — was nowhere on screen. It sits in a sage disc rather
+            than a text line because it changes as you type and needs to be
+            findable in peripheral vision. */}
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+            {GROUP_MODES.map((m) => (
+              <button
+                key={m.key}
+                type="button"
+                aria-pressed={groupBy === m.key}
+                // Tapping the active chip ungroups — the chips are a
+                // three-way choice plus off, not a mandatory mode.
+                onClick={() => setGroupBy(groupBy === m.key ? null : m.key)}
+                className={`inline-flex min-h-11 items-center rounded-full px-3.5 text-[12.5px] font-bold ${
+                  groupBy === m.key ? 'bg-sage-700 text-white' : 'bg-neutral-0 text-neutral-700 shadow-sm shadow-neutral-900/8'
+                } ${FOCUS_RING}`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+          <span
+            aria-label={`${results.length} recipes shown`}
+            className="flex h-[42px] w-[42px] shrink-0 flex-col items-center justify-center rounded-full bg-sage-700 text-white"
+          >
+            <span aria-hidden className="font-display text-[15px] leading-none font-semibold">
+              {results.length}
+            </span>
+            <span aria-hidden className="mt-0.5 text-[7.5px] leading-none font-extrabold tracking-[0.08em]">
+              SHOWN
+            </span>
+          </span>
+        </div>
+
         <p className="px-1 text-[11px] font-extrabold tracking-[0.08em] text-neutral-600">
           SORTED BY {SORT_LABELS[sortBy].toUpperCase()}
         </p>
@@ -375,21 +546,41 @@ export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }
         </div>
       )}
 
-      {results.length > 0 && viewMode === 'grid' && (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
-          {results.map((recipe) => (
-            <RecipeCard key={recipe.id} recipe={recipe} onAdded={flash} />
-          ))}
-        </div>
-      )}
+      {results.length > 0 && groupBy === null && <RecipeResults recipes={results} viewMode={viewMode} onAdded={flash} />}
 
-      {results.length > 0 && viewMode === 'list' && (
-        <ul className="flex flex-col gap-2">
-          {results.map((recipe) => (
-            <RecipeListRow key={recipe.id} recipe={recipe} onAdded={flash} />
-          ))}
-        </ul>
-      )}
+      {results.length > 0 &&
+        groupBy !== null &&
+        groups.map((group, i) => {
+          const open = isGroupOpen(group.name, i)
+          return (
+            <section key={group.name} className="flex flex-col overflow-hidden rounded-[30px] bg-neutral-0 shadow-sm shadow-neutral-900/8">
+              <button
+                type="button"
+                onClick={() => toggleGroup(group.name, i)}
+                aria-expanded={open}
+                className="flex items-center justify-between gap-2.5 px-4 py-4 text-left"
+              >
+                <span className="flex min-w-0 items-center gap-2.5">
+                  <span aria-hidden className="h-[13px] w-[13px] shrink-0 rounded-full" style={{ background: group.dot }} />
+                  <h2 className="text-[18px]">{group.name}</h2>
+                </span>
+                <span className="flex shrink-0 items-center gap-2.5">
+                  <span className="text-[11.5px] font-bold text-neutral-600">
+                    {group.items.length} {group.items.length === 1 ? 'recipe' : 'recipes'}
+                  </span>
+                  <span aria-hidden className="text-[17px] text-neutral-700">
+                    {open ? '−' : '+'}
+                  </span>
+                </span>
+              </button>
+              {open && (
+                <div className="px-3 pb-3.5">
+                  <RecipeResults recipes={group.items} viewMode={viewMode} onAdded={flash} />
+                </div>
+              )}
+            </section>
+          )
+        })}
 
       <FilterSheet
         open={sheetOpen}

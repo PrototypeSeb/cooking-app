@@ -78,21 +78,10 @@ describe('Plan — the pool, grouped by meal type', () => {
 
     render(<Plan onUnauthorized={vi.fn()} />)
 
-    // Two separate elements say a version of this — the header summary and
-    // the empty-state block — so each is asserted on its own distinctive
-    // wording rather than a regex that matches both.
-    expect(await screen.findByText(/"Add more" below walks you through/)).toBeInTheDocument()
-    expect(screen.getByText('Nothing in the pool yet')).toBeInTheDocument() // the summary line
-  })
-
-  it('summarises the pool size in the header', async () => {
-    vi.spyOn(api, 'fetchPlan').mockResolvedValue(
-      makePlan([entry({ id: 1 }), entry({ id: 2, recipeTitle: 'Second' }), entry({ id: 3, recipeTitle: 'Third' })]),
-    )
-
-    render(<Plan onUnauthorized={vi.fn()} />)
-
-    expect(await screen.findByText('3 meals ready to cook · cook them in any order')).toBeInTheDocument()
+    expect(await screen.findByText(/"Add more" above walks you through/)).toBeInTheDocument()
+    // The two actions live above the sections, so they're reachable even
+    // with nothing in the pool — that's the whole point of moving them.
+    expect(screen.getByRole('button', { name: /Add more/ })).toBeInTheDocument()
   })
 
   it('shows a load error with no plan data, and Reload recovers once the fetch succeeds', async () => {
@@ -181,16 +170,3 @@ describe('Plan — the cooked toggle', () => {
   })
 })
 
-describe('Plan — adding more', () => {
-  it('opens the recipe picker for the chosen slot', async () => {
-    vi.spyOn(api, 'fetchPlan').mockResolvedValue(makePlan([]))
-    vi.spyOn(api, 'fetchRecipes').mockResolvedValue([])
-
-    render(<Plan onUnauthorized={vi.fn()} />)
-    await waitFor(() => expect(screen.getByRole('heading', { name: "This week's pool" })).toBeInTheDocument())
-
-    fireEvent.click(screen.getByRole('button', { name: 'Lunch' }))
-
-    expect(await screen.findByText('Add a recipe')).toBeInTheDocument()
-  })
-})

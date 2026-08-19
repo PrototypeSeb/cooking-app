@@ -248,6 +248,31 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
     }
   }
+  // Recipe detail, matched AFTER the exact routes above so `/api/recipes`
+  // (the library list) still wins. `warmPlanRelatedCache` fetches one of
+  // these per planned entry in the background and writes the result into
+  // an IndexedDB store keyed on `slug` — so a stub returning `{}` here
+  // produces a stream of DataErrors rather than nothing at all. It has to
+  // be a real, slug-bearing shape.
+  const detailMatch = url.match(/\/api\/recipes\/([^/?]+)$/)
+  if (detailMatch) {
+    const slug = decodeURIComponent(detailMatch[1])
+    const base = RECIPES.find((r) => r.slug === slug) ?? RECIPES[0]
+    return new Response(
+      JSON.stringify({
+        ...recipeSummary(base, 0),
+        slug,
+        notes: null,
+        sourceCitation: null,
+        sourceUrl: null,
+        ingredients: [],
+        steps: [],
+        components: [],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    )
+  }
+
   if (url.includes('/api/')) return new Response(JSON.stringify({}), { status: 200, headers: { 'Content-Type': 'application/json' } })
   return originalFetch(input as RequestInfo, init)
 }

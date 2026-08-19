@@ -8,6 +8,9 @@ import { ErrorBoundary } from './components/ErrorBoundary'
 import { Home } from './pages/Home'
 import { RouterProvider, useRoute } from './router'
 import { useGroceryNeededCount } from './lib/useGroceryCount'
+import { PlusMenu } from './components/PlusMenu'
+import { QuickAdd, type QuickAddMode } from './components/QuickAdd'
+import { Toast, useToast } from './components/Toast'
 
 // Phase 5 hardening: `Home` is the default landing route and stays eager
 // (there's no meaningful "later" to defer it to — it's what every cold
@@ -76,6 +79,16 @@ function AppShell({ onUnauthorized }: { onUnauthorized: () => void }) {
   // element that survives every route change, and this is the one number
   // that should be true on all of them.
   const groceryCount = useGroceryNeededCount()
+  // The + button and the two sheets it can open live here for the same
+  // reason: they're reachable from every screen, so they can't belong to
+  // any one of them. `grocery.add_manual` and `pantry.set_status` both
+  // write through the offline queue, and the grocery one patches the cache
+  // optimistically (lib/offline/optimistic.ts) — so whichever screen is
+  // mounted underneath updates itself via its cache subscription, with no
+  // callback plumbing from here down.
+  const [plusOpen, setPlusOpen] = useState(false)
+  const [sheetMode, setSheetMode] = useState<QuickAddMode | null>(null)
+  const { message, flash } = useToast()
   // Keyed so switching screens always mounts a fresh boundary — a crash on
   // one screen shouldn't follow you to the next, and shouldn't take the
   // chrome (InstallBanner/indicator/TabBar) down with it either, which is
@@ -97,7 +110,32 @@ function AppShell({ onUnauthorized }: { onUnauthorized: () => void }) {
         </Suspense>
       </ErrorBoundary>
       <PendingChangesIndicator />
-      <TabBar current={route.name} groceryCount={groceryCount} />
+      <TabBar current={route.name} groceryCount={groceryCount} onPlus={() => setPlusOpen(true)} />
+
+      {plusOpen && (
+        <PlusMenu
+          onClose={() => setPlusOpen(false)}
+          onQuickAdd={() => {
+            setPlusOpen(false)
+            setSheetMode('add')
+          }}
+          onMarkOut={() => {
+            setPlusOpen(false)
+            setSheetMode('out')
+          }}
+        />
+      )}
+      {sheetMode && (
+        <QuickAdd
+          mode={sheetMode}
+          onClose={() => setSheetMode(null)}
+          onAdded={(message) => {
+            setSheetMode(null)
+            flash(message)
+          }}
+        />
+      )}
+      <Toast message={message} />
     </>
   )
 }

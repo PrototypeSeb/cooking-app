@@ -13,8 +13,8 @@ import {
   type PickSlot,
 } from '../lib/api'
 import { IngredientMultiSelect } from '../components/IngredientMultiSelect'
-import { IconArrowLeft, IconCheck, IconRefresh } from '../components/BlendIcons'
-import { RecipeTile } from '../components/RecipePlaceholderArt'
+import { IconArrowLeft, IconCheck, IconGrid, IconPlus, IconRefresh, IconRows } from '../components/BlendIcons'
+import { RecipeBlob, RecipeTile } from '../components/RecipePlaceholderArt'
 import { Toast, useToast } from '../components/Toast'
 import { Link, navigate } from '../router'
 
@@ -239,14 +239,70 @@ function SuggestionCard({
           {added ? (
             <>
               <IconCheck size={14} strokeWidth={3.2} />
-              In the pool
+              In the plan
             </>
           ) : (
-            'Add to the pool'
+            'Add to plan'
           )}
         </button>
       </div>
     </div>
+  )
+}
+
+/**
+ * The same suggestion as a dense row. Both controls stay 44px and keep
+ * their labels in `aria-label` — at this width there is no room for the
+ * "why" line the card carries, so the row is deliberately the scanning
+ * view and the card the deciding one.
+ */
+function SuggestionRow({
+  card,
+  added,
+  busy,
+  onAdd,
+  onReroll,
+}: {
+  card: PickCard
+  added: boolean
+  busy: boolean
+  onAdd: () => void
+  onReroll: () => void
+}) {
+  const meta = [card.cuisine, SLOT_CHIP_LABELS[card.slot], card.cookTimeMinutes ? `${card.cookTimeMinutes} min` : null]
+    .filter(Boolean)
+    .join(' · ')
+
+  return (
+    <li className="flex items-center gap-3 rounded-[24px] bg-neutral-0 py-2 pr-2 pl-3 shadow-sm shadow-neutral-900/8">
+      <Link to={`/recipes/${card.slug}`} className="flex min-w-0 flex-1 items-center gap-3">
+        <RecipeBlob title={card.title} />
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="font-display text-[14.5px] leading-[1.3] font-semibold text-pretty">{card.title}</span>
+          <span className="text-[11.5px] font-semibold text-neutral-600">{meta}</span>
+        </span>
+      </Link>
+      <button
+        type="button"
+        onClick={onReroll}
+        disabled={busy}
+        aria-label={`Swap this suggestion — ${card.title}`}
+        className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-neutral-50 text-neutral-700 disabled:opacity-50 ${FOCUS_RING}`}
+      >
+        <IconRefresh size={17} strokeWidth={2.9} />
+      </button>
+      <button
+        type="button"
+        onClick={onAdd}
+        disabled={busy || added}
+        aria-label={added ? `${card.title} is in the plan` : `Add ${card.title} to plan`}
+        className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white disabled:opacity-70 ${
+          added ? 'bg-sage-700' : 'bg-accent-700'
+        } ${FOCUS_RING}`}
+      >
+        {added ? <IconCheck size={18} strokeWidth={3.2} /> : <IconPlus size={18} strokeWidth={3.2} />}
+      </button>
+    </li>
   )
 }
 
@@ -263,6 +319,10 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [error, setError] = useState<string | null>(null)
   const [showMore, setShowMore] = useState(initialSession.showMore)
   const [spin, setSpin] = useState(0)
+  // Not persisted alongside the rest of the session: which way you were
+  // looking at a board is a glance-level preference, and restoring it two
+  // days later would be noise rather than continuity.
+  const [boardView, setBoardView] = useState<'grid' | 'list'>('grid')
 
   const [cuisines, setCuisines] = useState<string[]>(initialSession.cuisines)
   const [slots, setSlots] = useState<PickSlot[]>(initialSession.slots)
@@ -517,20 +577,6 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
           <h1 className="text-[20px] leading-[1.1]">What are we eating?</h1>
           <p className="text-[11.5px] font-bold tracking-[0.05em] text-neutral-600">reroll any card, or all six</p>
         </div>
-        <button
-          type="button"
-          onClick={rerollAll}
-          disabled={busy}
-          className={`flex min-h-11 shrink-0 items-center gap-2 rounded-full bg-neutral-200 px-3.5 text-[12.5px] font-bold text-neutral-900 disabled:opacity-50 ${FOCUS_RING}`}
-        >
-          {/* Keyed on the spin counter so the animation replays on every
-              press — a CSS animation only runs once per element mount
-              otherwise, so the second tap would look like nothing happened. */}
-          <span key={spin} className="blend-spin flex">
-            <IconRefresh size={15} strokeWidth={2.9} />
-          </span>
-          Reroll all
-        </button>
       </div>
 
       {error && (
@@ -621,11 +667,41 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
         )}
       </section>
 
+      {/* Reroll-all moved out of the header and onto its own row, beside a
+          grid/list toggle. In the header it was a cramped pill competing
+          with the title for width; here it's a real target, and pairing it
+          with the view switch puts the two "change how I'm looking at
+          this" controls together rather than at opposite ends of the
+          screen. The list view is for when you already know these dishes
+          and want to scan six titles rather than study six tiles. */}
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          onClick={rerollAll}
+          disabled={busy}
+          className={`flex min-h-11 min-w-0 flex-1 items-center justify-center gap-2 rounded-full bg-neutral-200 px-3.5 text-[13px] font-bold text-neutral-900 disabled:opacity-50 ${FOCUS_RING}`}
+        >
+          {/* Keyed on the spin counter so the animation replays on every
+              press — a CSS animation only runs once per element mount
+              otherwise, so the second tap would look like nothing happened. */}
+          <span key={spin} className="blend-spin flex">
+            <IconRefresh size={16} strokeWidth={2.9} />
+          </span>
+          Reroll all
+        </button>
+        <button
+          type="button"
+          onClick={() => setBoardView(boardView === 'grid' ? 'list' : 'grid')}
+          aria-label={boardView === 'grid' ? 'Switch to list view' : 'Switch to grid view'}
+          className={`flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-full bg-neutral-0 text-neutral-700 shadow-sm shadow-neutral-900/8 ${FOCUS_RING}`}
+        >
+          {boardView === 'grid' ? <IconRows size={18} /> : <IconGrid size={18} />}
+        </button>
+      </div>
+
       <div className="flex items-center justify-between gap-2 px-1">
         <span className="text-xs font-bold text-neutral-700">{busy ? 'Thinking…' : `${cards.length} on the board`}</span>
-        <span className="text-xs font-bold text-sage-800">
-          {added.length} added{added.length === 1 ? '' : ''}
-        </span>
+        <span className="text-xs font-bold text-sage-800">{added.length} added</span>
       </div>
 
       {result && result.shortfalls.length > 0 && (
@@ -637,7 +713,7 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
         </p>
       )}
 
-      {cards.length > 0 && (
+      {cards.length > 0 && boardView === 'grid' && (
         <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
           {cards.map((card) => (
             <SuggestionCard
@@ -650,6 +726,21 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
             />
           ))}
         </div>
+      )}
+
+      {cards.length > 0 && boardView === 'list' && (
+        <ul className="flex flex-col gap-2">
+          {cards.map((card) => (
+            <SuggestionRow
+              key={card.recipeId}
+              card={card}
+              added={added.includes(card.recipeId)}
+              busy={busy}
+              onAdd={() => addCard(card)}
+              onReroll={() => reroll(card)}
+            />
+          ))}
+        </ul>
       )}
 
       {result !== null && cards.length === 0 && !busy && (
@@ -704,7 +795,7 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
         onClick={finish}
         className={`font-display flex items-center justify-center gap-2.5 rounded-full bg-sage-700 px-4 py-4 text-[16px] text-white ${FOCUS_RING}`}
       >
-        Done — {added.length} added to the pool
+        Done — {added.length} added
         <IconCheck size={19} />
       </button>
 

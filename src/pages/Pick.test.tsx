@@ -153,41 +153,41 @@ describe('Pick — reroll keeps every other card in place', () => {
   })
 })
 
-describe('Pick — adding a card to the pool', () => {
+describe('Pick — adding a card to the plan', () => {
   it('writes plan.add_entry for that one card and marks it added', async () => {
     await renderBoard([cardA, cardB])
     const submitOp = vi.spyOn(api, 'submitOp').mockResolvedValue(true)
 
-    fireEvent.click(screen.getAllByRole('button', { name: 'Add to the pool' })[0])
+    fireEvent.click(screen.getAllByRole('button', { name: 'Add to plan' })[0])
 
     await waitFor(() =>
       expect(submitOp).toHaveBeenCalledWith('plan.add_entry', { recipeId: 1, slot: 'dinner', assignedDate: null }),
     )
     // The card it was tapped on now reads as in the pool; its sibling does not.
-    expect(await screen.findByRole('button', { name: 'In the pool' })).toBeInTheDocument()
-    expect(screen.getAllByRole('button', { name: 'Add to the pool' })).toHaveLength(1)
+    expect(await screen.findByRole('button', { name: 'In the plan' })).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'Add to plan' })).toHaveLength(1)
   })
 
   it('counts what has been added in the footer action', async () => {
     await renderBoard([cardA, cardB])
     vi.spyOn(api, 'submitOp').mockResolvedValue(true)
 
-    expect(screen.getByRole('button', { name: /Done — 0 added to the pool/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Done — 0 added/ })).toBeInTheDocument()
 
-    fireEvent.click(screen.getAllByRole('button', { name: 'Add to the pool' })[0])
+    fireEvent.click(screen.getAllByRole('button', { name: 'Add to plan' })[0])
 
-    expect(await screen.findByRole('button', { name: /Done — 1 added to the pool/ })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: /Done — 1 added/ })).toBeInTheDocument()
   })
 
   it('leaves the card alone when the write fails, rather than lying about it', async () => {
     await renderBoard([cardA])
     vi.spyOn(api, 'submitOp').mockResolvedValue(false)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Add to the pool' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add to plan' }))
 
     await waitFor(() => expect(api.submitOp).toHaveBeenCalled())
-    expect(screen.getByRole('button', { name: 'Add to the pool' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'In the pool' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Add to plan' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'In the plan' })).not.toBeInTheDocument()
   })
 })
 
@@ -290,7 +290,7 @@ describe('Pick — session persistence across unmount/remount', () => {
     await renderBoard([cardA])
     vi.spyOn(api, 'submitOp').mockResolvedValue(true)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Add to the pool' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add to plan' }))
     await waitFor(() => expect(api.submitOp).toHaveBeenCalled())
 
     fireEvent.click(screen.getByRole('button', { name: /Done —/ }))

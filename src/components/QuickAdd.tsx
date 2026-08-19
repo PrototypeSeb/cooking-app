@@ -4,19 +4,30 @@ import { useVisualViewport } from '../lib/useVisualViewport'
 import { IconClose, IconPlus } from './BlendIcons'
 
 /**
- * F9 (§6.9) — quick ingredient lookup & add. "Type three characters →
- * matching ingredients → tap → on this week's list." Inline creation for a
- * genuinely unknown item is deliberately still not built (flagged in
- * docs/PROGRESS.md as the first thing cut if a session ran long) —
- * search-and-add against the 389-row master covers the common case, and
- * the empty state below says so honestly rather than pretending.
+ * F9 (§6.9) — quick ingredient lookup, now doing two jobs.
  *
- * Blend gives this its sheet form: a 34px-radius panel rising from the
- * bottom edge, a pill search field, and results as full-width white rows
- * each ending in a round terracotta add button. `onAdded` now reports the
- * name that was added so the calling screen can confirm it in a toast —
- * this sheet closes on success, so without that the confirmation would
- * disappear along with the thing that caused it.
+ * `add` is the original: "type three characters → matching ingredients →
+ * tap → on this week's list."
+ *
+ * `out` is new with Blend draft 3, and is the one genuinely new capability
+ * the redesign adds rather than rearranges. Marking something out of stock
+ * used to mean opening Pantry, finding the right category, expanding it,
+ * and hunting for the ingredient among up to 76 — for the single most
+ * common pantry event there is ("we just used the last of the sesame
+ * oil"). Here it's a search box, and it does BOTH halves of what the user
+ * actually means: sets the pantry status to out AND puts the item on the
+ * next list. Two ops, one tap.
+ *
+ * That pairing is why `out` mode doesn't just reuse `add`. Adding to the
+ * list without marking it out would leave the pantry lying; marking it out
+ * without adding it to the list would make the user do the obvious second
+ * step by hand. The meta line on each row says so plainly rather than
+ * leaving the double effect as a surprise.
+ *
+ * Inline creation for a genuinely unknown item is still not built (flagged
+ * in docs/PROGRESS.md as the first thing cut if a session ran long) —
+ * search-and-add against the 389-row master covers the common case, and
+ * the empty state says so honestly rather than pretending.
  *
  * The `useVisualViewport` sizing is load-bearing and predates Blend: iOS
  * Safari's software keyboard shrinks only the VISUAL viewport, never the
@@ -24,12 +35,29 @@ import { IconClose, IconPlus } from './BlendIcons'
  * anchored sheet with an autofocused input otherwise sits underneath the
  * keyboard covering the very field being typed into. See that file.
  */
-export function QuickAdd({ onClose, onAdded }: { onClose: () => void; onAdded: (name: string) => void }) {
+
+export type QuickAddMode = 'add' | 'out'
+
+export function QuickAdd({
+  mode = 'add',
+  onClose,
+  onAdded,
+}: {
+  mode?: QuickAddMode
+  onClose: () => void
+  /** Receives a ready-made confirmation line — the sheet closes on success,
+   * so without this the confirmation would vanish with the thing that
+   * caused it. The wording differs by mode, which is why the sheet builds
+   * it rather than the caller. */
+  onAdded: (message: string) => void
+}) {
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<IngredientSearchResult[]>([])
-  const [adding, setAdding] = useState<number | null>(null)
+  const [busyId, setBusyId] = useState<number | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const { height: viewportHeight, offsetTop: viewportOffsetTop } = useVisualViewport()
+
+  const outMode = mode === 'out'
 
   useEffect(() => {
     inputRef.current?.focus()
@@ -49,24 +77,36 @@ export function QuickAdd({ onClose, onAdded }: { onClose: () => void; onAdded: (
     }
   }, [query])
 
-  async function handleAdd(ingredient: IngredientSearchResult) {
-    setAdding(ingredient.id)
+  async function handlePick(ingredient: IngredientSearchResult) {
+    setBusyId(ingredient.id)
+    if (outMode) {
+      // Order matters only for what the user sees if the second op fails
+      // offline: the status write is the one they asked for by name, so it
+      // goes first. Both are queued through the same offline path, so
+      // "fails" here means "queued and applied later," not "lost."
+      await submitOp('pantry.set_status', { ingredientId: ingredient.id, status: 'out_of_stock' })
+    }
     // listId is resolved server-side against the current active list —
     // grocery.add_manual only needs the ingredient reference.
     const ok = await submitOp('grocery.add_manual', { listId: null, ingredientId: ingredient.id })
-    setAdding(null)
-    if (ok) onAdded(ingredient.name)
+    setBusyId(null)
+    if (ok) {
+      onAdded(outMode ? `${ingredient.name} marked out — on the next list` : `Popped ${ingredient.name} on the list`)
+    }
   }
 
-  const typing = query.trim().length
-  const meta = (i: IngredientSearchResult) =>
-    [i.defaultStore, i.groceryLocation[0]].filter(Boolean).join(' · ').toUpperCase()
+  const typed = query.trim().length
+  const metaFor = (i: IngredientSearchResult) =>
+    outMode ? 'MARK OUT · ADD TO NEXT LIST' : [i.defaultStore, i.groceryLocation[0]].filter(Boolean).join(' · ').toUpperCase()
 
   return (
     <div
-      className="fixed inset-x-0 z-30 flex flex-col justify-end bg-neutral-900/40 sm:items-center sm:justify-center"
+      className="fixed inset-x-0 z-40 flex flex-col justify-end bg-neutral-900/40 sm:items-center sm:justify-center"
       style={{ top: viewportOffsetTop, height: viewportHeight }}
       onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-label={outMode ? 'Mark out of stock' : 'Quick add'}
     >
       <div
         className="blend-rise flex w-full flex-col rounded-t-[34px] bg-neutral-50 pb-6 sm:max-w-md sm:rounded-[34px]"
@@ -74,7 +114,7 @@ export function QuickAdd({ onClose, onAdded }: { onClose: () => void; onAdded: (
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between gap-2.5 px-4 pt-4 pb-2.5">
-          <h2 className="text-[22px]">Quick add</h2>
+          <h2 className="text-[22px]">{outMode ? 'Mark out of stock' : 'Quick add'}</h2>
           <button
             type="button"
             onClick={onClose}
@@ -99,8 +139,8 @@ export function QuickAdd({ onClose, onAdded }: { onClose: () => void; onAdded: (
           />
         </div>
         <ul className="flex flex-1 flex-col gap-2 overflow-y-auto px-3">
-          {typing > 0 && typing < 3 && <li className="px-3 py-4 text-sm font-semibold text-neutral-600">Keep typing…</li>}
-          {typing >= 3 && results.length === 0 && (
+          {typed > 0 && typed < 3 && <li className="px-3 py-4 text-sm font-semibold text-neutral-600">Keep typing…</li>}
+          {typed >= 3 && results.length === 0 && (
             <li className="px-3 py-4 text-sm font-semibold text-neutral-700">
               Nothing by that name yet — no bother, add it from the list screen.
             </li>
@@ -109,14 +149,14 @@ export function QuickAdd({ onClose, onAdded }: { onClose: () => void; onAdded: (
             <li key={ingredient.id}>
               <button
                 type="button"
-                disabled={adding !== null}
-                onClick={() => handleAdd(ingredient)}
+                disabled={busyId !== null}
+                onClick={() => handlePick(ingredient)}
                 className="flex w-full items-center justify-between gap-2.5 rounded-[24px] bg-neutral-0 py-3 pr-3 pl-4 text-left disabled:opacity-50"
               >
                 <span className="flex min-w-0 flex-col gap-0.5">
-                  <span className="text-[14.5px] leading-[1.3] font-bold text-pretty">{ingredient.name}</span>
+                  <span className="font-display text-[14.5px] leading-[1.3] font-semibold text-pretty">{ingredient.name}</span>
                   <span className="text-[11px] font-bold tracking-[0.04em] text-neutral-600">
-                    {adding === ingredient.id ? 'ADDING…' : meta(ingredient)}
+                    {busyId === ingredient.id ? 'SAVING…' : metaFor(ingredient)}
                   </span>
                 </span>
                 <span className="flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-full bg-accent-700 text-white">

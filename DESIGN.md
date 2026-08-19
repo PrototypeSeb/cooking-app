@@ -2,7 +2,7 @@
 
 <!-- impeccable:design-doc -->
 
-Current direction: **Blend** (2026-08-18), implemented from
+Current direction: **Blend, draft 3** (2026-08-19), implemented from
 `Redesign C - Blend.dc.html` in the Claude Design project
 `7bd2c005-3847-4423-9677-23bd0a5ce532`. The canvas is the brief — it was
 pinned by the user rather than rolled through a concept tournament.
@@ -26,15 +26,19 @@ anything.
   (primary buttons, quick-add, the grocery badge, "probably out"); sage =
   *this is settled* (checked-off items, progress, finish actions, active
   filter chips). A screen should never need both to mean the same thing.
-- **Type:** Caprasimo (display, single weight) over Figtree (body).
+- **Type:** Author over Figtree, and the split is by ROLE not by size.
+  Author (weights 600/700 only) carries content — headings, recipe titles
+  wherever they appear, grocery item names, sheet titles, primary button
+  labels. Figtree carries interface — metadata, chips, counts, controls.
   This reverses Phase 1's "system stack, no web font, zero offline
   weight" decision — see the reversal note below.
 - **Form:** white sections at 22–30px radii, pill buttons, 44px round
   controls, recipe artwork as a tinted tile with a soft organic blob and
   the cuisine overprinted in white.
-- **Chrome:** five-tab bottom bar (Recipes · Pantry · Home · Pool ·
-  Grocery), Home centred for thumb reach, active tab a filled pill rather
-  than a color change. Grocery carries the outstanding-item count.
+- **Chrome:** four tabs around a raised terracotta + FAB — Home · Grocery
+  · [+] · Recipes · Pantry. The + owns every create action in the app and
+  is reachable from every screen. Active tab is a filled pill rather than
+  a color change. Grocery carries the outstanding-item count.
 
 ### Color fidelity — where this departs from the canvas, and why
 
@@ -78,10 +82,17 @@ starts at `-600`.
   remove. The cooked toggle is not in the canvas; it stays because
   `plan.set_status` feeds `times_cooked`, which the recommender scores
   against.
-- `QuickAdd` / `AddToPlanSheet` / `SubstitutePicker` — bottom sheets at
-  34px top radius, all sized against the **visual** viewport (iOS Safari's
-  keyboard shrinks only that, never the layout viewport a `fixed` element
-  measures against).
+- `PlusMenu` — the "New…" sheet behind the tab bar's + . Four create
+  actions collected from four different screens; the reason Home could
+  drop its biggest button and still get faster to use.
+- `QuickAdd` — two modes. `add` searches to put an item on the list;
+  `out` searches to mark something out of stock, and does BOTH halves of
+  that intent (sets the pantry status AND adds to the next list). The row
+  meta says so rather than leaving the double effect as a surprise.
+- `AddToPlanSheet` / `SubstitutePicker` — the other bottom sheets, at the
+  same 34px top radius. All sheets are sized against the **visual**
+  viewport (iOS Safari's keyboard shrinks only that, never the layout
+  viewport a `fixed` element measures against).
 - `FilterSheet`, `PasscodeGate`, `RecipeDetail`, `CookMode` — carried
   over; restyled by the token sweep rather than relaid out.
 
@@ -103,9 +114,9 @@ is how the screens get looked at without credentials. It stubs the network
 and nothing else, and it cannot reach the shipped build (Vite's default
 input is `index.html` only).
 
-All six screens were walked at 375×812. It found sub-44px tap targets on
-six controls and raw ISO dates on two screens — both since fixed, and
-neither caught by the 910-test suite. Still unverified anywhere but real
+All six screens were walked at 375×812. Across two passes it found sub-44px
+tap targets on seven controls and raw ISO dates on two screens — all since
+fixed, and none caught by the test suite. Still unverified anywhere but real
 hardware: safe-area behaviour on a notched iPhone, the iOS keyboard
 sheets, and PWA install.
 
@@ -117,9 +128,9 @@ Kept because both reversals overturned a decision that was reasoned and
 confirmed at the time, not an accident.
 
 1. **"System font stack, no web font, zero offline weight."** Blend leads
-   with a display face, so two web fonts are now loaded — but the offline
+   with a content face, so two web fonts are now loaded — but the offline
    cost is paid off rather than accepted. They are **self-hosted** from
-   `public/fonts/` (~53KB across four subset files), which makes them
+   `public/fonts/` (~76KB across four files), which makes them
    ordinary precached build assets rather than a third-party dependency in
    the critical path of a screen used in a grocery aisle. `font-display:
    swap` plus real fallback stacks means a cold load paints immediately
