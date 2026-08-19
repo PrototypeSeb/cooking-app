@@ -100,7 +100,10 @@ function ItemRow({ item, onChanged }: { item: PantryItem; onChanged: () => void 
     if (ok) onChanged()
   }
 
-  const meta = [item.defaultStore, item.usageFrequency, item.probablyOut ? 'probably out' : null]
+  // Store + probably-out flag only. Usage frequency used to ride along here
+  // too, but the user does not want "how often we use it" shown on this
+  // screen — dropped along with the expanded-detail line below.
+  const meta = [item.defaultStore, item.probablyOut ? 'probably out' : null]
     .filter(Boolean)
     .join(' · ')
     .toUpperCase()
@@ -157,7 +160,6 @@ function ItemRow({ item, onChanged }: { item: PantryItem; onChanged: () => void 
               are told apart. */}
           <p className="font-bold text-neutral-900">{item.name}</p>
           {item.defaultStore && <p>Usually from {item.defaultStore}</p>}
-          {item.usageFrequency && <p>Used {item.usageFrequency.toLowerCase()}</p>}
           {item.lastPurchasedAt && <p>Last bought {shortDateLabel(item.lastPurchasedAt)}</p>}
           <label className="mt-1 flex items-center gap-2">
             <input type="checkbox" checked={item.manualOverride} onChange={toggleOverride} className="h-4 w-4 accent-accent-700" />

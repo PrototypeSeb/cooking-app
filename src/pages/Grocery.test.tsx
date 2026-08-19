@@ -213,7 +213,6 @@ describe('Grocery — "In the cart" drawer', () => {
     expect(submitOp).toHaveBeenCalledWith('grocery.set_status', {
       itemId: 2,
       status: 'needed',
-      resolvedBy: null,
     })
 
     // The refetch reports it needed again — it should now render in its

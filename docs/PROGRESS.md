@@ -3378,3 +3378,98 @@ future pass.
 Still real-hardware-only: safe-area behaviour on a notched iPhone (the new
 `body::before` in particular), the iOS keyboard sheets, PWA install, and
 whether zoom is genuinely gone in both standalone and browser mode.
+
+## Trim pass — shopper selector, Recipes header, Pantry frequency (2026-08-19)
+
+Four removals and a reorder, all requested directly. Nothing here changes
+behaviour beyond what it takes off the screen — read the one exception
+under "resolvedBy" below before assuming that's true of all of it.
+
+### Grocery: the WHO'S SHOPPING selector is gone
+
+"It's useless and adds no value." Removed whole, not just hidden: the
+`SHOPPERS` const, the `shopperId` state, the two chips, and the prop
+threaded through `ItemRow` and `ItemCluster` to nine call sites.
+
+**`resolvedBy` is the one behavioural consequence.** `grocery.set_status`
+no longer sends it, so `grocery_items.resolved_by` is now always NULL for
+new check-offs. That is not a regression — the field was already NULL
+unless someone had tapped a name first, which is exactly the interaction
+being removed. The op field and the column stay: `routes/ops.ts` still
+destructures `resolvedBy` with a `= null` default, historical rows keep
+whatever they carry, and a comment where the client used to send it says
+so, so nobody re-adds it as a "missing" payload key.
+
+### Recipes: header trimmed to one row of controls
+
+- **The count disc leads the row** instead of trailing it. It answers "how
+  much survived the filters", so it reads before the controls that change
+  it. `justify-between` went with the move — disc and chips are one
+  left-aligned cluster now, not two things pushed to opposite edges.
+- **The `SORTED BY …` line is deleted.** `SORT_LABELS`, `sortBy` and every
+  bit of sorting logic stay — the label is still the sort control's own
+  accessible name. Only the standalone display line went.
+- **`IconFlag` lost its flagpole.** The user wanted "one that looks more
+  like a national flag, without the flagpole", and **Hugeicons' free set
+  has no pole-less flag** — flag-01/02/03, flag-triangle-\*, racing-flag and
+  programming-flag all carry a staff. So `Flag02Icon`'s pole path
+  (`M4 7L4 21`) is deleted and the remaining cloth is wrapped in
+  `<g transform="translate(0 3)">` to re-centre what's left: the cloth's
+  raw box is x:[4,20] y:[3,15], already horizontally centred, and +3 on y
+  puts its centre at exactly 12 in the 24-unit box. Verified twice — by
+  sampling the bezier bbox, and against the real rendered rect inside a
+  44px chip. **`IconFlag` is therefore no longer an unmodified
+  transcription**, unlike `IconCutlery` and `IconClock`; its docblock says
+  so, so nobody "restores the missing path".
+
+### Pantry: usage frequency is off this screen
+
+"Not needed on that screen." It appeared in two places, and both went: the
+`Used weekly` line in the expanded detail, and the `WEEKLY` half of the
+collapsed row's `TRADER JOE'S · WEEKLY` badge — the second one is the more
+literal reading of "the text on each item". The meta line was already
+gated on truthiness, so an ingredient with neither a default store nor a
+probably-out flag renders no empty span and no stray separator.
+
+`usageFrequency` is untouched in `src/lib/api.ts` — it is a real server
+column that the staleness heuristic and §6.9's ingredient popup still
+read. **`IngredientDetailModal.tsx` still shows `Used weekly`**, left
+deliberately: that popup is a different surface and this request was
+scoped to the pantry screen. Raised with the user rather than assumed.
+
+### Recorded for the next session: what "Always put on the list" does
+
+Asked directly, and worth writing down because the label is misleading.
+`pantry_state.manual_override` is read in exactly one place —
+`isPantryExcluded` in `grocery/generate.ts`:
+
+```ts
+return entry.status === 'in_stock' && !entry.manualOverride
+```
+
+It is a **subtraction guard, not an addition rule**. It can only stop a
+line being removed; it never creates one.
+
+- **No planned meal calls for it → nothing appears.** A line only exists
+  via step 1 (a planned meal's ingredients), step 2 (a required component
+  out of stock) or step 4 (the Auto-Trigger staples sweep, which fires on
+  `low`/`out_of_stock` only). `manual_override` participates in none.
+- **A planned meal does call for it → it appears every time**, including
+  when the pantry says `in_stock`, which is the whole point: without the
+  flag, step 3 subtracts it and the recipe silently contributes nothing.
+
+So the honest label is "buy even if I have some", not "always put on the
+list". There is currently **no** per-ingredient "put this on every list
+regardless of meals" capability; the nearest thing is the staples sweep,
+which is driven by pantry status. Flagged to the user; not changed here.
+
+### Verification
+
+941 tests / 58 files green, `tsc -b` clean, `oxlint` 0 errors and the same
+14 known warnings, `npm run build` clean.
+
+Harness pass at 375×812 over all seven routes: no horizontal overflow, no
+ErrorBoundary on any screen, WHO'S SHOPPING absent while the SHOPPING
+TODAY store filter is intact, the count disc at x=14 with the three chips
+at 64/114/164 on one row, `SORTED BY` absent, and the flag rasterized to a
+32×32 grid to confirm it reads as a closed wavy banner with no staff.

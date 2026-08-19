@@ -63,13 +63,6 @@ import { Toast, useToast } from '../components/Toast'
  * see `WhyPanel`.
  */
 
-// §8.1/§5.2: "exactly two hardcoded users" — no accounts, no login. The
-// household's own two names, seeded in that order by migration 0001.
-const SHOPPERS = [
-  { id: 1, name: 'Sebastian' },
-  { id: 2, name: 'Maizah' },
-]
-
 // Both of these follow RecipeLibrary's sessionStorage pattern for the same
 // reason that file documents: forgiving a tab-switch is worth it, but which
 // stores you had collapsed on some unrelated past trip — or which view you
@@ -236,7 +229,6 @@ function WhyPanel({ item, onShowIngredient }: { item: GroceryItem; onShowIngredi
 
 function ItemRow({
   item,
-  shopperId,
   onChanged,
   onSkipped,
   expanded,
@@ -246,7 +238,6 @@ function ItemRow({
   showStore,
 }: {
   item: GroceryItem
-  shopperId: number | null
   onChanged: () => void
   onSkipped: (name: string) => void
   expanded: boolean
@@ -285,7 +276,11 @@ function ItemRow({
   async function setStatus(status: string, extra: Record<string, unknown> = {}) {
     setBusy(true)
     setMenuOpen(false)
-    const ok = await submitOp('grocery.set_status', { itemId: item.id, status, resolvedBy: shopperId, ...extra })
+    // `resolvedBy` still exists server-side (workers/api/src/routes/ops.ts
+    // destructures it with a `= null` default) but is deliberately no
+    // longer populated from the client — the "who's shopping" selector it
+    // fed was removed as useless. Don't re-add it as a "missing" field.
+    const ok = await submitOp('grocery.set_status', { itemId: item.id, status, ...extra })
     setBusy(false)
     if (ok) onChanged()
   }
@@ -469,7 +464,6 @@ function ItemRow({
  */
 function ItemCluster({
   items,
-  shopperId,
   onChanged,
   onSkipped,
   expandedId,
@@ -478,7 +472,6 @@ function ItemCluster({
   showStore,
 }: {
   items: GroceryItem[]
-  shopperId: number | null
   onChanged: () => void
   onSkipped: (name: string) => void
   expandedId: number | null
@@ -497,7 +490,6 @@ function ItemCluster({
           <ItemRow
             key={cluster.items[0].id}
             item={cluster.items[0]}
-            shopperId={shopperId}
             onChanged={onChanged}
             onSkipped={onSkipped}
             expanded={expandedId === cluster.items[0].id}
@@ -531,7 +523,6 @@ function ItemCluster({
                 <ItemRow
                   key={item.id}
                   item={item}
-                  shopperId={shopperId}
                   onChanged={onChanged}
                   onSkipped={onSkipped}
                   expanded={expandedId === item.id}
@@ -562,7 +553,6 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [stapleOpen, setStapleOpen] = useState(false)
   const [cartOpen, setCartOpen] = useState(false)
   const [shopModeStores, setShopModeStores] = useState<Set<string> | null>(null)
-  const [shopperId, setShopperId] = useState<number | null>(null)
   const [viewMode, setViewMode] = useState<GroceryViewMode>(loadStoredViewMode)
   // Two independent collapse spaces, not one shared "collapsed sections"
   // set: which stores are collapsed in By Store view and which aisles are
@@ -822,23 +812,6 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
         )}
       </div>
 
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-[10.5px] font-extrabold tracking-[0.1em] text-neutral-600">WHO'S SHOPPING</span>
-        {SHOPPERS.map((s) => (
-          <button
-            key={s.id}
-            type="button"
-            aria-pressed={shopperId === s.id}
-            onClick={() => setShopperId(shopperId === s.id ? null : s.id)}
-            className={`inline-flex min-h-11 items-center rounded-full px-3.5 text-[12.5px] font-bold ${
-              shopperId === s.id ? 'bg-sage-700 text-white' : 'bg-neutral-100 text-neutral-700'
-            }`}
-          >
-            {s.name}
-          </button>
-        ))}
-      </div>
-
       {rebuildError && (
         <div className="flex flex-col gap-2 rounded-[26px] bg-accent-100 p-4 text-[13px] font-semibold text-accent-900">
           <p>
@@ -937,7 +910,6 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
                     <ul className="flex flex-col gap-2">
                       <ItemCluster
                         items={aisleGroup.items}
-                        shopperId={shopperId}
                         onChanged={load}
                         onSkipped={(name) => flash(`Skipped ${name}`)}
                         expandedId={expandedId}
@@ -978,7 +950,6 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
                 <ul className="flex flex-col gap-2">
                   <ItemCluster
                     items={aisleGroup.items}
-                    shopperId={shopperId}
                     onChanged={load}
                     onSkipped={(name) => flash(`Skipped ${name}`)}
                     expandedId={expandedId}
@@ -1020,7 +991,6 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
                 <ItemRow
                   key={item.id}
                   item={item}
-                  shopperId={shopperId}
                   onChanged={load}
                   onSkipped={(name) => flash(`Skipped ${name}`)}
                   expanded={expandedId === item.id}
@@ -1060,7 +1030,6 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
             <ul className="flex flex-col gap-2 px-3 pb-3.5">
               <ItemCluster
                 items={cartItems}
-                shopperId={shopperId}
                 onChanged={load}
                 onSkipped={(name) => flash(`Skipped ${name}`)}
                 expandedId={expandedId}
