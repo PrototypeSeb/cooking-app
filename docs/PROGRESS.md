@@ -3226,3 +3226,155 @@ like an app bug.
 breakfast+lunch catch-all, and the cap), `TabBar.test.tsx` (four tabs, the
 + not navigating, every non-tab route lighting a sensible tab, badge cap),
 `QuickAdd.test.tsx` (both ops in out mode, neither in add mode).
+
+## Blend fix pass — grocery source lines, Recipes chips, Pantry, zoom (2026-08-19)
+
+Four things, all from the live canvas or a real-device report. The canvas
+was fetched through `DesignSync get_file` at the start, per the previous
+entry's lesson; `docs/App interface redesign proposals.zip` was not opened.
+
+### 1. The grocery row's subhead is the MEAL, not the amount
+
+Canvas draft 3's row builder:
+
+```js
+meta: (MEALS_BY_ITEM[i.id] || [i.from]).join(', ')
+```
+
+So a standalone row now reads `Broccolini, trimmed` over
+`Sheet-Pan Gochujang Salmon with Broccolini`. Four things the canvas
+either answered or didn't, and what was done about each:
+
+**Where the quantity went.** The canvas doesn't say — it drops the amount
+from the row and puts it nowhere. Its WHY IT'S HERE panel is one sentence
+with no amounts at all; ours was already richer (each source recipe with
+its own amount). The only thing genuinely homeless was the AGGREGATE, and
+with it CLAUDE.md's non-negotiable that a line whose quantity failed to
+parse is never dropped but says so honestly. `WhyPanel` therefore gained a
+leading line: `2 lb`, or `2 lb in all` when more than one meal wants it, or
+`Amount not specified`. **That line is not redundant with the row** and its
+docblock says so — for a standalone row it is the amount's only home.
+
+**Multiple sources.** The canvas joins every meal with `', '`, no
+truncation. Its demo titles are hand-shortened ('Gochujang Salmon'); the
+real library's are not ('Sheet-Pan Gochujang Salmon with Broccolini'), and
+three of those is four wrapped lines in a ~250px row. Bounded at
+`MEAL_NAMES_SHOWN = 2`, then `+N more`. Measured in the harness: the worst
+real case is 56px / three lines. The full list is one tap away.
+
+**Same-name clusters — the canvas has no clusters at all**, so this one is
+ours. It is also the dangerous case: `clusterByName` renders three "Ginger"
+rows under one shared heading, and the subhead is the ONLY thing telling
+them apart. Two lines in a cluster can legitimately share the same source
+meal (one recipe wanting ginger in two units), so a meal-only subhead would
+make the cluster read as three duplicates — the exact bug
+`grocery-groups.ts` exists to prevent. **A clustered row therefore keeps
+`qty · meal`; a standalone row shows just the meal.** `hideName` already
+marked exactly the clustered rows, so it carries this too. Don't "make it
+consistent" — there is a named regression test.
+
+**Staples and manual adds.** The canvas does cover these, via its `i.from`
+fallback, and those exact strings are used: `A staple you may be out of`,
+`Added by hand`. Its third, `Marked out of stock`, has no counterpart in
+our data — `QuickAdd`'s out mode fires `grocery.add_manual`, so those
+arrive indistinguishable from a hand-added line. Not worth a schema change.
+
+Two things kept that the canvas has no equivalent for, both real state that
+would otherwise vanish: `usually Food Lion` in By Section view, and the
+skip-reason note. Both still append to the same line.
+
+**A real bug found while eye-verifying this:** `WhyPanel` was rendered
+*inside* the expand `<button>`, and it contains a recipe `<a>` and an
+"About X" `<button>`. Nested interactive elements — invalid HTML, React
+warned on every expansion, the inner controls are unreachable on some
+mobile browsers, and tapping the recipe link would have collapsed the panel
+out from under itself. The row's three controls now sit in their own
+`<div>` and the panel is a sibling. It spans the full row width now, which
+is the better shape anyway. This predates today's pass.
+
+### 2. Recipes: the grouping chips are icons
+
+"Cuisine / Meal Type / Cook Time" wrapped to two rows on a real phone. They
+are now a flag, a crossed fork-and-knife, and a clock — `IconFlag`,
+`IconCutlery`, `IconClock`, transcribed path-for-path from Hugeicons' free
+set (`Flag02Icon`, `Restaurant02Icon`, `Clock01Icon` at v4.2.3) into
+`BlendIcons.tsx` under that file's existing inline-SVG rule. **No
+dependency was added.** They default to `strokeWidth={2}` rather than the
+canvas's 2.75, because Hugeicons draws at 1.5 and the two weights don't sit
+together otherwise.
+
+Each chip is 44×44 with `aria-label="Group by Cuisine"` etc. — the label is
+kept in the accessible name, only the visible text went. Verified: all
+three on one row at 375px, no wrap, no overflow.
+
+### 3. Pantry: category names overlapped their counts
+
+`Spices/Seasoning`, `Sweeteners/Leaveners`, `Prepared/Frozen Food` rendered
+on top of `22 have · 0 low · 18 out`. Root cause: those names contain no
+space, so they have no break opportunity; the `min-w-0` flex parent shrank
+below the word's intrinsic width and the unbreakable word overflowed its
+box and painted over the counts. The canvas's six demo categories are all
+short single words; the real vocabulary has 13, up to 20 characters.
+
+The counts moved under the name (indented to align past the dot), with
+`[overflow-wrap:anywhere]` as a second line of defence. Verified by
+injecting all three real names into the harness DOM: zero intersection.
+
+### 4. Content scrolling under the status bar, and zoom
+
+**Status bar.** `body { padding-top: env(safe-area-inset-top) }` reserves
+the safe area for content in its INITIAL position, but that padding scrolls
+away with the document — so once a page is scrolled, rows pass through the
+strip and collide with the clock and battery. RecipeLibrary had solved this
+locally with a sticky-header `::before`; every other screen was exposed.
+Now a single `body::before`: fixed to the true viewport top, exactly
+`safe-area-inset-top` tall, page background, `z-index: 9` — above ordinary
+unpositioned content, below RecipeLibrary's sticky header (`z-10`) so that
+screen's own treatment still wins, and below every sheet (`z-20`–`z-50`).
+`pointer-events: none`. Zero height wherever the inset is 0, which is every
+desktop browser and the non-installed tab.
+
+**Zoom is off, deliberately**, at the user's direction ("nothing in the app
+is worth zooming into, and zooming cuts off buttons and warps the layout").
+Three layers, because no one of them is enough: `maximum-scale=1,
+user-scalable=no` on the viewport meta (`viewport-fit=cover` MUST stay —
+it is what makes the safe-area insets non-zero at all); `touch-action:
+manipulation` on `body`, which is what actually kills double-tap-to-zoom;
+and `gesturestart`/`gesturechange`/`gestureend` `preventDefault` in
+`main.tsx`, because iOS Safari ignores `user-scalable=no` in the browser
+and honors it only in standalone mode. **This is a deliberate accessibility
+trade-off, not an oversight** — it is written into all three call sites.
+
+### Harness
+
+`src/blend-preview.tsx` gained the data these fixes needed to be visible at
+all: two same-name `Ginger` lines (the cluster case), two items with three
+sources each (the `+N more` case), `rotation: []` on `/api/settings` and a
+`/api/cleanup/unmatched` route. The last two were a real trap — Settings
+maps straight over both, so the catch-all `{}` crashed the screen into the
+ErrorBoundary and read exactly like an app bug. Same class of thing as the
+`warmPlanRelatedCache` note in the previous entry: **a stub that is
+*shaped* wrong fails loudly in a way that looks like the app's fault.**
+
+### Verification
+
+941 tests / 58 files green (was 935/58 — six new Grocery tests). `tsc -b`
+clean, `oxlint` 0 errors and the same 14 known warnings, `npm run build`
+clean at 25 precache entries.
+
+Eye-verified in the harness at 375×812 across all seven routes: no
+horizontal overflow anywhere, the four grocery subhead cases all render as
+described, the panel opens with `2 lb in all` and three working recipe
+links, zero nested interactive elements remain, the three Recipes chips
+measure 44×44 on one row, and the three real long Pantry names no longer
+intersect their counts.
+
+**One pre-existing sub-44px target found and deliberately left alone:**
+Pick's per-card "add to plan" buttons measure 145×35. Out of scope for this
+pass and in a file nobody touched, but the previous entry's claim of "no tap
+target under 44px on any screen" is not currently true — worth a line in a
+future pass.
+
+Still real-hardware-only: safe-area behaviour on a notched iPhone (the new
+`body::before` in particular), the iOS keyboard sheets, PWA install, and
+whether zoom is genuinely gone in both standalone and browser mode.

@@ -2,7 +2,23 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Grocery } from './Grocery'
 import * as api from '../lib/api'
-import { UnauthorizedError, type GroceryList } from '../lib/api'
+import { UnauthorizedError, type GroceryList, type GrocerySourceView } from '../lib/api'
+
+// Draft 3's row subhead is the source meal, not the amount — most of these
+// tests need a source to name. Every field is required on the real type,
+// so a bare `{ recipeTitle: '...' }` won't compile; this keeps call sites
+// to just the field that varies per test.
+function makeSource(overrides: Partial<GrocerySourceView> = {}): GrocerySourceView {
+  return {
+    recipeId: 1,
+    recipeTitle: 'Sheet-Pan Gochujang Salmon with Broccolini',
+    recipeSlug: 'gochujang-salmon',
+    amount: null,
+    unit: null,
+    assignedDate: null,
+    ...overrides,
+  }
+}
 
 function makeList(overrides: Partial<GroceryList> = {}): GroceryList {
   return {
@@ -238,7 +254,7 @@ describe('Grocery — "In the cart" drawer', () => {
 
     // In the aisle: one clustered "Ginger" heading over its two needed lines.
     expect(await screen.findAllByText('Ginger')).toHaveLength(1)
-    expect(screen.getByText('amount not specified')).toBeInTheDocument()
+    expect(screen.getByText(/amount not specified/)).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: /In the cart \(1\)/ }))
 
@@ -396,5 +412,116 @@ describe('Grocery — By Section view', () => {
     await waitFor(() => expect(screen.getAllByText('Butter')).toHaveLength(1))
     expect(screen.getByText(/usually Food Lion/)).toBeInTheDocument()
     expect(screen.getByText(/usually Aldi/)).toBeInTheDocument()
+  })
+})
+
+describe('Grocery — draft 3 subhead: source meal instead of amount', () => {
+  it('shows a standalone row\'s source recipe title as the subhead, not the amount', async () => {
+    const list = makeList({
+      items: [{ ...makeList().items[0], id: 1, name: 'Salmon', amountTotal: 1, unit: 'lb', sources: [makeSource()] }],
+    })
+    vi.spyOn(api, 'fetchGroceryList').mockResolvedValue(list)
+
+    render(<Grocery onUnauthorized={vi.fn()} />)
+
+    expect(await screen.findByText('Sheet-Pan Gochujang Salmon with Broccolini')).toBeInTheDocument()
+    // The amount moved into the WHY IT'S HERE panel — the collapsed row
+    // must not show it inline any more.
+    expect(screen.queryByText(/1 lb/)).not.toBeInTheDocument()
+  })
+
+  it('bounds three source meals to two names plus a count', async () => {
+    const list = makeList({
+      items: [
+        {
+          ...makeList().items[0],
+          id: 1,
+          name: 'Garlic',
+          sources: [
+            makeSource({ recipeId: 1, recipeTitle: 'First Recipe' }),
+            makeSource({ recipeId: 2, recipeTitle: 'Second Recipe' }),
+            makeSource({ recipeId: 3, recipeTitle: 'Third Recipe' }),
+          ],
+        },
+      ],
+    })
+    vi.spyOn(api, 'fetchGroceryList').mockResolvedValue(list)
+
+    render(<Grocery onUnauthorized={vi.fn()} />)
+
+    expect(await screen.findByText('First Recipe, Second Recipe +1 more')).toBeInTheDocument()
+  })
+
+  it('falls back to the canvas\'s staple/manual origin strings when no meal put the item here', async () => {
+    const list = makeList({
+      items: [
+        { ...makeList().items[0], id: 1, name: 'Salt', source: 'staple', sources: [] },
+        { ...makeList().items[0], id: 2, name: 'Vanilla', source: 'manual', sources: [] },
+      ],
+    })
+    vi.spyOn(api, 'fetchGroceryList').mockResolvedValue(list)
+
+    render(<Grocery onUnauthorized={vi.fn()} />)
+
+    expect(await screen.findByText(/A staple you may be out of/)).toBeInTheDocument()
+    expect(screen.getByText(/Added by hand/)).toBeInTheDocument()
+  })
+
+  it('anti-duplicate regression guard: a same-name cluster keeps amounts on its rows so two lines with identical sources still read as different lines', async () => {
+    const shared = [makeSource({ recipeId: 1, recipeTitle: 'Ginger Beef' })]
+    const list = makeList({
+      items: [
+        { ...makeList().items[0], id: 1, name: 'Ginger', amountTotal: 1, unit: 'tsp', sources: shared },
+        { ...makeList().items[0], id: 2, name: 'Ginger', amountTotal: 2, unit: 'tbsp', sources: shared },
+      ],
+    })
+    vi.spyOn(api, 'fetchGroceryList').mockResolvedValue(list)
+
+    render(<Grocery onUnauthorized={vi.fn()} />)
+
+    // One clustered heading...
+    expect(await screen.findAllByText('Ginger')).toHaveLength(1)
+    // ...but the two rows underneath must not read as identical duplicates
+    // — this is exactly the bug clustering exists to prevent (see
+    // `hideName`'s docblock in Grocery.tsx).
+    expect(screen.getByText(/1 tsp/)).toBeInTheDocument()
+    expect(screen.getByText(/2 tbsp/)).toBeInTheDocument()
+  })
+
+  it('expanding a row with no parseable amount shows "Amount not specified" in the WHY IT\'S HERE panel', async () => {
+    const list = makeList({
+      items: [{ ...makeList().items[0], id: 1, name: 'Bacon', amountTotal: null, unit: null, sources: [] }],
+    })
+    vi.spyOn(api, 'fetchGroceryList').mockResolvedValue(list)
+
+    render(<Grocery onUnauthorized={vi.fn()} />)
+    await screen.findByText('Bacon')
+
+    fireEvent.click(screen.getByText('Bacon'))
+
+    expect(await screen.findByText('Amount not specified')).toBeInTheDocument()
+  })
+
+  it('expanding a row with a total amount and multiple sources shows "in all" in the panel', async () => {
+    const list = makeList({
+      items: [
+        {
+          ...makeList().items[0],
+          id: 1,
+          name: 'Garlic',
+          amountTotal: 3,
+          unit: 'tbsp',
+          sources: [makeSource({ recipeId: 1, recipeTitle: 'First Recipe' }), makeSource({ recipeId: 2, recipeTitle: 'Second Recipe' })],
+        },
+      ],
+    })
+    vi.spyOn(api, 'fetchGroceryList').mockResolvedValue(list)
+
+    render(<Grocery onUnauthorized={vi.fn()} />)
+    await screen.findByText('First Recipe, Second Recipe')
+
+    fireEvent.click(screen.getByText('Garlic'))
+
+    expect(await screen.findByText('3 tbsp in all')).toBeInTheDocument()
   })
 })
