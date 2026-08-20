@@ -293,6 +293,71 @@ function compact(s: string): string {
 }
 
 /**
+ * Common size/state qualifiers that precede an ingredient's real name in
+ * a master row like "Soft/Silken Tofu" or a descriptor like "medium yellow
+ * onion" — skipped when computing a candidate's *significant* words below,
+ * so a leading qualifier the recipe phrasing doesn't happen to repeat
+ * can't sink an otherwise-solid match. Deliberately short and unambiguous:
+ * every word here describes size/freshness/state, never a distinguishing
+ * property (color, cut, variety) that would change which real ingredient
+ * is meant — "yellow" and "red" are NOT in this set, on purpose, so
+ * "medium yellow onion" is never treated as interchangeable with a "Red
+ * Onion" candidate.
+ */
+const SKIP_QUALIFIERS = new Set(['soft', 'fresh', 'whole', 'dried', 'ground', 'coarse', 'fine', 'finely', 'large', 'small', 'medium', 'extra'])
+
+/**
+ * A handful of unambiguous 1:1 kitchen synonyms that recipe prose and the
+ * ingredient master disagree on by name alone — found live via the two
+ * cookbook recipes this audit traced (Kimchi and Spam Fried Rice's
+ * "scallions" never matching a "Green Onion" candidate; the same gap is
+ * common enough elsewhere to fix once here rather than per-recipe).
+ * Deliberately tiny and reviewed by hand, not a general synonym engine —
+ * each group is genuinely interchangeable in any recipe, never merely
+ * "related" (a "Green Onion"/"Red Onion"/"Yellow Onion" cluster would NOT
+ * belong here, since those are different real ingredients).
+ */
+const SYNONYM_GROUPS: string[][] = [
+  ['scallion', 'green onion'],
+  ['cilantro', 'coriander'],
+]
+
+/**
+ * Only the size/state qualifiers are dropped — NOT a length filter. An
+ * earlier version also dropped words under 4 letters, which silently
+ * turned "Red Onion" into just ["onion"] (the one real distinguishing
+ * word, "red", is 3 letters) and matched it against any onion descriptor
+ * regardless of color. Every remaining word — however short — has to
+ * appear in the descriptor for a match, which is what keeps "medium
+ * yellow onion" from being pulled onto a "Red Onion" candidate.
+ */
+function significantWords(normName: string): string[] {
+  return normName.split(' ').filter((w) => w.length > 0 && !SKIP_QUALIFIERS.has(w))
+}
+
+/** True when every one of `candidate`'s significant words (or its plural/
+ * singular form) appears as its own word somewhere in `descriptor`. */
+function wordSubsetMatch(descWords: string[], normCand: string): boolean {
+  const candWords = significantWords(normCand)
+  if (candWords.length === 0) return false
+  return candWords.every((cw) => descWords.some((dw) => dw === cw || singularize(dw) === cw || dw === singularize(cw)))
+}
+
+/**
+ * Unlike `wordSubsetMatch`, compares the raw normalized strings rather
+ * than tokenizing — several group entries are themselves phrases ("green
+ * onion"), so token-equality against a single word would never fire. A
+ * plain substring check also absorbs the descriptor's plural for free
+ * ("scallions" contains "scallion") without a separate singularize pass.
+ * If the descriptor and candidate hit the *same* group term, the primary
+ * tier already matched and this is never reached — so no "hit on both
+ * sides via the same word" guard is needed here.
+ */
+function synonymMatch(normDesc: string, normCand: string): boolean {
+  return SYNONYM_GROUPS.some((group) => group.some((term) => normDesc.includes(term)) && group.some((term) => normCand.includes(term)))
+}
+
+/**
  * Matches a parsed descriptor against a small candidate set — deliberately
  * scoped by the caller to *this recipe's own linked ingredients* (~10-15
  * candidates) rather than all 389, which is what makes this precise enough
@@ -333,5 +398,33 @@ export function matchDescriptorToIngredient(
       bestLen = normCand.length
     }
   }
-  return best
+  if (best) return best
+
+  // Two more conservative fallback tiers, tried only once every check
+  // above has failed for every candidate — neither ever overrides a match
+  // the primary tier already found. §"ingredient duplication fix" (2026-08-20):
+  // these two classes (a qualifier word breaking a substring match; a
+  // genuine kitchen synonym) were the majority of the 272 leftover rows
+  // traced across the 56 cookbook-sourced recipes carrying this bug.
+  const descWords = normDesc.split(' ')
+  let bestWords = 0
+  for (const candidate of candidates) {
+    const normCand = normalizeForMatch(candidate.name)
+    if (normCand.length < 3) continue
+    if (wordSubsetMatch(descWords, normCand)) {
+      const n = significantWords(normCand).length
+      if (n > bestWords) {
+        best = candidate
+        bestWords = n
+      }
+    }
+  }
+  if (best) return best
+
+  for (const candidate of candidates) {
+    const normCand = normalizeForMatch(candidate.name)
+    if (normCand.length < 3) continue
+    if (synonymMatch(normDesc, normCand)) return candidate
+  }
+  return null
 }

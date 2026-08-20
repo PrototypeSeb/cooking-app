@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
 import { fetchRecipeDetail, imageUrl, OfflineError, submitOp, UnauthorizedError, type RecipeDetail as RecipeDetailType, type RecipeIngredientView } from '../lib/api'
-import { formatAmount, scaleAmount } from '../lib/format'
 import { canGoBack, Link, navigate } from '../router'
 import { uniqueSlug } from '../lib/slug'
 import { RecipePlaceholderArt } from '../components/RecipePlaceholderArt'
@@ -10,61 +9,45 @@ import { CookMode } from '../components/CookMode'
 import { IngredientDetailModal } from '../components/IngredientDetailModal'
 import { SkeletonBlock, SkeletonText } from '../components/Skeleton'
 
-function groupIngredients(ingredients: RecipeIngredientView[]): Array<[string | null, RecipeIngredientView[]]> {
-  const groups = new Map<string | null, RecipeIngredientView[]>()
-  for (const ing of ingredients) {
-    const key = ing.group
-    if (!groups.has(key)) groups.set(key, [])
-    groups.get(key)!.push(ing)
-  }
-  // Ungrouped ("For the sauce" == null) ingredients lead, named groups follow
-  // in first-seen order — matches how the cookbook body itself lists them.
-  return [...groups.entries()].sort(([a], [b]) => (a === null ? -1 : b === null ? 1 : 0))
-}
-
-function IngredientLine({
-  ingredient,
-  recipeServings,
-  targetServings,
-  onSelect,
-}: {
-  ingredient: RecipeIngredientView
-  recipeServings: number
-  targetServings: number
-  /** §6.9: only called for lines with a matched master row — see `ingredient.ingredientId`. */
-  onSelect: (ingredientId: number) => void
-}) {
-  const amount = ingredient.amount !== null ? scaleAmount(ingredient.amount, recipeServings, targetServings) : null
+/**
+ * Recipe Detail redesign (2026-08-20). Replaces the old two-column
+ * amount|ingredient table for good — every recipe now gets ONE ingredient
+ * surface: a flat, amount-less "Grocery items" bucket, same idea the
+ * no-recipe-written case already used at a glance, generalized to every
+ * recipe. Amounts live in the step text instead (see `EditRecipe.tsx` and
+ * `recipe.replace_steps`, workers/api/src/import/steps.ts's `parseSteps`)
+ * — Cook Mode gets them for free since it already renders `step.text`
+ * verbatim. Servings scaling is retired with the table it lived in:
+ * `recipe_ingredients.amount`/`unit` still exist and still feed
+ * `grocery/generate.ts` exactly as before, this is a display-only change.
+ * A chip for a linked ingredient stays tappable into §6.9's detail modal,
+ * same as the old table's rows; deliberately ungrouped (no
+ * `ingredient_group` sectioning) — "a simple bucket... at a glance", not
+ * another table.
+ */
+function GroceryItemsBucket({ ingredients, onSelect }: { ingredients: RecipeIngredientView[]; onSelect: (ingredientId: number) => void }) {
+  if (ingredients.length === 0) return null
   return (
-    <li className="flex gap-2 py-1.5 text-sm text-neutral-700">
-      {/* neutral-600, not -500: -500 measured ~3.6:1 against this
-          background, under WCAG AA's 4.5:1 — same token fixed on
-          Home/Grocery/Pantry this session. */}
-      <span className="min-w-14 shrink-0 text-neutral-600 tabular-nums">
-        {amount !== null ? `${formatAmount(amount)}${ingredient.unit ? ` ${ingredient.unit}` : ''}` : ''}
-      </span>
-      <span>
-        {ingredient.ingredientId !== null ? (
-          // py-1.5: was a bare text-height (~20px) tap target repeated for
-          // every ingredient in the recipe (12-14+ per real recipe) — this
-          // is the single most-repeated interactive element on the screen.
-          <button
-            type="button"
-            onClick={() => onSelect(ingredient.ingredientId!)}
-            className="py-1.5 text-left hover:underline"
-          >
-            {ingredient.name}
-          </button>
-        ) : (
-          // A display-text-only line (the importer's escape hatch) has no
-          // master row for §6.9's popup to show — stays plain text rather
-          // than a button that would open nothing.
-          ingredient.name
-        )}
-        {ingredient.prepNote && <span className="text-neutral-600">, {ingredient.prepNote}</span>}
-        {ingredient.isOptional && <span className="text-neutral-600 italic"> (optional)</span>}
-      </span>
-    </li>
+    <ul className="flex flex-wrap gap-x-1.5 gap-y-1 text-sm text-neutral-700">
+      {ingredients.map((ing, i) => (
+        <li key={i} className="flex items-center">
+          {ing.ingredientId !== null ? (
+            <button
+              type="button"
+              onClick={() => onSelect(ing.ingredientId!)}
+              className="rounded-full border border-neutral-200 px-2.5 py-1.5 hover:border-accent-400 hover:text-accent-700"
+            >
+              {ing.name}
+            </button>
+          ) : (
+            // A display-text-only line (the importer's escape hatch) has no
+            // master row for §6.9's popup to show — stays plain, unstyled
+            // as a "chip" so it doesn't look tappable when it isn't.
+            <span className="px-1 py-1.5 text-neutral-600">{ing.name}</span>
+          )}
+        </li>
+      ))}
+    </ul>
   )
 }
 
@@ -110,23 +93,16 @@ function BackButton() {
   )
 }
 
-function NoRecipeYet({ ingredients }: { ingredients: RecipeIngredientView[] }) {
+/**
+ * The ingredient chips themselves moved into the universal
+ * `GroceryItemsBucket` below — this is just the explanatory note that used
+ * to own them, now sitting beside the bucket instead of rendering it.
+ */
+function NoRecipeYet() {
   return (
-    <div className="rounded-xl border border-dashed border-neutral-300 bg-neutral-50 p-5">
+    <div className="rounded-xl border border-dashed border-neutral-300 bg-neutral-50 p-3.5">
       <p className="text-sm font-medium text-neutral-600">No recipe written yet</p>
-      <p className="mt-1 text-sm text-neutral-700">
-        This dish is on the list, but the steps and amounts haven't been written down. Here's what goes in it:
-      </p>
-      {ingredients.length > 0 && (
-        <ul className="mt-3 flex flex-wrap gap-x-2 gap-y-1 text-sm text-neutral-600">
-          {ingredients.map((ing, i) => (
-            <span key={i}>
-              {ing.name}
-              {i < ingredients.length - 1 && <span className="text-neutral-300">,</span>}
-            </span>
-          ))}
-        </ul>
-      )}
+      <p className="mt-1 text-sm text-neutral-700">This dish is on the list, but the steps and amounts haven't been written down.</p>
     </div>
   )
 }
@@ -134,7 +110,6 @@ function NoRecipeYet({ ingredients }: { ingredients: RecipeIngredientView[] }) {
 export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnauthorized: () => void }) {
   const [recipe, setRecipe] = useState<RecipeDetailType | null | undefined>(undefined)
   const [error, setError] = useState<'offline' | 'other' | false>(false)
-  const [targetServings, setTargetServings] = useState<number | null>(null)
   const [addToPlanOpen, setAddToPlanOpen] = useState(false)
   const [addedConfirmation, setAddedConfirmation] = useState(false)
   const [cloning, setCloning] = useState(false)
@@ -204,7 +179,6 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
     fetchRecipeDetail(slug)
       .then((r) => {
         setRecipe(r)
-        setTargetServings(r?.servings ?? null)
       })
       .catch((err) => {
         if (err instanceof UnauthorizedError) onUnauthorized()
@@ -272,9 +246,6 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
     )
   }
 
-  const servings = targetServings ?? recipe.servings
-  const groups = groupIngredients(recipe.ingredients)
-
   return (
     <article className="mx-auto w-full max-w-2xl pb-24">
       <div className="relative aspect-4/3 w-full overflow-hidden bg-neutral-100 sm:rounded-b-2xl">
@@ -322,6 +293,12 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
                 <span>{recipe.cookTimeMinutes} min</span>
               </>
             )}
+            {/* Static, not the old +/- scaler — the redesign moved amounts
+                into step prose, which can't recompute when this changes.
+                A recipe states amounts for its own base serving count, same
+                as a cookbook page. */}
+            <span aria-hidden>·</span>
+            <span className="tabular-nums">Serves {recipe.servings}</span>
           </div>
           <h1 className="text-2xl font-medium text-neutral-800">{recipe.title}</h1>
           {(recipe.sourceCitation || recipe.sourceUrl) && (
@@ -374,6 +351,15 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
               Cook
             </button>
           )}
+          {/* In-app editing (EditRecipe.tsx) — title/ingredients/steps/
+              components, the piece clone & vary never had: cloning makes a
+              copy, this changes the copy (or the original) in place. */}
+          <Link
+            to={`/recipes/${slug}/edit`}
+            className="rounded-lg border border-neutral-300 px-4 py-3 text-sm font-medium text-neutral-700 hover:border-accent-400 hover:text-accent-700"
+          >
+            Edit
+          </Link>
           {/* §6.8's clone & vary. `parent_recipe_id` preserves the lineage so
               variations stay discoverable from the original. */}
           <button
@@ -411,50 +397,14 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
           </section>
         )}
 
-        {!recipe.hasRecipe ? (
-          <NoRecipeYet ingredients={recipe.ingredients} />
-        ) : (
-          <>
-            <section className="flex flex-col gap-3">
-              <div className="flex items-center justify-between">
-                <h2 className="text-sm font-medium text-neutral-700">Ingredients</h2>
-                {/* h-11 w-11, not h-7 w-7: was 28x28, under the 44px floor —
-                    matches the icon-button size already used elsewhere in
-                    the app (e.g. PlanEntryCard's kebab). */}
-                <div className="flex items-center gap-2 text-sm text-neutral-600">
-                  <button
-                    type="button"
-                    aria-label="Fewer servings"
-                    onClick={() => setTargetServings(Math.max(1, servings - 1))}
-                    className="flex h-11 w-11 items-center justify-center rounded-full border border-neutral-300 text-neutral-600 hover:border-neutral-400"
-                  >
-                    −
-                  </button>
-                  <span className="tabular-nums">Serves {servings}</span>
-                  <button
-                    type="button"
-                    aria-label="More servings"
-                    onClick={() => setTargetServings(servings + 1)}
-                    className="flex h-11 w-11 items-center justify-center rounded-full border border-neutral-300 text-neutral-600 hover:border-neutral-400"
-                  >
-                    +
-                  </button>
-                </div>
-              </div>
-              <div className="divide-y divide-neutral-100">
-                {groups.map(([group, items]) => (
-                  <div key={group ?? '__ungrouped'} className="py-2 first:pt-0">
-                    {group && <p className="pb-1 text-xs font-medium tracking-wide text-neutral-600 uppercase">{group}</p>}
-                    <ul>
-                      {items.map((ing, i) => (
-                        <IngredientLine key={i} ingredient={ing} recipeServings={recipe.servings} targetServings={servings} onSelect={setIngredientModalId} />
-                      ))}
-                    </ul>
-                  </div>
-                ))}
-              </div>
-            </section>
+        <section className="flex flex-col gap-3">
+          <h2 className="text-sm font-medium text-neutral-700">Grocery items</h2>
+          <GroceryItemsBucket ingredients={recipe.ingredients} onSelect={setIngredientModalId} />
+          {!recipe.hasRecipe && <NoRecipeYet />}
+        </section>
 
+        {recipe.hasRecipe && (
+          <>
             {recipe.steps.length > 0 && (
               <section className="flex flex-col gap-3">
                 <h2 className="text-sm font-medium text-neutral-700">Steps</h2>
