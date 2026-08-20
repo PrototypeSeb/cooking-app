@@ -3752,15 +3752,22 @@ wrote the *leftover row's own id* into `ingredient_id` instead of the
 ingredient's real id — SQLite's FK constraint rejected it outright rather
 than silently linking to the wrong ingredient. Fixed, re-verified.
 
-Applied locally: 54 of 272 leftover rows auto-resolved (Kimchi and Spam
-Fried Rice's stray "Green Onion" row now correctly merges into the
-"scallions" garnish line); the other 218 across 54 recipes are untouched,
-listed in the script's report for Sebastian to work through by hand. This
-environment has no remote D1 credentials (`.env`'s `CLOUDFLARE_*` are
-blank here) — **the production apply is still pending**:
-```
-node --env-file=.env scripts/fix-ingredient-duplicates.ts --apply --remote
-```
+Applied locally first: 54 of 272 leftover rows auto-resolved (Kimchi and
+Spam Fried Rice's stray "Green Onion" row now correctly merges into the
+"scallions" garnish line).
+
+**Then applied to production** (2026-08-20, same session, once `wrangler`
+turned out to already be authenticated for deploy — see "Deploy" below).
+Local and remote D1 had drifted (233 vs 232 recipes, 393 vs 389
+ingredients — real usage since this environment's local mirror was last
+refreshed) — the script is fully self-computing (re-reads whichever
+target you point it at fresh, never assumes prior local state), so it
+handled this correctly on its own: remote's dry run found only 2
+auto-resolvable rows, not 54, because remote's actual data differs from
+local's. Applied as computed. The remaining unresolved rows (per-recipe,
+in the script's report — re-run `--dry-run --remote` for the current
+list) still need Sebastian's judgment call, same as before, now doable
+from the recipe's own Edit screen.
 
 ### Part 2 — Recipe Detail redesign
 
@@ -3809,8 +3816,8 @@ Quinoa Latkes' "top each latke with sour cream and chives" — the total
 amounts apply to the whole batch, not one latke).
 
 Applied through a temporary script (`scripts/tmp-rewrite-steps.ts` + its
-hand-authored data file, both deleted after the run — recipe content lives
-in D1, not source control) that re-ran `parseSteps` (`workers/api/src/
+hand-authored data file, both deleted after each run — recipe content
+lives in D1, not source control) that re-ran `parseSteps` (`workers/api/src/
 import/steps.ts`, the same heuristic `recipe.replace_steps` already uses)
 over each recipe's full step list after merging in the rewritten text, so
 `duration_minutes`/`is_passive`/`station` stay consistent with the edited
@@ -3821,10 +3828,21 @@ vocabulary, so most of the Wok-cookbook stir-fry steps parse to `station:
 `duration_minutes`/`station` were *null* before this pass, confirmed
 against `recipe_id = 14`; nothing here regressed a real value), not
 something this pass's content edits caused, and not fixed here since it
-touches shared classifier vocabulary rather than recipe content. Applied
-locally only, same remote-credentials gap as Part 1 — production needs
-the same content re-applied once Sebastian has D1 write access, or this
-can be redone against remote directly in a session that has it.
+touches shared classifier vocabulary rather than recipe content.
+
+**Then applied to production**, same session, with one addition the local
+apply didn't need: a drift guard. Local and remote had diverged (see
+Part 1) — before overwriting any step, the script re-fetched the target
+database's CURRENT text and compared it against a snapshot taken before
+any authoring started (`scripts/tmp-original-source.json`, also deleted
+after); a step whose current text no longer matched the snapshot would be
+skipped and reported rather than blindly overwritten, since a mismatch
+would mean real content changed underneath the rewrite after it was
+authored. Re-run against remote: **0 of 188 steps had drifted** — the
+recipes this pass touched were untouched by whatever caused the row-count
+drift elsewhere, so all 188 applied exactly as authored. Verified directly
+against remote D1 after (Kimchi and Spam Fried Rice's steps confirmed
+byte-for-byte correct).
 
 ### Verification
 
@@ -3841,7 +3859,37 @@ can coconut milk and 8 oz trimmed green beans; simmer 10 minutes"), Cook
 Mode shows the identical text. Data fix verified directly against the
 local D1 mirror before and after (Kimchi and Spam Fried Rice's ingredient
 list and step text both confirmed correct). **Not verified**: the redesign
-against the real deployed app — this environment has no `APP_PASSCODE`
-either, so the passcode-gated `wrangler-api` preview couldn't be logged
-into; a real-device/passcode pass is still the highest-value next check,
-same recurring gap as every prior session's remote-environment limits.
+against the real deployed app in a browser — this environment has no
+`APP_PASSCODE`, so the passcode-gated `wrangler-api` preview couldn't be
+logged into; a real-device/passcode pass is still the highest-value next
+check.
+
+### Ship (same session, on request)
+
+Both features committed (two branches — `recipe-editing`, then
+`ingredient-dedup-and-redesign` — each merged into `main` with `--no-ff`
+and pushed) and deployed: `npm run deploy` succeeded and IS live at
+https://cooking-app-api.smorontablanco.workers.dev.
+
+**Correction to the "no remote D1 credentials" note above**: `wrangler`
+itself turned out to already be authenticated on this machine (separate
+from `.env`'s blank `CLOUDFLARE_*`, which only `scripts/extract.ts`/
+`transform.ts` read directly) — the earlier `403` was real but scoped to
+that one failed attempt, not a hard wall. Once `npm run deploy` succeeded,
+`wrangler d1 execute --remote` worked too, and **both data fixes above
+were applied to production in this same session** — see each section for
+what ran and what it found. Worth remembering for next time: don't assume
+"no remote D1 access" from one failed call this early in a session:
+retry after confirming deploy access, since they can differ.
+
+**Real finding, not a session artifact**: local D1 and remote D1 have
+drifted (233 vs 232 recipes, 393 vs 389 ingredients, 279 vs 267
+`recipe_steps` at the start of this check) — this environment's local
+mirror is stale relative to production, presumably from real app usage
+since it was last refreshed. Neither data-fix script assumed local and
+remote matched; both are self-computing against whichever `--local`/
+`--remote` target they're pointed at. Worth a `db:load`-adjacent refresh
+of the local mirror before the next session that needs to diff against
+it — this session's audit numbers (56 recipes / 272 leftover rows) are
+LOCAL-mirror numbers, already stale relative to remote's real 57/306 at
+the time of the remote dry run.

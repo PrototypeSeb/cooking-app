@@ -4,10 +4,11 @@ Mobile-first PWA replacing a Notion meal-planning system for a two-person
 household. Full spec: `docs/PRD.md` — read the relevant section before
 building a feature. Do not re-derive decisions already logged there (§13).
 
-## Current state (2026-08-20, dedup fix + Recipe Detail redesign)
+## Current state (2026-08-20, dedup fix + Recipe Detail redesign — deployed)
 
 Read the newest docs/PROGRESS.md entry ("Ingredient duplication fix +
-Recipe Detail redesign"). Two things, both load-bearing:
+Recipe Detail redesign", including its "Ship" section). Two things, both
+load-bearing, both **committed, merged to main, and live in production**:
 
 - **The "multiple onions on one dish" bug was a one-time transform-time
   matching gap** (`scripts/transform/recipe-ingredients.ts`), not a
@@ -15,25 +16,30 @@ Recipe Detail redesign"). Two things, both load-bearing:
   (`workers/api/src/import/match.ts`) is unrelated. `workers/api/src/
   shared/units.ts`'s `matchDescriptorToIngredient` got two new fallback
   tiers (word-subset, a tiny reviewed synonym table) plus a reusable
-  one-time script, `scripts/fix-ingredient-duplicates.ts`. **54 of 272
-  affected rows are fixed locally; the fix has NOT been applied to
-  production** — this environment has no remote D1 credentials. Run
-  `node --env-file=.env scripts/fix-ingredient-duplicates.ts --apply
-  --remote` to apply it for real. The other 218 rows are genuinely
-  unrelated ingredients in Notion's own data (not a matching problem —
-  see the script's report) and need a per-recipe human call, doable from
-  the recipe's own Edit screen.
+  one-time script, `scripts/fix-ingredient-duplicates.ts` — self-computing
+  against whichever target (`--local`/`--remote`) it's pointed at, never
+  assumes the two match (they'd drifted — see PROGRESS.md). Applied to
+  both. Remaining unresolved rows are genuinely unrelated ingredients in
+  Notion's own data (not a matching problem — see the script's report)
+  and need a per-recipe human call, doable from the recipe's own Edit
+  screen. Re-run `--dry-run --remote` for the current count.
 - **Recipe Detail no longer has a two-column ingredient table or a
   servings scaler.** Every recipe now shows one universal `GroceryItemsBucket`
   (flat, amount-less chips) at the top; amounts live in step text instead,
   woven in by hand for the 59 recipes that have steps — 188 of 267 steps
   rewritten, faithful only to amounts the recipe already stated, never
-  invented. `recipe_ingredients.amount`/`unit` are untouched and still
-  drive `grocery/generate.ts` — this was a display-only change. Cook Mode
-  needed no code change; it already renders `step.text` verbatim. **The
-  step rewrite is also only applied locally**, same remote-credentials gap.
-  Don't re-add a servings +/- control here without asking — it was
-  retired on purpose once amounts moved into fixed prose.
+  invented, applied to production with a drift-guard (see PROGRESS.md).
+  `recipe_ingredients.amount`/`unit` are untouched and still drive
+  `grocery/generate.ts` — this was a display-only change. Cook Mode
+  needed no code change; it already renders `step.text` verbatim. Don't
+  re-add a servings +/- control here without asking — it was retired on
+  purpose once amounts moved into fixed prose.
+- **Local D1 and remote D1 can drift** — this environment's local mirror
+  was found stale relative to production (233 vs 232 recipes at the
+  start of this check). Don't assume they match; don't assume "no remote
+  D1 access" from one early failed call either — `wrangler`'s own auth
+  and `.env`'s `CLOUDFLARE_*` vars are separate, and the former worked
+  fine here once deploy was attempted.
 
 ## Earlier state (2026-08-20, in-app recipe editing)
 
