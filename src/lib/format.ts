@@ -44,11 +44,6 @@ export function formatAmount(amount: number): string {
   return rounded.toString()
 }
 
-export function scaleAmount(amount: number, recipeServings: number, targetServings: number): number {
-  if (recipeServings <= 0) return amount
-  return amount * (targetServings / recipeServings)
-}
-
 const DAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 
 /**

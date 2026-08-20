@@ -333,4 +333,36 @@ describe('matchDescriptorToIngredient', () => {
     // normal match already succeeds.
     expect(matchDescriptorToIngredient('red onion, sliced', candidates)).toEqual({ id: 2, name: 'Red Onion' })
   })
+
+  /**
+   * Ingredient duplication fix (2026-08-20): live-confirmed on Hiyayakko —
+   * a "silken tofu" bullet never matched "Soft/Silken Tofu" because the
+   * leading qualifier broke every substring/compound-word check, so both
+   * a bare display-text row AND a separate unlinked "Soft/Silken Tofu"
+   * row ended up on the recipe.
+   */
+  it('matches through a leading size/state qualifier the descriptor never repeats', () => {
+    const withTofu = [...candidates, { id: 6, name: 'Soft/Silken Tofu' }]
+    expect(matchDescriptorToIngredient('one block silken tofu, drained', withTofu)).toEqual({ id: 6, name: 'Soft/Silken Tofu' })
+  })
+
+  it('the qualifier fallback does not merge genuinely different candidates that share no real word', () => {
+    // "medium" is a skipped qualifier, but "yellow" is not — this must
+    // stay unmatched rather than being pulled onto "Red Onion".
+    const onionsOnly = [{ id: 2, name: 'Red Onion' }]
+    expect(matchDescriptorToIngredient('medium yellow onion', onionsOnly)).toBeNull()
+  })
+
+  /** Live-confirmed on Kimchi and Spam Fried Rice: "scallions" (garnish)
+   * never matched a "Green Onion" candidate — different words for the
+   * same real ingredient, not a phrasing/whitespace difference. */
+  it('matches a curated kitchen synonym when nothing else applies', () => {
+    const withGreenOnion = [...candidates, { id: 7, name: 'Green Onion' }]
+    expect(matchDescriptorToIngredient('thinly sliced scallions', withGreenOnion)).toEqual({ id: 7, name: 'Green Onion' })
+  })
+
+  it('the synonym fallback never wins over a real match', () => {
+    const withGreenOnion = [{ id: 7, name: 'Green Onion' }, { id: 8, name: 'Scallion' }]
+    expect(matchDescriptorToIngredient('2 scallions, sliced', withGreenOnion)).toEqual({ id: 8, name: 'Scallion' })
+  })
 })

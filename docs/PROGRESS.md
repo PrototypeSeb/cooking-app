@@ -3696,3 +3696,152 @@ only closed the equivalent gap inside the recipe editor. If the cleanup
 queue itself needs the same capability, that's a separate, smaller
 follow-up.
 
+## Ingredient duplication fix + Recipe Detail redesign (2026-08-20)
+
+Two-part session, both approved as one plan: fix the "three onions on one
+dish" duplication Sebastian found on Kimchi and Spam Fried Rice, then
+redesign Recipe Detail around the fix's real cause.
+
+### Part 1 — the duplication bug
+
+**Root cause, not a live-app bug**: `scripts/transform/recipe-ingredients.ts`'s
+`buildRecipeIngredientRows`, which ran once at `npm run db:load` time for
+the 59 recipes with a parsed cookbook body. It matches each body ingredient
+against the recipe's Notion-linked ingredients via `matchDescriptorToIngredient`
+(`workers/api/src/shared/units.ts`); on a miss, the body line still gets
+inserted as unlinked text **and** the Notion-linked ingredient gets appended
+separately with a null amount — same real ingredient, two rows. Confirmed
+the live app's own import path (`workers/api/src/import/match.ts`) is a
+different, unrelated matcher — new imports and `EditRecipe.tsx` edits
+can't hit this bug.
+
+**Not cosmetic**: every `recipe_ingredients` row, including the null-amount
+leftovers, feeds `routes/grocery.ts`'s list generation directly. A recipe
+with this bug can put a wrong item on the real shopping list.
+
+**Two failure classes, both confirmed against real recipes**:
+1. Genuine matcher misses (same ingredient, different phrasing — "silken
+   tofu" vs. candidate "Soft/Silken Tofu") — auto-fixable with a better
+   matcher.
+2. Genuinely unrelated leftovers (Hiyayakko's Corn On The Cob, Tomato,
+   Basil, EVOO, Cucumber — nothing to do with a chilled-tofu dish) — this
+   is Notion's own linked-ingredients relation carrying wrong items, not a
+   matching problem. No matcher can fix it; it needs Sebastian's judgment
+   call per row, now doable straight from the recipe's own Edit screen.
+
+**Matcher fix** (`workers/api/src/shared/units.ts`): two new fallback
+tiers, tried only after the existing substring/compound-word checks find
+nothing — never override a real match. (a) Word-subset: every one of a
+candidate's words (skipping a small size/state qualifier set — soft,
+fresh, whole, etc., deliberately NOT color/variety words) must appear in
+the descriptor; fixes the qualifier-prefix class without loosening enough
+to merge "medium yellow onion" into "Red Onion" (tested explicitly — no
+shared real word). (b) A tiny hand-reviewed synonym table (scallion↔green
+onion, cilantro↔coriander) for the one class no amount of word-matching
+fixes. **Don't expand this into a general synonym engine** — it's
+deliberately small and reviewed, per this file's own header.
+
+**Applied via a new one-time script**, `scripts/fix-ingredient-duplicates.ts`
+(kept — it's reusable if the pattern ever recurs), not a `db:load` re-run:
+`db:load` would also touch image state and re-run Phase 8 cleanup decisions,
+way more blast radius than a targeted fix needs. Mirrors `scripts/restore.ts`'s
+execFileSync/wrangler-shelling pattern — `--dry-run` (default) writes a
+plan + report only, `--apply` runs it, `--local` by default, `--remote`
+opt-in. **Caught in review before it ran for real**: the first version
+wrote the *leftover row's own id* into `ingredient_id` instead of the
+ingredient's real id — SQLite's FK constraint rejected it outright rather
+than silently linking to the wrong ingredient. Fixed, re-verified.
+
+Applied locally: 54 of 272 leftover rows auto-resolved (Kimchi and Spam
+Fried Rice's stray "Green Onion" row now correctly merges into the
+"scallions" garnish line); the other 218 across 54 recipes are untouched,
+listed in the script's report for Sebastian to work through by hand. This
+environment has no remote D1 credentials (`.env`'s `CLOUDFLARE_*` are
+blank here) — **the production apply is still pending**:
+```
+node --env-file=.env scripts/fix-ingredient-duplicates.ts --apply --remote
+```
+
+### Part 2 — Recipe Detail redesign
+
+Two decisions confirmed with Sebastian before building:
+- **Servings scaling is dropped entirely**, not folded into the bucket.
+  `scaleAmount` (`src/lib/format.ts`) is now fully unused (its only caller
+  was `RecipeDetail.tsx`) and was deleted along with its tests. "Serves N"
+  is a static label next to cook time/cuisine now, not a +/- control — a
+  recipe states amounts for its own base serving count, same as a
+  cookbook page, once those amounts live in step prose instead of a
+  scalable table.
+- **All 59 recipes with steps got rewritten in one pass**, not staged
+  through a sample first (his call, given the option).
+
+**`src/pages/RecipeDetail.tsx`**: the old two-column amount|ingredient
+table (`IngredientLine`, `groupIngredients`, the servings +/- buttons) is
+gone. A new `GroceryItemsBucket` — flat, ungrouped, wrapped chips, a
+linked chip still opens §6.9's ingredient modal exactly like the old
+table's rows did — is now the ONE ingredient surface on every recipe, not
+just the ~173 with no steps written. `NoRecipeYet` collapsed down to just
+its explanatory copy, since the bucket now owns ingredient rendering
+everywhere. **This is display-only** — `recipe_ingredients.amount`/`unit`
+still exist, still feed `grocery/generate.ts` exactly as before, and
+`EditRecipe.tsx`'s amount/unit/prep-note fields are untouched; only the
+detail page's presentation of them changed.
+
+**Cook Mode needed zero code changes.** It already renders `step.text`
+verbatim (`src/components/CookMode.tsx`) — once step text carries amounts,
+Cook Mode shows them for free. Verified in the browser harness: the same
+rewritten sentence appears on both the recipe page and inside Cook Mode.
+
+**The step-text rewrite** was done directly (not scripted content
+generation) — read each recipe's real `recipe_ingredients` amounts plus
+its existing step text, wove the amount (and prep note, where the old
+table's prep-note column would have shown one) into the sentence at first
+mention, never inventing a quantity the recipe didn't already state. Where
+an ingredient never appeared in any step at all (a handful of cases —
+Butternut Squash Soup's cashews, never mentioned in the body text despite
+being a real ingredient with a real amount), it was left alone rather than
+inventing where it "must" get added — same "never guess" principle
+CLAUDE.md already holds for grocery lines. 188 of 267 steps across the 59
+recipes were rewritten; the rest either had no amount-bearing ingredient
+to add, already stated their amount inline, or the amount was ambiguous
+per-serving garnish that reads worse with a number forced in (Zucchini
+Quinoa Latkes' "top each latke with sour cream and chives" — the total
+amounts apply to the whole batch, not one latke).
+
+Applied through a temporary script (`scripts/tmp-rewrite-steps.ts` + its
+hand-authored data file, both deleted after the run — recipe content lives
+in D1, not source control) that re-ran `parseSteps` (`workers/api/src/
+import/steps.ts`, the same heuristic `recipe.replace_steps` already uses)
+over each recipe's full step list after merging in the rewritten text, so
+`duration_minutes`/`is_passive`/`station` stay consistent with the edited
+sentences rather than describing stale text. **Incidental finding, not
+acted on**: `classifyStation`'s term lists have no "wok"/"stir-fry"
+vocabulary, so most of the Wok-cookbook stir-fry steps parse to `station:
+'prep'` rather than a stove-adjacent station — pre-existing (these steps'
+`duration_minutes`/`station` were *null* before this pass, confirmed
+against `recipe_id = 14`; nothing here regressed a real value), not
+something this pass's content edits caused, and not fixed here since it
+touches shared classifier vocabulary rather than recipe content. Applied
+locally only, same remote-credentials gap as Part 1 — production needs
+the same content re-applied once Sebastian has D1 write access, or this
+can be redone against remote directly in a session that has it.
+
+### Verification
+
+979 tests / 61 files green (2 new files: `RecipeDetail.test.tsx` — bucket
+renders names without amounts, old table and servings scaler are gone, a
+linked chip opens the modal, a no-steps recipe still shows the bucket
+alongside "No recipe written yet"; plus 4 new `units.test.ts` cases for
+the matcher fallback tiers). `tsc -b` clean on both client and
+`workers/api`. `npm run lint` 0 new warnings (same 14 known). `npm run
+build` clean. Eye-verified in the `blend-preview.html` fetch-stub harness
+with a realistic patched fetch response (Coconut Chicken Curry): bucket
+shows deduped amount-less names, steps read with amounts inline ("Add 1
+can coconut milk and 8 oz trimmed green beans; simmer 10 minutes"), Cook
+Mode shows the identical text. Data fix verified directly against the
+local D1 mirror before and after (Kimchi and Spam Fried Rice's ingredient
+list and step text both confirmed correct). **Not verified**: the redesign
+against the real deployed app — this environment has no `APP_PASSCODE`
+either, so the passcode-gated `wrangler-api` preview couldn't be logged
+into; a real-device/passcode pass is still the highest-value next check,
+same recurring gap as every prior session's remote-environment limits.

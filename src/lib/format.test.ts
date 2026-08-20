@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { currentWeekDates, dayChipLabel, formatAmount, isToday, scaleAmount } from './format'
+import { currentWeekDates, dayChipLabel, formatAmount, isToday } from './format'
 
 describe('formatAmount', () => {
   it('renders common cooking fractions as glyphs', () => {
@@ -38,21 +38,6 @@ describe('formatAmount', () => {
 
   it('rounds plainly right at and above the ceiling', () => {
     expect(formatAmount(100.5)).toBe('100.5')
-  })
-})
-
-describe('scaleAmount', () => {
-  it('scales proportionally to the target servings', () => {
-    expect(scaleAmount(2, 4, 8)).toBe(4)
-    expect(scaleAmount(2, 4, 2)).toBe(1)
-  })
-
-  it('returns the amount unchanged when servings match', () => {
-    expect(scaleAmount(3, 4, 4)).toBe(3)
-  })
-
-  it('does not divide by zero for a malformed recipe servings value', () => {
-    expect(scaleAmount(3, 0, 4)).toBe(3)
   })
 })
 

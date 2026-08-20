@@ -4,7 +4,38 @@ Mobile-first PWA replacing a Notion meal-planning system for a two-person
 household. Full spec: `docs/PRD.md` — read the relevant section before
 building a feature. Do not re-derive decisions already logged there (§13).
 
-## Current state (2026-08-20, in-app recipe editing)
+## Current state (2026-08-20, dedup fix + Recipe Detail redesign)
+
+Read the newest docs/PROGRESS.md entry ("Ingredient duplication fix +
+Recipe Detail redesign"). Two things, both load-bearing:
+
+- **The "multiple onions on one dish" bug was a one-time transform-time
+  matching gap** (`scripts/transform/recipe-ingredients.ts`), not a
+  live-app bug — confirmed the app's own import path
+  (`workers/api/src/import/match.ts`) is unrelated. `workers/api/src/
+  shared/units.ts`'s `matchDescriptorToIngredient` got two new fallback
+  tiers (word-subset, a tiny reviewed synonym table) plus a reusable
+  one-time script, `scripts/fix-ingredient-duplicates.ts`. **54 of 272
+  affected rows are fixed locally; the fix has NOT been applied to
+  production** — this environment has no remote D1 credentials. Run
+  `node --env-file=.env scripts/fix-ingredient-duplicates.ts --apply
+  --remote` to apply it for real. The other 218 rows are genuinely
+  unrelated ingredients in Notion's own data (not a matching problem —
+  see the script's report) and need a per-recipe human call, doable from
+  the recipe's own Edit screen.
+- **Recipe Detail no longer has a two-column ingredient table or a
+  servings scaler.** Every recipe now shows one universal `GroceryItemsBucket`
+  (flat, amount-less chips) at the top; amounts live in step text instead,
+  woven in by hand for the 59 recipes that have steps — 188 of 267 steps
+  rewritten, faithful only to amounts the recipe already stated, never
+  invented. `recipe_ingredients.amount`/`unit` are untouched and still
+  drive `grocery/generate.ts` — this was a display-only change. Cook Mode
+  needed no code change; it already renders `step.text` verbatim. **The
+  step rewrite is also only applied locally**, same remote-credentials gap.
+  Don't re-add a servings +/- control here without asking — it was
+  retired on purpose once amounts moved into fixed prose.
+
+## Earlier state (2026-08-20, in-app recipe editing)
 
 Clone & vary could copy a recipe but never change one — no UI touched a saved
 recipe's title, ingredients, steps, or "Requires" links. Load-bearing
