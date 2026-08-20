@@ -3586,3 +3586,113 @@ Not verifiable anywhere but hardware: whether two flicks *feels* right with
 real touch momentum, which produces a long tail of decaying scroll events
 that this environment's synthetic dispatch does not. `UP_GESTURES_TO_REVEAL`
 and `GESTURE_IDLE_MS` are the two numbers to turn if it doesn't.
+
+## In-app recipe editing (2026-08-20)
+
+Clone & vary could duplicate a recipe but never change one — no UI let you
+touch a saved recipe's title, ingredients, steps, or "Requires" links.
+`AddRecipe.tsx` already named the gap ("changing a saved recipe is
+`recipe.update`, which has no UI yet"), and it turned out to be three
+missing write paths plus one screen, not a rewrite.
+
+**`recipe.update` already existed end-to-end and had no caller** — every
+scalar recipe field (title, servings, cook time, cuisine, meal type,
+notes), with its own LWW guard. This pass gave it one. The two genuinely
+new write paths are `recipe.replace_ingredients` and `recipe.replace_steps`
+(`workers/api/src/import/create-recipe.ts`), plus a third added in the same
+pass at the user's request, `recipe.replace_components` (the "Requires"
+sub-recipe links PRD §6.8 calls out as part of clone & vary — "swap
+ingredients or components").
+
+**All three are full delete-then-insert, not a COALESCE update.**
+`recipe_ingredients`/`recipe_steps`/`recipe_components` are child lists,
+not scalar columns — there's no per-field shape to COALESCE. Same
+precedent as `rotation.reorder` in `ops.ts`: the last full save wins, no
+per-row LWW guard. These tables have no `updated_at` of their own to guard
+on, and per-line conflict resolution on a two-person household's edits
+isn't worth the complexity `recipe.update`'s guard buys for scalar fields.
+**Don't add one without a real conflict showing up first.**
+
+**Steps are edited as plain text only — no duration/passive/station
+controls anywhere on the new screen.** `recipe.replace_steps` re-runs the
+exact same `parseSteps` heuristic (`workers/api/src/import/steps.ts`) the
+importer already uses, fresh, every save. This is the direct fix for the
+trap `AddRecipe.tsx`'s header names: editing step text without re-parsing
+leaves the four §6.12b/D-21 timeline fields describing a sentence that no
+longer exists. Exposing manual timeline controls instead would mean either
+that drift or reimplementing the parser client-side — hide the machinery
+either way.
+
+**New-ingredient creation lives inside the ingredient editor, not the
+cleanup queue.** `src/pages/EditRecipe.tsx`'s per-row link picker
+(`IngredientLinkPicker`) offers "link to an existing ingredient" (via
+`searchIngredients`, already used by `IngredientCleanup.tsx`) or "add as
+new" with allergen checkboxes, reusing `recipe.create`'s exact
+`newIngredients` + `ingredientIdClause`/`resolveDisplayText` shape — a line
+built by the editor and a line built by the importer are indistinguishable
+to `create-recipe.ts`. This is the gap Sebastian described hitting in the
+unlinked-ingredients cleanup menu (some lines are genuinely new
+ingredients, and that menu has no "accept as new" path) — not fixed there,
+but the same capability now exists on the recipe-editing side. The cleanup
+queue itself is untouched.
+
+**A linked ingredient's name renders read-only, not as an editable text
+input.** `recipe_ingredients.display_text` is vestigial once `ingredient_id`
+is set — `mapRecipeIngredient` always prefers the joined ingredient's real
+name — so an editable name field on a linked row would accept typing that
+visibly does nothing once saved. Only unlinked (plain-text or
+pending-new-ingredient) rows get a text input; a linked row gets a
+"Change link…" / "Unlink (keep as typed text)" pair instead.
+
+**The Requires editor needs two network calls to be fully interactive**
+(`fetchRecipeDetail` for the recipe, `fetchRecipes` for the whole library
+to search/pick from and to resolve each existing component's slug to the
+id `recipe.replace_components` needs). `fetchRecipes` is NOT
+read-through-cached (§8.4a excludes the full library from offline storage,
+same as Pick) — offline, the recipe itself still loads from cache and
+every other section stays editable, but the Requires section falls back to
+a read-only list and the save path skips `recipe.replace_components`
+entirely rather than risk sending unresolved ids.
+
+**Save fires up to four independent ops, skipping any section that didn't
+change** (a cheap JSON-shape compare against what was loaded, not a
+hand-rolled deep-equal) — keeps offline-queue ops small and avoids
+clobbering a concurrent edit to a section nobody touched this session. If
+one op fails to queue, the ones before it have already gone through; the
+screen reports a generic error and stays put rather than pretending it was
+all-or-nothing.
+
+**Entry point**: a new "Edit" button on `RecipeDetail.tsx`, next to
+"Clone & vary", linking to `/recipes/:slug/edit`. Routing: `parsePath`
+matches `/edit` before the existing bare-detail regex, or it would either
+get swallowed into the detail slug or fall through to the library route.
+
+### Verification
+
+972 tests / 60 files green (was 954/59 recorded above: 9 new
+`create-recipe.test.ts` cases for the three builders, 1 new file —
+`EditRecipe.test.tsx` — with 8 cases). `tsc -b` clean on both the
+client and `workers/api`. `npm run build` clean — `EditRecipe` lands as
+its own lazy chunk (16.19 kB / 4.16 kB gzip), same code-splitting pattern
+as every other secondary screen, picked up by the SW precache manifest
+automatically.
+
+Eye-verified in the `blend-preview.html` fetch-stub harness: Edit button
+present on the recipe detail screen next to Clone & vary; the edit screen
+loads with metadata prefilled; added a blank ingredient row, typed a name,
+linked it to the stub's search result, watched the row switch to the
+read-only "linked ingredient" state; added a step, typed text including a
+duration and a station word; opened the Requires picker (correctly showed
+"No matches" — the stub's fixture recipes have no `is_component` entries);
+saved and landed back on the recipe detail with no console errors. Not
+verifiable in the stub: whether a save round-trips correctly against a
+real D1 database, since the harness echoes ops as applied without actually
+persisting them — that needs a real-backend pass.
+
+**Not done, and worth naming so it isn't mistaken for an oversight**: the
+`IngredientCleanup.tsx` "accept as new ingredient" gap Sebastian described
+at the start of this session is still open there specifically — this pass
+only closed the equivalent gap inside the recipe editor. If the cleanup
+queue itself needs the same capability, that's a separate, smaller
+follow-up.
+

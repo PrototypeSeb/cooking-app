@@ -33,6 +33,7 @@
  * every other handler in that file.
  */
 import { ALLERGENS, type Allergen } from './allergens'
+import { parseSteps } from './steps'
 
 const SLUG_PATTERN = /^[a-z0-9-]+$/
 const STATIONS = ['stove', 'oven', 'prep', 'grill', 'blackstone'] as const
@@ -127,12 +128,19 @@ function validateCreatePayload(payload: RecipeCreatePayload): void {
   }
   for (const step of payload.steps) assertValidStation(step.station)
   for (const ing of payload.newIngredients ?? []) assertValidAllergens(ing.containsAllergens)
+  assertNoEmptyIngredientLines(payload.ingredients)
+}
 
-  // recipe_ingredients' CHECK (see resolveDisplayText) rolls back the WHOLE
-  // batch — and therefore the whole recipe — if a row ends up with neither a
-  // link nor text. Rejecting it here turns that into a clear message about
-  // one line instead of an opaque constraint error that loses everything.
-  payload.ingredients.forEach((line, index) => {
+/**
+ * recipe_ingredients' CHECK (see resolveDisplayText) rolls back the WHOLE
+ * batch — and therefore the whole recipe — if a row ends up with neither a
+ * link nor text. Rejecting it here turns that into a clear message about
+ * one line instead of an opaque constraint error that loses everything.
+ * Shared by `recipe.create` and `recipe.replace_ingredients` — both build
+ * the same row shape from the same kind of line.
+ */
+function assertNoEmptyIngredientLines(ingredients: RecipeCreateIngredientLine[]): void {
+  ingredients.forEach((line, index) => {
     if (line.ingredientId == null && line.ingredientName == null && (line.displayText == null || line.displayText.trim().length === 0)) {
       throw new Error(`Ingredient line ${index + 1} has no ingredient link and no text — it would be an empty row. Give it displayText at minimum.`)
     }
@@ -433,4 +441,161 @@ export function buildRecipeUpdateStatements(db: D1Database, payload: RecipeUpdat
       )
       .bind(...params, clientTs, payload.recipeId, clientTs),
   ]
+}
+
+// ── recipe.replace_ingredients / replace_steps / replace_components ────
+//
+// The other half of "changing a saved recipe" that `recipe.update` above
+// doesn't cover — `recipe_ingredients`, `recipe_steps`, and
+// `recipe_components` are child lists, not scalar columns, so there's no
+// COALESCE-per-field shape for them the way `buildRecipeUpdateStatements`
+// has. All three follow the same full delete-then-insert pattern instead,
+// with `recipe_id` bound as a literal (the recipe already exists — no
+// slug subquery needed, unlike `recipe.create`) and deliberately NO
+// per-row LWW guard: same precedent as `rotation.reorder` in `ops.ts`
+// (a full-list replace where the last save simply wins). These tables have
+// no `updated_at` column of their own to guard on, and per-line conflict
+// resolution on a two-person household's recipe edits isn't worth the
+// complexity `recipe.update`'s COALESCE guard buys for scalar fields.
+
+export interface RecipeReplaceIngredientsPayload {
+  recipeId: number
+  newIngredients?: NewIngredientInput[]
+  ingredients: RecipeCreateIngredientLine[]
+}
+
+/**
+ * Mirrors `buildRecipeCreateStatements`'s ingredient handling exactly
+ * (new-ingredient inserts, `ingredientIdClause`, `resolveDisplayText`) so a
+ * line built by the editor and a line built by the importer are
+ * indistinguishable to this file — same "never dropped" guarantee, same
+ * degrade-to-text-only fallback when a name doesn't resolve.
+ */
+export function buildRecipeReplaceIngredientsStatements(db: D1Database, payload: RecipeReplaceIngredientsPayload): D1PreparedStatement[] {
+  if (!Number.isFinite(payload.recipeId)) throw new Error('recipeId is required')
+  assertNoEmptyIngredientLines(payload.ingredients)
+  for (const ing of payload.newIngredients ?? []) assertValidAllergens(ing.containsAllergens)
+
+  const statements: D1PreparedStatement[] = []
+
+  // 1. New master ingredients first — a line below may need to resolve
+  // `ingredientName` against one of these in this same batch.
+  for (const ing of payload.newIngredients ?? []) {
+    statements.push(
+      db
+        .prepare(
+          `INSERT INTO ingredients (name, contains_allergens, default_store, grocery_location, aliases, substitutes, cooking_roles)
+           VALUES (?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(name) DO NOTHING;`,
+        )
+        .bind(
+          ing.name,
+          JSON.stringify(ing.containsAllergens ?? []),
+          ing.defaultStore ?? null,
+          JSON.stringify(ing.groceryLocation ?? []),
+          '[]',
+          '[]',
+          '[]',
+        ),
+    )
+  }
+
+  // 2. Replace the whole list.
+  statements.push(db.prepare(`DELETE FROM recipe_ingredients WHERE recipe_id = ?;`).bind(payload.recipeId))
+
+  payload.ingredients.forEach((line, index) => {
+    const idClause = ingredientIdClause(line)
+    statements.push(
+      db
+        .prepare(
+          `INSERT INTO recipe_ingredients (recipe_id, ingredient_id, display_text, amount, unit, prep_note, ingredient_group, is_optional, display_order)
+           VALUES (?, ${idClause.sql}, ?, ?, ?, ?, ?, ?, ?);`,
+        )
+        .bind(
+          payload.recipeId,
+          ...idClause.params,
+          resolveDisplayText(line),
+          line.amount ?? null,
+          line.unit ?? null,
+          line.prepNote ?? null,
+          line.group ?? null,
+          line.isOptional ? 1 : 0,
+          index,
+        ),
+    )
+  })
+
+  return statements
+}
+
+export interface RecipeReplaceStepsPayload {
+  recipeId: number
+  stepTexts: string[]
+}
+
+/**
+ * The client sends plain step text, never timeline fields — this is the
+ * fix for the trap `AddRecipe.tsx`'s header comment names: editing step
+ * text without re-parsing would leave `duration_minutes`/`is_passive`/
+ * `station` describing a sentence that no longer exists. `parseSteps`
+ * (the same heuristic extractor `recipe.create`'s import pipeline already
+ * runs — see `./steps.ts`) regenerates all four §6.12b/D-21 fields fresh
+ * from the edited text, every time.
+ */
+export function buildRecipeReplaceStepsStatements(db: D1Database, payload: RecipeReplaceStepsPayload): D1PreparedStatement[] {
+  if (!Number.isFinite(payload.recipeId)) throw new Error('recipeId is required')
+
+  const statements: D1PreparedStatement[] = [db.prepare(`DELETE FROM recipe_steps WHERE recipe_id = ?;`).bind(payload.recipeId)]
+
+  for (const step of parseSteps(payload.stepTexts)) {
+    statements.push(
+      db
+        .prepare(
+          `INSERT INTO recipe_steps (recipe_id, step_number, text, duration_minutes, is_passive, depends_on_steps, station)
+           VALUES (?, ?, ?, ?, ?, ?, ?);`,
+        )
+        .bind(
+          payload.recipeId,
+          step.stepNumber,
+          step.text,
+          step.durationMinutes,
+          step.isPassive ? 1 : 0,
+          JSON.stringify(step.dependsOnSteps),
+          step.station,
+        ),
+    )
+  }
+
+  return statements
+}
+
+export interface RecipeReplaceComponentsPayload {
+  recipeId: number
+  components: { componentRecipeId: number; isRequired: boolean }[]
+}
+
+/**
+ * `trg_recipe_components_require_component_insert` (migration 0001) is the
+ * DB-level backstop against linking a non-component recipe — not repeated
+ * here, since that would mean reading `recipes` from a file whose whole
+ * contract (see the header) is staying pure. The self-reference check below
+ * IS done here because it's a payload-shape check, not a DB read.
+ */
+export function buildRecipeReplaceComponentsStatements(db: D1Database, payload: RecipeReplaceComponentsPayload): D1PreparedStatement[] {
+  if (!Number.isFinite(payload.recipeId)) throw new Error('recipeId is required')
+  for (const c of payload.components) {
+    if (c.componentRecipeId === payload.recipeId) throw new Error('A recipe cannot require itself as a component.')
+  }
+
+  const statements: D1PreparedStatement[] = [db.prepare(`DELETE FROM recipe_components WHERE recipe_id = ?;`).bind(payload.recipeId)]
+
+  for (const c of payload.components) {
+    statements.push(
+      db
+        .prepare(`INSERT INTO recipe_components (recipe_id, component_recipe_id, is_required) VALUES (?, ?, ?);`)
+        .bind(payload.recipeId, c.componentRecipeId, c.isRequired ? 1 : 0),
+    )
+  }
+
+  return statements
 }

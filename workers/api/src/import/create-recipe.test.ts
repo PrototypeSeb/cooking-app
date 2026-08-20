@@ -9,9 +9,15 @@ import {
   buildRecipeCreateStatements,
   buildRecipeCloneStatements,
   buildRecipeUpdateStatements,
+  buildRecipeReplaceIngredientsStatements,
+  buildRecipeReplaceStepsStatements,
+  buildRecipeReplaceComponentsStatements,
   type RecipeCreatePayload,
   type RecipeClonePayload,
   type RecipeUpdatePayload,
+  type RecipeReplaceIngredientsPayload,
+  type RecipeReplaceStepsPayload,
+  type RecipeReplaceComponentsPayload,
 } from './create-recipe'
 
 interface RecordedStatement {
@@ -355,5 +361,103 @@ describe('buildRecipeCreateStatements — the CHECK that could lose a whole reci
   it('rejects a whitespace-only displayText, which would satisfy the CHECK but render as an empty row', () => {
     const { db } = fakeDb()
     expect(() => buildRecipeCreateStatements(db, basePayload({ ingredients: [{ displayText: '   ' }] }))).toThrow(/empty row/)
+  })
+})
+
+describe('buildRecipeReplaceIngredientsStatements', () => {
+  const payload = (over: Partial<RecipeReplaceIngredientsPayload> = {}): RecipeReplaceIngredientsPayload => ({
+    recipeId: 7,
+    ingredients: [{ ingredientId: 42, amount: 2, unit: 'cup' }],
+    ...over,
+  })
+
+  it('deletes the whole list before inserting the new one, both scoped to recipeId as a literal', () => {
+    const { db, statements } = fakeDb()
+    buildRecipeReplaceIngredientsStatements(db, payload())
+    const deleteIndex = statements.findIndex((s) => s.sql.startsWith('DELETE FROM recipe_ingredients'))
+    const insertIndex = statements.findIndex((s) => s.sql.startsWith('INSERT INTO recipe_ingredients'))
+    expect(deleteIndex).toBeGreaterThanOrEqual(0)
+    expect(insertIndex).toBeGreaterThan(deleteIndex)
+    expect(statements[deleteIndex].sql).toContain('WHERE recipe_id = ?')
+    expect(statements[deleteIndex].params).toEqual([7])
+    // No slug subquery — recipeId is bound directly as the first param, the
+    // recipe already exists (unlike recipe.create's id-before-it-exists case).
+    expect(statements[insertIndex].sql).not.toContain('SELECT id FROM recipes')
+    expect(statements[insertIndex].params[0]).toBe(7)
+  })
+
+  it('inserts newIngredients before the delete, so a same-batch ingredientName resolves', () => {
+    const { db, statements } = fakeDb()
+    buildRecipeReplaceIngredientsStatements(
+      db,
+      payload({ newIngredients: [{ name: 'Gochujang' }], ingredients: [{ ingredientName: 'Gochujang' }] }),
+    )
+    const newIngIndex = statements.findIndex((s) => s.sql.includes('INSERT INTO ingredients'))
+    const deleteIndex = statements.findIndex((s) => s.sql.startsWith('DELETE FROM recipe_ingredients'))
+    expect(newIngIndex).toBeGreaterThanOrEqual(0)
+    expect(newIngIndex).toBeLessThan(deleteIndex)
+  })
+
+  it('rejects a line with no link and no text, naming which line — same guarantee as recipe.create', () => {
+    const { db } = fakeDb()
+    expect(() => buildRecipeReplaceIngredientsStatements(db, payload({ ingredients: [{ amount: 1 }] }))).toThrow(/line 1/)
+  })
+
+  it('rejects a missing recipeId', () => {
+    const payloadNoId = { ingredients: [] } as unknown as RecipeReplaceIngredientsPayload
+    expect(() => buildRecipeReplaceIngredientsStatements(fakeDb().db, payloadNoId)).toThrow(/recipeId/i)
+  })
+})
+
+describe('buildRecipeReplaceStepsStatements', () => {
+  it('deletes the whole list before inserting, scoped to recipeId as a literal', () => {
+    const { db, statements } = fakeDb()
+    buildRecipeReplaceStepsStatements(db, { recipeId: 7, stepTexts: ['Boil water for 5 minutes', 'Add noodles'] })
+    const deleteIndex = statements.findIndex((s) => s.sql.startsWith('DELETE FROM recipe_steps'))
+    const insertIndexes = statements.map((s, i) => (s.sql.startsWith('INSERT INTO recipe_steps') ? i : -1)).filter((i) => i >= 0)
+    expect(deleteIndex).toBe(0)
+    expect(insertIndexes.length).toBe(2)
+    for (const i of insertIndexes) expect(i).toBeGreaterThan(deleteIndex)
+  })
+
+  it('re-derives timeline fields from the edited text via parseSteps, rather than leaving them stale', () => {
+    const { db, statements } = fakeDb()
+    buildRecipeReplaceStepsStatements(db, { recipeId: 7, stepTexts: ['Simmer for 20 minutes on the stove'] })
+    const insert = statements.find((s) => s.sql.startsWith('INSERT INTO recipe_steps'))!
+    // params: recipeId, step_number, text, duration_minutes, is_passive, depends_on_steps, station
+    expect(insert.params[0]).toBe(7)
+    expect(insert.params[1]).toBe(1)
+    expect(insert.params[3]).toBe(20) // duration parsed from "20 minutes"
+    expect(insert.params[6]).toBe('stove') // station parsed from "on the stove"
+  })
+
+  it('rejects a missing recipeId', () => {
+    const payloadNoId = { stepTexts: [] } as unknown as RecipeReplaceStepsPayload
+    expect(() => buildRecipeReplaceStepsStatements(fakeDb().db, payloadNoId)).toThrow(/recipeId/i)
+  })
+})
+
+describe('buildRecipeReplaceComponentsStatements', () => {
+  it('deletes the whole list before inserting, scoped to recipeId as a literal', () => {
+    const { db, statements } = fakeDb()
+    buildRecipeReplaceComponentsStatements(db, { recipeId: 7, components: [{ componentRecipeId: 12, isRequired: true }] })
+    const deleteIndex = statements.findIndex((s) => s.sql.startsWith('DELETE FROM recipe_components'))
+    const insertIndex = statements.findIndex((s) => s.sql.startsWith('INSERT INTO recipe_components'))
+    expect(deleteIndex).toBe(0)
+    expect(insertIndex).toBeGreaterThan(deleteIndex)
+    expect(statements[deleteIndex].params).toEqual([7])
+    expect(statements[insertIndex].params).toEqual([7, 12, 1])
+  })
+
+  it('rejects a recipe naming itself as its own component', () => {
+    const { db } = fakeDb()
+    expect(() =>
+      buildRecipeReplaceComponentsStatements(db, { recipeId: 7, components: [{ componentRecipeId: 7, isRequired: true }] }),
+    ).toThrow(/cannot require itself/)
+  })
+
+  it('rejects a missing recipeId', () => {
+    const payloadNoId = { components: [] } as unknown as RecipeReplaceComponentsPayload
+    expect(() => buildRecipeReplaceComponentsStatements(fakeDb().db, payloadNoId)).toThrow(/recipeId/i)
   })
 })

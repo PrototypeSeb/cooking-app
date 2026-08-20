@@ -4,10 +4,45 @@ Mobile-first PWA replacing a Notion meal-planning system for a two-person
 household. Full spec: `docs/PRD.md` — read the relevant section before
 building a feature. Do not re-derive decisions already logged there (§13).
 
-## Current state (2026-08-19, scroll + counter pass)
+## Current state (2026-08-20, in-app recipe editing)
 
-Read the newest docs/PROGRESS.md entry. Two changes, both with rules that
-look arbitrary until you know why:
+Clone & vary could copy a recipe but never change one — no UI touched a saved
+recipe's title, ingredients, steps, or "Requires" links. Load-bearing
+points, easy to get wrong if re-derived from scratch:
+
+- **`recipe.update` already existed and just had no caller** — it covers
+  every scalar field (title/servings/cook time/cuisine/meal type/notes)
+  with its own LWW guard. `EditRecipe.tsx` is its first caller.
+- **`recipe.replace_ingredients` / `recipe.replace_steps` /
+  `recipe.replace_components`** (`workers/api/src/import/create-recipe.ts`)
+  are the three genuinely new write paths — full delete-then-insert,
+  **deliberately no per-row LWW guard**, same precedent as `rotation.
+  reorder`. Don't add per-row conflict resolution without a real conflict
+  showing up first; these tables have no `updated_at` of their own to
+  guard on.
+- **Steps are edited as plain text only.** `recipe.replace_steps` re-runs
+  `import/steps.ts`'s `parseSteps` fresh on every save, server-side — the
+  editor has no duration/passive/station controls at all, on purpose (see
+  `AddRecipe.tsx`'s header comment for the drift bug this avoids). Don't
+  add manual timeline fields to this screen.
+- **A linked ingredient's name is read-only in the editor**, not an input
+  — `display_text` is vestigial once `ingredient_id` is set (the joined
+  ingredient's real name always wins on read), so an editable field there
+  would accept typing that visibly does nothing. Only unlinked rows get a
+  text input; linked rows get "Change link…" / "Unlink" instead.
+- **The Requires ("swap components") picker needs `fetchRecipes()`**,
+  which is NOT read-through-cached (§8.4a) — offline, the recipe loads
+  from cache and every other section stays editable, but Requires falls
+  back to read-only and its op is skipped on save rather than sending
+  unresolved ids.
+- **New-ingredient creation from inside the recipe editor is NOT the same
+  gap as the ingredient-cleanup queue's missing "accept as new" path** —
+  this pass only closed the former. `IngredientCleanup.tsx` still can't
+  accept a genuinely-new ingredient; that's a separate follow-up if wanted.
+
+## Earlier state (2026-08-19, scroll + counter pass)
+
+Two changes, both with rules that look arbitrary until you know why:
 
 - **The Recipes top bar auto-hides on scroll** (`src/lib/useHideOnScroll.ts`).
   It reveals only after **two separate upward flicks** — gestures end on a

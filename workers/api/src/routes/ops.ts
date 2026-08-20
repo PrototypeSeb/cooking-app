@@ -38,9 +38,15 @@ import {
   buildRecipeCreateStatements,
   buildRecipeCloneStatements,
   buildRecipeUpdateStatements,
+  buildRecipeReplaceIngredientsStatements,
+  buildRecipeReplaceStepsStatements,
+  buildRecipeReplaceComponentsStatements,
   type RecipeCreatePayload,
   type RecipeClonePayload,
   type RecipeUpdatePayload,
+  type RecipeReplaceIngredientsPayload,
+  type RecipeReplaceStepsPayload,
+  type RecipeReplaceComponentsPayload,
 } from '../import/create-recipe'
 import {
   buildLinkTextStatements,
@@ -444,6 +450,20 @@ const recipeUpdate: Handler = async (db, payload, clientTs) => {
   return buildRecipeUpdateStatements(db, payload as unknown as RecipeUpdatePayload, clientTs)
 }
 
+// In-app recipe editing's other half (see create-recipe.ts's "recipe.replace_*"
+// section header for why these are full-list replaces, not COALESCE updates).
+const recipeReplaceIngredients: Handler = async (db, payload) => {
+  return buildRecipeReplaceIngredientsStatements(db, payload as unknown as RecipeReplaceIngredientsPayload)
+}
+
+const recipeReplaceSteps: Handler = async (db, payload) => {
+  return buildRecipeReplaceStepsStatements(db, payload as unknown as RecipeReplaceStepsPayload)
+}
+
+const recipeReplaceComponents: Handler = async (db, payload) => {
+  return buildRecipeReplaceComponentsStatements(db, payload as unknown as RecipeReplaceComponentsPayload)
+}
+
 /**
  * §6.3/§9.5: "any photo can be promoted to hero."
  *
@@ -652,6 +672,9 @@ const HANDLERS: Record<string, Handler> = {
   'recipe.create': recipeCreate,
   'recipe.clone': recipeClone,
   'recipe.update': recipeUpdate,
+  'recipe.replace_ingredients': recipeReplaceIngredients,
+  'recipe.replace_steps': recipeReplaceSteps,
+  'recipe.replace_components': recipeReplaceComponents,
   'recipe.set_hero_image': recipeSetHeroImage,
   'recipe.delete': recipeDelete,
   'ingredient.link_text': ingredientLinkText,

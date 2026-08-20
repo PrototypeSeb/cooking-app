@@ -652,6 +652,14 @@ export type OpType =
   | 'recipe.create'
   | 'recipe.clone'
   | 'recipe.update'
+  // In-app editing's other half (EditRecipe.tsx): recipe.update only ever
+  // covers scalar recipe columns. These three are full-list replaces for
+  // recipe_ingredients / recipe_steps / recipe_components — see
+  // create-recipe.ts's "recipe.replace_*" section header for why that's a
+  // delete-then-insert with no per-row LWW guard, unlike recipe.update.
+  | 'recipe.replace_ingredients'
+  | 'recipe.replace_steps'
+  | 'recipe.replace_components'
   | 'recipe.set_hero_image'
   // Phase 6, from live use: test/draft recipes accumulated in the library
   // with no front-end way to remove them. This one is a HARD delete —

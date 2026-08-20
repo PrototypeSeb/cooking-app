@@ -29,6 +29,7 @@ const Pick = lazy(() => import('./pages/Pick').then((m) => ({ default: m.Pick })
 const Pantry = lazy(() => import('./pages/Pantry').then((m) => ({ default: m.Pantry })))
 const Settings = lazy(() => import('./pages/Settings').then((m) => ({ default: m.Settings })))
 const AddRecipe = lazy(() => import('./pages/AddRecipe').then((m) => ({ default: m.AddRecipe })))
+const EditRecipe = lazy(() => import('./pages/EditRecipe').then((m) => ({ default: m.EditRecipe })))
 // Phase 8: reached from Settings, not the tab bar — not a daily surface,
 // so it stays lazy like every other secondary screen here.
 const IngredientCleanup = lazy(() => import('./pages/IngredientCleanup').then((m) => ({ default: m.IngredientCleanup })))
@@ -68,6 +69,7 @@ function AppRoutes({ onUnauthorized }: { onUnauthorized: () => void }) {
   if (route.name === 'pantry') return <Pantry onUnauthorized={onUnauthorized} />
   if (route.name === 'settings') return <Settings onUnauthorized={onUnauthorized} />
   if (route.name === 'add') return <AddRecipe onUnauthorized={onUnauthorized} />
+  if (route.name === 'edit') return <EditRecipe slug={route.slug} onUnauthorized={onUnauthorized} />
   if (route.name === 'cleanup') return <IngredientCleanup onUnauthorized={onUnauthorized} />
   return <Home onUnauthorized={onUnauthorized} />
 }
@@ -93,7 +95,7 @@ function AppShell({ onUnauthorized }: { onUnauthorized: () => void }) {
   // one screen shouldn't follow you to the next, and shouldn't take the
   // chrome (InstallBanner/indicator/TabBar) down with it either, which is
   // exactly what happened with no boundary at all (see ErrorBoundary.tsx).
-  const routeKey = route.name === 'detail' ? `detail:${route.slug}` : route.name
+  const routeKey = route.name === 'detail' || route.name === 'edit' ? `${route.name}:${route.slug}` : route.name
   return (
     <>
       <InstallBanner />
