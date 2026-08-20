@@ -32,6 +32,7 @@ export type Route =
   | { name: 'home' }
   | { name: 'library' }
   | { name: 'detail'; slug: string }
+  | { name: 'edit'; slug: string }
   | { name: 'plan' }
   | { name: 'grocery' }
   | { name: 'pick' }
@@ -41,6 +42,11 @@ export type Route =
   | { name: 'cleanup' }
 
 export function parsePath(pathname: string): Route {
+  // Matched before the plain detail route below — otherwise `/edit` would
+  // just fall into detailMatch's `[^/]+` and get swallowed as part of the
+  // slug, or (once that failed) fall through to the bare library route.
+  const editMatch = pathname.match(/^\/recipes\/([^/]+)\/edit\/?$/)
+  if (editMatch) return { name: 'edit', slug: decodeURIComponent(editMatch[1]) }
   const detailMatch = pathname.match(/^\/recipes\/([^/]+)\/?$/)
   if (detailMatch) return { name: 'detail', slug: decodeURIComponent(detailMatch[1]) }
   if (pathname.startsWith('/recipes')) return { name: 'library' }

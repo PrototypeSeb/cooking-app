@@ -41,7 +41,7 @@ const TABS: Array<{ route: Route['name']; path: string; label: string; Icon: Ico
  * detail and the add-recipe flow belong to the library; the pool, the pick
  * flow, settings and the cleanup queue all hang off Home. */
 function activeTab(current: Route['name']): Route['name'] {
-  if (current === 'detail' || current === 'add') return 'library'
+  if (current === 'detail' || current === 'edit' || current === 'add') return 'library'
   if (current === 'plan' || current === 'pick' || current === 'settings' || current === 'cleanup') return 'home'
   return current
 }
