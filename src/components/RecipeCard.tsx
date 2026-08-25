@@ -72,7 +72,13 @@ export function RecipeCard({ recipe, onAdded }: { recipe: RecipeSummary; onAdded
               ? `${imageUrl(recipe.heroImageKey, 'thumb')} 320w, ${imageUrl(recipe.heroImageKey, 'card')} 640w`
               : undefined
           }
-          imageSizes="(min-width: 1024px) 180px, (min-width: 640px) 220px, 45vw"
+          // Updated 2026-08-25 alongside RecipeLibrary's grid going from a
+          // narrow-pane `lg:grid-cols-2` (this hint's old 180px) to a
+          // full-width `lg:grid-cols-3 xl:grid-cols-4` — see that file's
+          // comment for why the pane went away. Re-measured live rather
+          // than only computed: RecipeLibrary.tsx's comment has the
+          // reasoning.
+          imageSizes="(min-width: 1280px) 260px, (min-width: 1024px) 230px, (min-width: 640px) 220px, 45vw"
           onImageError={() => setImageFailed(true)}
         >
           {/* PRD §6.2: "recipe_verified = false renders a subtle 'AI draft'

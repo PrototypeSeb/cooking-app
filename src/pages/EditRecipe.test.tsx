@@ -110,6 +110,19 @@ describe('EditRecipe — loading', () => {
     // the same read-only name, so two matches is correct here.
     expect(screen.getAllByText('White Onion')).toHaveLength(2)
     expect(screen.getByDisplayValue('Boil water')).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Meal type' })).toHaveValue('Pasta/Noodle')
+  })
+
+  it('shows a null meal type as the blank option, not "Other" or a crash — the exact gap that surfaced this field', async () => {
+    vi.spyOn(api, 'fetchRecipeDetail').mockResolvedValue(detail({ mealType: null }))
+    render(<EditRecipe slug="garlic-noodles" onUnauthorized={noop} />)
+    expect(await screen.findByRole('combobox', { name: 'Meal type' })).toHaveValue('')
+  })
+
+  it('keeps a legacy meal type value visible as its own option rather than silently blanking it', async () => {
+    vi.spyOn(api, 'fetchRecipeDetail').mockResolvedValue(detail({ mealType: 'Batch prep' }))
+    render(<EditRecipe slug="garlic-noodles" onUnauthorized={noop} />)
+    expect(await screen.findByRole('combobox', { name: 'Meal type' })).toHaveValue('Batch prep')
   })
 
   it('escalates a 401 rather than swallowing it', async () => {
@@ -142,6 +155,18 @@ describe('EditRecipe — saving', () => {
     const [, payload] = submitOp.mock.calls[0]
     expect(payload.title).toBe('Garlic Noodles, Extra Garlic')
     expect(payload.recipeId).toBe(5)
+  })
+
+  it('fires recipe.update with a changed meal type', async () => {
+    vi.spyOn(api, 'fetchRecipeDetail').mockResolvedValue(detail({ mealType: null }))
+    const submitOp = vi.spyOn(api, 'submitOp').mockResolvedValue(true)
+    render(<EditRecipe slug="garlic-noodles" onUnauthorized={noop} />)
+
+    const select = await screen.findByRole('combobox', { name: 'Meal type' })
+    fireEvent.change(select, { target: { value: 'Main' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+
+    await waitFor(() => expect(submitOp).toHaveBeenCalledWith('recipe.update', expect.objectContaining({ mealType: 'Main' })))
   })
 
   it('leaves an untouched ingredient linked, and only touches the row that changed', async () => {

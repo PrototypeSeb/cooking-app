@@ -74,9 +74,15 @@ function handleBack() {
  * outline-only button would wash out against the placeholder's pale
  * background. `h-11 w-11` (44px) matches the tap-target floor this
  * codebase already converged on elsewhere (see the servings +/- buttons
- * below, PlanEntryCard's kebab). `lg:hidden`: at the `lg:` breakpoint
- * App.tsx already renders the library beside the detail pane in a two-pane
- * layout, so a back control here would be redundant chrome.
+ * below, PlanEntryCard's kebab).
+ *
+ * No longer `lg:hidden` (2026-08-25): that assumed App.tsx always rendered
+ * the library visibly beside the detail pane at `lg:`, making a back
+ * control here redundant chrome. Recipes is now a full-width library with
+ * detail opening as a centered peek dialog on top of it (App.tsx) — the
+ * library is hidden behind that dialog, not sitting next to it, so this is
+ * the peek's only visible close affordance. Same control, every
+ * breakpoint, one behavior to reason about.
  */
 function BackButton() {
   return (
@@ -84,7 +90,7 @@ function BackButton() {
       type="button"
       onClick={handleBack}
       aria-label="Back"
-      className="absolute top-3 left-3 z-10 flex h-11 w-11 items-center justify-center rounded-full bg-black/50 text-white backdrop-blur-sm hover:bg-black/60 lg:hidden"
+      className="absolute top-3 left-3 z-10 flex h-11 w-11 items-center justify-center rounded-full bg-black/50 text-white backdrop-blur-sm hover:bg-black/60"
     >
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className="h-5 w-5" aria-hidden="true">
         <path d="M15 18l-6-6 6-6" />
@@ -218,7 +224,7 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
     // docs/PROGRESS.md): a barely-visible "Loading…" reads as broken on a
     // slow connection, where this state shows far more often and longer.
     return (
-      <div className="mx-auto w-full max-w-2xl pb-24 lg:pb-10 lg:pt-8" aria-busy="true" aria-label="Loading recipe">
+      <div className="mx-auto w-full max-w-2xl pb-24 lg:pb-10" aria-busy="true" aria-label="Loading recipe">
         <div className="relative">
           <BackButton />
           <SkeletonBlock className="aspect-4/3 w-full sm:rounded-b-2xl" />
@@ -247,7 +253,7 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
   }
 
   return (
-    <article className="mx-auto w-full max-w-2xl pb-24 lg:pb-10 lg:pt-8">
+    <article className="mx-auto w-full max-w-2xl pb-24 lg:pb-10">
       <div className="relative aspect-4/3 w-full overflow-hidden bg-neutral-100 sm:rounded-b-2xl">
         <BackButton />
         {recipe.heroImageKey && !imageFailed ? (

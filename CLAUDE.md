@@ -4,24 +4,43 @@ Mobile-first PWA replacing a Notion meal-planning system for a two-person
 household. Full spec: `docs/PRD.md` — read the relevant section before
 building a feature. Do not re-derive decisions already logged there (§13).
 
-## Current state (2026-08-25, desktop interface + ingredient editor)
+## Current state (2026-08-25, Recipes peek layout + meal type editing)
 
-Read the newest docs/PROGRESS.md entry ("Desktop interface + ingredient-
-editor rework"). Branch `desktop-interface`. The app was phone-only by
-accident, not by design, and this pass made it usable at a desk.
+Read the two newest docs/PROGRESS.md entries ("Recipes desktop layout +
+meal type editing" and, immediately before it, "Desktop interface +
+ingredient-editor rework") — this section covers both; the app was
+phone-only by accident, not by design, and these two same-day passes made
+it usable at a desk. The first four bullets are the newer, Recipes-
+specific follow-up; the rest still hold from the pass underneath it.
 
-- **There was no desktop navigation at all.** `TabBar` has carried
-  `lg:hidden` since the Blend redesign and nothing ever replaced it — at
-  >=1024px you could not reach Home, Grocery, Pantry or Settings except by
-  editing the URL. `DesktopNav.tsx` is now the `>=lg` rail (`w-60`,
-  `fixed`); `App.tsx` offsets **only** the route content with `lg:pl-60`.
-  Overlays (InstallBanner, PendingChangesIndicator, PlusMenu, QuickAdd,
-  Toast) sit deliberately OUTSIDE that wrapper — pulling them in shifts
-  every sheet 240px right. Both navs read `components/navItems.ts`; don't
-  inline `TABS`/`activeTab()` back into either one.
-- **`RecipeLibrary`'s desktop grid is `lg:grid-cols-2` on purpose.** It
-  renders inside the §7.3 master column (`lg:w-[360px] xl:w-[420px]`), not
-  full width. 4-up would put cards at ~70px. Measured, not guessed.
+- **Recipes' §7.3 two-pane master/detail split is GONE.** The library is
+  full-width at every breakpoint now (`RecipeLibrary`'s own `max-w-6xl`
+  governs it, same as `sm:`/`md:` always did); opening a recipe on desktop
+  layers a centered peek dialog on top of the (still-mounted, just hidden)
+  library instead of squeezing it into a permanent `lg:w-[360px]
+  xl:w-[420px]` side pane. **`RecipeLibrary`'s grid is `lg:grid-cols-3
+  xl:grid-cols-4`, not `lg:grid-cols-2`** — the 2-up choice was correct
+  *for the pane*, and the pane is what was wrong. Re-measured live: 261px
+  cards in a 4-up grid at 1440px.
+- **The peek uses a real JS breakpoint check (`lib/useIsDesktop.ts`), not
+  a CSS `hidden lg:block` toggle** — unlike the library's own hiding
+  trick. `RecipeDetail` does its own fetch; CSS-hiding one of two
+  simultaneously-mounted copies would fetch twice. Below `lg:` but above
+  ~672px (tablet, landscape phone), an unconditional backdrop would also
+  have live clickable margin beside the centered content that could bounce
+  the user out of a recipe by mistake. `useIsDesktop()` makes the desktop
+  peek simply not exist below `lg:`, full stop.
+- **No focus trap, no Escape-to-close on the peek — deliberate, not an
+  oversight.** A global Escape listener risked racing Cook Mode's or
+  AddToPlanSheet's own key handling, unaudited this pass. Backdrop-click
+  and the now-always-visible `BackButton` (no longer `lg:hidden`) are the
+  only close affordances. Real gap if it matters for keyboard/SR use.
+- **Meal type can finally be edited.** `recipe.update`'s server side
+  already accepted `mealType` — `EditRecipe.tsx` just never had a control
+  for it, which is why Chicken Tikka Masala (`meal_type IS NULL`) rendered
+  as "Other" with no way to fix it. `MEAL_TYPES` is the 10-value taxonomy
+  confirmed live against production; a value outside it (taxonomy drift)
+  shows as its own extra option rather than getting silently blanked.
 - **`useHideOnScroll` is off at >=1024px** — two-flick reveal is right for
   a thumb, wrong for a wheel. Its `matchMedia` calls are optional-chained
   because jsdom has none, plus a legacy `addListener` fallback for Safari.

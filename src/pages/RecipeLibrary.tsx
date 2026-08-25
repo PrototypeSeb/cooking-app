@@ -145,29 +145,23 @@ function RecipeResults({
       </ul>
     )
   }
-  // Desktop columns (2026-08-25) — measured live, not assumed. `sm:`/`md:`
-  // below are untouched: below `lg:` this screen is genuinely full-width,
-  // no sidebar and no split. At `lg:` and up it is NOT full-width: App.tsx's
-  // pre-existing §7.3 two-pane master/detail split (`route.name === 'library'
-  // || 'detail'`) always renders this screen inside a `lg:w-[360px]
-  // xl:w-[420px]` master column beside the detail pane — every visit to
-  // Recipes at `lg:`, whether or not a recipe is open, not just once one is
-  // selected. `max-w-6xl` on the outer container (left alone per spec) is
-  // therefore moot at `lg:`/`xl:`: the real cap is the 360–420px pane.
-  // `md:grid-cols-4` was inherited straight through into that pane and
-  // never corrected, because the app "has only ever been used on a phone"
-  // (CLAUDE.md) — nobody had actually opened this at `lg:` width to notice.
-  // Verified in the running app: at `lg:` (360px pane) a flat grid has
-  // ~312px to work with after padding; at `xl:` (420px pane) ~372px.
-  // `grid-cols-2` there lands at ~150px (lg) to ~180px (xl) per card — the
-  // 180px is not a coincidence, it's exactly `RecipeCard.tsx`'s own
-  // `imageSizes="(min-width: 1024px) 180px, …"`, i.e. the card was already
-  // designed for a 2-up column at this width. `lg:grid-cols-2` (no further
-  // `xl:` bump — the design target is flat at 180px, not larger) restores
-  // that. Do NOT "restore" `lg:grid-cols-5` from git history — that number
-  // predates the master/detail split and was never actually seen rendered.
+  // Desktop columns (2026-08-25, superseding the same-day two-pane-era
+  // note this replaced). Recipes is now a full-width library at every
+  // breakpoint (App.tsx: opening a recipe on desktop layers a centered
+  // peek dialog on top of the library instead of permanently squeezing it
+  // into a `lg:w-[360px] xl:w-[420px]` master column) — `max-w-6xl` on the
+  // outer container genuinely governs width at `lg:`/`xl:` now, the way it
+  // already did at `sm:`/`md:`. `lg:grid-cols-2` from that narrow-pane era
+  // is stale: verified live in the running app, at `lg:` (>=1024px browser
+  // width, minus DesktopNav's 240px rail) the grid has ~700–1100px to work
+  // with depending on monitor width, not the ~312–372px a 360–420px pane
+  // gave it. `lg:grid-cols-3 xl:grid-cols-4` lands cards in the ~230–360px
+  // range across that span — see `RecipeCard.tsx`'s `imageSizes`, updated
+  // to match. Do NOT "restore" `lg:grid-cols-5` from git history either —
+  // that number predates BOTH the master/detail split and this peek
+  // redesign, and was never actually measured against either layout.
   return (
-    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-2">
+    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-3 xl:grid-cols-4">
       {recipes.map((recipe) => (
         <RecipeCard key={recipe.id} recipe={recipe} onAdded={onAdded} />
       ))}
@@ -586,7 +580,7 @@ export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }
         <>
           {slow && <p className="pb-2 text-center text-xs font-semibold text-neutral-600">Still loading — this can take a moment on a slow connection.</p>}
           {viewMode === 'grid' ? (
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-2" aria-busy="true" aria-label="Loading recipes">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-3 xl:grid-cols-4" aria-busy="true" aria-label="Loading recipes">
               {Array.from({ length: 10 }, (_, i) => (
                 <SkeletonCard key={i} />
               ))}

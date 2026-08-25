@@ -4126,3 +4126,140 @@ hardware — safe-area insets, the on-screen keyboard against the new sticky
 save bar, and PWA install. The §8.4 two-phone airplane-mode regression was
 not re-run; nothing in this pass touches the write queue or cache, but that
 is reasoning, not a test result.
+
+## Recipes desktop layout + meal type editing (2026-08-25, second pass)
+
+Two follow-up fixes after the first desktop-interface pass shipped, both
+reported directly by Sebastian on real use: the Recipes screen wasted most
+of the window, and Chicken Tikka Masala's meal type couldn't be fixed from
+the app at all. Read this before touching `App.tsx`'s library/detail
+branch, `RecipeLibrary.tsx`'s grid, or `EditRecipe.tsx`'s metadata section.
+
+### Recipes is now full-width, with a peek dialog instead of a side pane
+
+The §7.3 two-pane master/detail split (`lg:w-[360px] xl:w-[420px]` library
+beside a detail pane) is gone. It had been squeezing the library into a
+narrow column at **every** visit to Recipes at `lg:`, whether or not a
+recipe was even open — which is exactly why the previous pass had already
+capped `RecipeLibrary`'s grid at `lg:grid-cols-2`: that cap was correct
+*for the pane*, but the pane itself was the actual bug.
+
+- The library now renders full width at every breakpoint — no special
+  scroll container, no side-by-side flex. `RecipeLibrary`'s own
+  `max-w-6xl` governs its width the same way it already did at `sm:`/`md:`.
+- Opening a recipe on desktop layers a centered "peek" dialog on top of
+  the (still-mounted, just hidden) library instead of taking over most of
+  the window: a `fixed inset-0` backdrop, a `max-w-2xl` rounded card,
+  `overflow-y-auto` on the backdrop so a long recipe scrolls the whole
+  dialog rather than being trapped in a fixed-height card. Backdrop click
+  closes to `/recipes`; clicking inside the card does not (verified live —
+  a synthetic click dispatched on the card bubbles up but is stopped
+  before reaching the backdrop's handler).
+- Mobile is untouched: still a plain full-screen swap, same as before this
+  pass.
+
+**Why this needed a real JS breakpoint check (`src/lib/useIsDesktop.ts`,
+new) instead of the CSS-only `hidden lg:block` trick the library itself
+still uses.** Two reasons, both concrete:
+1. `RecipeDetail` does its own network fetch. CSS-hiding one of two
+   simultaneously-mounted copies (mobile + desktop) would still mount and
+   fetch both — the library's own trick is only cheap because
+   `RecipeLibrary` was *already* going to be mounted regardless.
+2. Below `lg:` but above `RecipeDetail`'s own `max-w-2xl` (~672px) — a
+   tablet, or a wide phone in landscape — a CSS-only backdrop spanning the
+   full width would have live margin beside the centered content. An
+   unconditional backdrop-click-to-close there would catch a tap in that
+   margin and bounce the user out of a recipe they never asked to leave.
+   `useIsDesktop()` makes that backdrop simply not exist below `lg:`,
+   rather than exist-but-hopefully-harmless.
+
+`useIsDesktop()` mirrors `useHideOnScroll.ts`'s own private `matchMedia`
+gate (optional-chained for jsdom, `addListener` fallback for older
+WebKit) as a reusable hook, rather than a third private copy.
+
+**Known, deliberate gap:** no focus trap, no Escape-to-close. Escape was
+left out specifically to avoid a global keydown listener racing against
+Cook Mode's or `AddToPlanSheet`'s own key handling — this pass did not
+audit those closely enough to be sure they wouldn't double-fire. Closing
+via the backdrop or the now-always-visible back button (see below) is
+enough for now; a real focus trap is a follow-up if it turns out to
+matter for keyboard/screen-reader use. Said plainly rather than silently
+shipped as "handled."
+
+**`RecipeDetail.tsx`'s `BackButton` is no longer `lg:hidden`.** That
+`lg:hidden` assumed the library was always visible beside the detail pane
+at `lg:`, making a back control redundant. It's now the peek's only
+visible close affordance — same control, every breakpoint. Its `lg:pt-8`
+top padding (both the loading skeleton and the loaded `<article>`) is
+gone too — it existed to give the old bordered side-pane breathing room
+from the top of its container; inside a rounded peek card it just left an
+ugly gap of blank card background above the hero photo. The peek wrapper
+in `App.tsx` provides its own vertical spacing instead (`my-10` on the
+card, within the scrolling backdrop).
+
+**`RecipeLibrary`'s grid is `lg:grid-cols-3 xl:grid-cols-4` now, not
+`lg:grid-cols-2`.** The comment explaining the old 2-up choice explicitly
+named the master-pane constraint as its reason — now that the pane is
+gone, re-measured live rather than re-guessed: at 1440px browser width
+(minus DesktopNav's 240px rail) cards land at 261px in a 4-up grid,
+almost exactly matching the updated `RecipeCard.tsx` `imageSizes` hint
+(`(min-width: 1280px) 260px, (min-width: 1024px) 230px, …`). Do not
+"restore" `lg:grid-cols-5` from git history — that number predates both
+the master/detail split and this peek redesign, and was never actually
+measured against either layout.
+
+### Meal type can finally be edited
+
+`EditRecipe.tsx`'s own header comment already claimed `recipe.update`
+covered "title/servings/cook time/cuisine/meal type/notes" — the server
+side (`workers/api/src/import/create-recipe.ts`'s `EDITABLE_FIELDS`)
+genuinely did, mapping `mealType` to the `meal_type` column with the same
+LWW guard as every other scalar field. **The screen simply never had a
+control for it.** `recipe.mealType` was fetched and displayed nowhere and
+editable nowhere — this is a pure client-side gap, not a server change.
+
+Confirmed directly against production D1 (2026-08-25): exactly the 10
+values PRD §4.6 describes (Breakfast, Sandwich/Wrap, Pasta/Noodle, Soup,
+Salad, Bowl, Pizza, Main, Side, Dessert), plus 3 recipes with
+`meal_type IS NULL` — **Chicken Tikka Masala among them**, which is the
+recipe that actually surfaced this gap (it was rendering as "Other" only
+because `RecipeLibrary.tsx`'s grouping falls back to that label for a
+null value — there is no real "Other" meal type in the taxonomy).
+
+- `MEAL_TYPES` — a local const mirroring those 10 values, same "no
+  endpoint returns this list" reasoning as the existing `ALLERGENS` const
+  in the same file.
+- A `<select>` right after Name, matching `EDITABLE_FIELDS`' own field
+  order (title, mealType, cuisine, …).
+- **A value outside the 10 is shown as its own extra option, never
+  silently blanked.** Verified live: a fixture with `mealType: 'Dinner'`
+  (not one of the 10) renders 12 options — blank, "Dinner" first, then the
+  canonical 10 — with "Dinner" staying selected. Real production data can
+  and does drift from a taxonomy doc; this editor must never destroy a
+  value just because it's stale.
+- Wired into the existing dirty-check factoring (`metadataChanged`,
+  `anyDirty`) and both the Ctrl/Cmd+S and `beforeunload` guards — same
+  pattern the earlier ingredient-editor pass established, not a new one.
+- Verified end-to-end in the fetch-stub harness: changing a null-mealType
+  recipe's dropdown to "Main" and saving fires exactly
+  `recipe.update({ mealType: 'Main', ... })` — a real captured network
+  payload, not just a state assertion.
+
+### Verified
+
+Full suite (1015/1015, up from 1008), `tsc --noEmit` clean, `oxlint`
+clean (no new warnings), production build clean. Eye-verified in
+`blend-preview.html` at 1440px and 375px: full-width grid at the right
+column count and measured card width, peek dialog opens/closes correctly
+(backdrop-click closes, inner-click doesn't, confirmed by dispatching real
+click events and reading `location.pathname`), mobile shows no peek
+machinery at all and no overflow, meal type select renders and saves
+correctly at both breakpoints.
+
+**Not verified:** real iOS/Safari hardware, same caveat as the first
+desktop-interface pass. The peek dialog in particular — its scroll
+behavior, and how it interacts with the on-screen keyboard if a sheet
+inside `RecipeDetail` opens a text input — has only been checked in a
+1440px desktop browser and a 375px emulated mobile viewport, never on an
+actual iPad (the width band `useIsDesktop`'s own docblock calls out as
+the reason it exists).

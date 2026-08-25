@@ -69,6 +69,18 @@ import { navigate } from '../router'
 // a network round trip just to render nine checkboxes.
 const ALLERGENS = ['peanuts', 'tree_nuts', 'milk', 'eggs', 'fish', 'shellfish', 'soy', 'wheat', 'sesame'] as const
 
+// The 10-value taxonomy PRD §4.6 describes ("10 options, all 10 in use.
+// Clean. Port as-is") — confirmed against production D1 2026-08-25: these
+// exact 10 strings, nothing else, plus 3 recipes with `meal_type IS NULL`
+// (Chicken Tikka Masala among them — the recipe that surfaced this gap:
+// this screen had no control for the field at all, so a null meal type
+// could never be fixed from the app). No endpoint returns this list either,
+// same reasoning as ALLERGENS above. The `<select>` below also injects the
+// recipe's OWN current value as an extra option first if it's ever
+// something outside this list — never silently blank out a real value the
+// taxonomy has since moved on from.
+const MEAL_TYPES = ['Breakfast', 'Sandwich/Wrap', 'Pasta/Noodle', 'Soup', 'Salad', 'Bowl', 'Pizza', 'Main', 'Side', 'Dessert'] as const
+
 let keySeq = 0
 function nextKey(): string {
   keySeq += 1
@@ -630,9 +642,18 @@ function ComponentPicker({
 // guard both just need "is ANYTHING dirty". Factored out here so there's
 // one definition of "changed" instead of two that could drift apart.
 
-function metadataChanged(recipe: RecipeDetailType, title: string, servings: string, cookTime: string, cuisine: string, notes: string): boolean {
+function metadataChanged(
+  recipe: RecipeDetailType,
+  title: string,
+  mealType: string,
+  servings: string,
+  cookTime: string,
+  cuisine: string,
+  notes: string,
+): boolean {
   return (
     title.trim() !== recipe.title ||
+    mealType !== (recipe.mealType ?? '') ||
     servings !== String(recipe.servings) ||
     cookTime !== (recipe.cookTimeMinutes === null ? '' : String(recipe.cookTimeMinutes)) ||
     cuisine !== (recipe.cuisine ?? '') ||
@@ -674,6 +695,7 @@ function componentsChanged(recipe: RecipeDetailType, allRecipes: RecipeSummary[]
 function anyDirty(
   recipe: RecipeDetailType,
   title: string,
+  mealType: string,
   servings: string,
   cookTime: string,
   cuisine: string,
@@ -684,7 +706,7 @@ function anyDirty(
   componentLines: EditComponentLine[],
 ): boolean {
   return (
-    metadataChanged(recipe, title, servings, cookTime, cuisine, notes) ||
+    metadataChanged(recipe, title, mealType, servings, cookTime, cuisine, notes) ||
     ingredientsChanged(recipe, ingredientLines) ||
     stepsChanged(recipe, stepLines) ||
     componentsChanged(recipe, allRecipes, componentLines) === true
@@ -699,6 +721,9 @@ export function EditRecipe({ slug, onUnauthorized }: { slug: string; onUnauthori
   const [allRecipes, setAllRecipes] = useState<RecipeSummary[] | null>(null)
 
   const [title, setTitle] = useState('')
+  // '' means "no meal type set" (null on the wire) — same convention as
+  // `cuisine` below, not a real taxonomy value of its own.
+  const [mealType, setMealType] = useState('')
   const [servings, setServings] = useState('')
   const [cookTime, setCookTime] = useState('')
   const [cuisine, setCuisine] = useState('')
@@ -724,6 +749,7 @@ export function EditRecipe({ slug, onUnauthorized }: { slug: string; onUnauthori
         setRecipe(r)
         if (r) {
           setTitle(r.title)
+          setMealType(r.mealType ?? '')
           setServings(String(r.servings))
           setCookTime(r.cookTimeMinutes === null ? '' : String(r.cookTimeMinutes))
           setCuisine(r.cuisine ?? '')
@@ -775,7 +801,7 @@ export function EditRecipe({ slug, onUnauthorized }: { slug: string; onUnauthori
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [busy, recipe, title, servings, cookTime, cuisine, notes, ingredientLines, stepLines, componentLines, allRecipes])
+  }, [busy, recipe, title, mealType, servings, cookTime, cuisine, notes, ingredientLines, stepLines, componentLines, allRecipes])
 
   // Unsaved-changes guard — reuses the exact same change-detection `save()`
   // fires ops from (via the helpers above `EditRecipe`), rather than a
@@ -784,14 +810,14 @@ export function EditRecipe({ slug, onUnauthorized }: { slug: string; onUnauthori
     if (!recipe) return
     function onBeforeUnload(e: BeforeUnloadEvent) {
       if (!recipe) return
-      if (anyDirty(recipe, title, servings, cookTime, cuisine, notes, ingredientLines, stepLines, allRecipes, componentLines)) {
+      if (anyDirty(recipe, title, mealType, servings, cookTime, cuisine, notes, ingredientLines, stepLines, allRecipes, componentLines)) {
         e.preventDefault()
         e.returnValue = ''
       }
     }
     window.addEventListener('beforeunload', onBeforeUnload)
     return () => window.removeEventListener('beforeunload', onBeforeUnload)
-  }, [recipe, title, servings, cookTime, cuisine, notes, ingredientLines, stepLines, componentLines, allRecipes])
+  }, [recipe, title, mealType, servings, cookTime, cuisine, notes, ingredientLines, stepLines, componentLines, allRecipes])
 
   // Must run before the early returns below (recipe===undefined while
   // loading, etc.) — hooks can't be conditional, and `ingredientLines` is
@@ -852,11 +878,12 @@ export function EditRecipe({ slug, onUnauthorized }: { slug: string; onUnauthori
     let ok = true
 
     // 1. Scalar fields — recipe.update, only when something actually changed.
-    if (metadataChanged(recipe!, title, servings, cookTime, cuisine, notes)) {
+    if (metadataChanged(recipe!, title, mealType, servings, cookTime, cuisine, notes)) {
       ok =
         (await submitOp('recipe.update', {
           recipeId: recipe!.id,
           title: title.trim(),
+          mealType: mealType === '' ? null : mealType,
           servings: servings === '' ? undefined : Number(servings),
           cookTimeMinutes: cookTime === '' ? null : Number(cookTime),
           cuisine: cuisine.trim() === '' ? null : cuisine.trim(),
@@ -917,6 +944,20 @@ export function EditRecipe({ slug, onUnauthorized }: { slug: string; onUnauthori
       <section className="flex flex-col gap-4">
         <Field label="Name">
           <input value={title} onChange={(e) => setTitle(e.target.value)} className={inputClass} />
+        </Field>
+        <Field label="Meal type">
+          <select value={mealType} onChange={(e) => setMealType(e.target.value)} className={inputClass}>
+            <option value="">—</option>
+            {/* A legacy value outside the current 10 (taxonomy drift, not
+                a bug) still needs to show as itself rather than snap to
+                blank — injected first, deduped against the real list. */}
+            {mealType !== '' && !MEAL_TYPES.includes(mealType as (typeof MEAL_TYPES)[number]) && <option value={mealType}>{mealType}</option>}
+            {MEAL_TYPES.map((mt) => (
+              <option key={mt} value={mt}>
+                {mt}
+              </option>
+            ))}
+          </select>
         </Field>
         <div className="flex gap-3">
           <div className="min-w-0 flex-1">

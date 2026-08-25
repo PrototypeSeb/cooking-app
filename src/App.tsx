@@ -7,11 +7,12 @@ import { InstallBanner } from './components/InstallBanner'
 import { PendingChangesIndicator } from './components/PendingChangesIndicator'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { Home } from './pages/Home'
-import { RouterProvider, useRoute } from './router'
+import { navigate, RouterProvider, useRoute } from './router'
 import { useGroceryNeededCount } from './lib/useGroceryCount'
 import { PlusMenu } from './components/PlusMenu'
 import { QuickAdd, type QuickAddMode } from './components/QuickAdd'
 import { Toast, useToast } from './components/Toast'
+import { useIsDesktop } from './lib/useIsDesktop'
 
 // Phase 5 hardening: `Home` is the default landing route and stays eager
 // (there's no meaningful "later" to defer it to — it's what every cold
@@ -39,28 +40,84 @@ type AuthState = 'checking' | 'authenticated' | 'unauthenticated'
 
 function AppRoutes({ onUnauthorized }: { onUnauthorized: () => void }) {
   const route = useRoute()
+  // Only consulted for Recipes, below — a hook call still has to be
+  // unconditional (Rules of Hooks), so it lives here rather than inside
+  // the `if` that actually uses it.
+  const isDesktop = useIsDesktop()
 
-  // §7.3: iPad/desktop get a two-pane master/detail layout for Recipes —
-  // the library stays mounted on the left so switching recipes doesn't
-  // re-fetch or re-scroll it. Phone (below `lg`) shows one screen at a
-  // time instead. Home/Plan/Grocery are single full-width surfaces at
-  // every breakpoint — the master/detail split is a Recipes-only pattern.
+  // §7.3 REVISED (2026-08-25): the library used to live permanently
+  // squeezed into a `lg:w-[360px] xl:w-[420px]` master column beside the
+  // detail pane, at every visit to Recipes, whether or not a recipe was
+  // even open — which is exactly why RecipeLibrary's grid had been capped
+  // at 2 columns and its content read as "a very small portion of the
+  // window." Recipes is now a full-width library at every breakpoint
+  // (`RecipeLibrary`'s own `max-w-6xl` governs its width, same as `sm:`/
+  // `md:` always did), and opening a recipe on desktop layers a centered
+  // "peek" dialog on top of it instead of stealing most of the window
+  // permanently. The library stays mounted underneath the whole time
+  // (just CSS-hidden while a peek or the mobile full-screen view is up),
+  // so closing it lands you back exactly where you were scrolled/filtered
+  // — the one part of the old two-pane reasoning that was worth keeping.
+  //
+  // Mobile keeps the plain full-screen swap it always had: below `lg:`
+  // there's no room for a centered dialog, and `RecipeDetail` replaces the
+  // whole screen exactly as before.
+  //
+  // `isDesktop` (a JS `matchMedia` read, not a Tailwind `lg:` class) is
+  // what picks between the two — not CSS visibility on a single shared
+  // tree. `RecipeDetail` does its own network fetch and can have its own
+  // sheets open (Cook Mode, Add to Plan); mounting BOTH the mobile and
+  // desktop versions simultaneously and hiding one with `lg:hidden` would
+  // fetch the recipe twice and run two independent instances. Below
+  // `lg:`, `RecipeDetail`'s own `max-w-2xl` can also leave real, clickable
+  // page margin beside it once the viewport is wider than ~672px but
+  // still under 1024px (a tablet, or a wide phone in landscape) — a CSS-
+  // only backdrop-click-to-close in that band would catch clicks in that
+  // margin and bounce the user out of a recipe they never asked to leave.
+  // See `useIsDesktop.ts`'s own docblock for the full reasoning.
   if (route.name === 'library' || route.name === 'detail') {
+    const isDetail = route.name === 'detail'
     return (
-      <div className="lg:flex lg:h-svh lg:overflow-hidden">
-        <div className={`lg:h-svh lg:w-[360px] xl:w-[420px] lg:shrink-0 lg:overflow-y-auto lg:border-r lg:border-neutral-200 ${route.name === 'detail' ? 'hidden lg:block' : ''}`}>
+      <>
+        <div className={isDetail ? 'hidden' : ''}>
           <RecipeLibrary onUnauthorized={onUnauthorized} />
         </div>
-        <div className="lg:h-svh lg:flex-1 lg:overflow-y-auto">
-          {route.name === 'detail' ? (
-            <RecipeDetail slug={route.slug} onUnauthorized={onUnauthorized} />
-          ) : (
-            <div className="hidden items-center justify-center text-sm text-neutral-600 lg:flex lg:h-full">
-              Select a recipe
+        {isDetail && !isDesktop && <RecipeDetail slug={route.slug} onUnauthorized={onUnauthorized} />}
+        {isDetail && isDesktop && (
+          // Same backdrop-click-to-close convention as every other sheet
+          // in this app (AddToPlanSheet, QuickAdd): a `fixed inset-0`
+          // click-catcher behind a card that stops its own clicks from
+          // bubbling. `overflow-y-auto` on the backdrop itself (not a
+          // second scroll container inside the card) so a long recipe
+          // scrolls the whole dialog, backdrop included, rather than
+          // trapping scroll inside a fixed-height card.
+          //
+          // Known gap, not fixed here: no focus trap and no Escape-to-
+          // close. Escape was deliberately left out rather than risking a
+          // global keydown listener racing against Cook Mode's or
+          // AddToPlanSheet's own key handling, which this pass did not
+          // audit closely enough to be sure wouldn't double-fire. Closing
+          // via the backdrop or Recipe Detail's own visible back button
+          // (no longer `lg:hidden` — see RecipeDetail.tsx) is sufficient
+          // for now; a real focus trap is a follow-up if this turns out
+          // to matter for keyboard/screen-reader use.
+          <div
+            className="fixed inset-0 z-30 overflow-y-auto bg-neutral-900/40"
+            onClick={() => navigate('/recipes')}
+            role="presentation"
+          >
+            <div
+              className="mx-auto my-10 w-[calc(100%-2rem)] max-w-2xl overflow-hidden rounded-[28px] bg-neutral-0 shadow-2xl shadow-neutral-900/25"
+              onClick={(e) => e.stopPropagation()}
+              role="dialog"
+              aria-modal="true"
+              aria-label="Recipe details"
+            >
+              <RecipeDetail slug={route.slug} onUnauthorized={onUnauthorized} />
             </div>
-          )}
-        </div>
-      </div>
+          </div>
+        )}
+      </>
     )
   }
 
