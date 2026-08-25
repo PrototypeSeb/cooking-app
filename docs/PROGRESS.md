@@ -4273,7 +4273,7 @@ at https://cooking-app-api.smorontablanco.workers.dev.
 
 Deploy verified rather than assumed, same standard as the prior ship note:
 production's bundle hash matches the local build, the live main chunk
-contains `dialog`/ (the peek), the live `RecipeLibrary` chunk
+contains `dialog` and `aria-modal` (the peek), the live `RecipeLibrary` chunk
 contains `lg:grid-cols-3 xl:grid-cols-4`, the live `EditRecipe` chunk
 contains the "Meal type" label and the full canonical taxonomy including
 "Sandwich/Wrap", and the site boots with zero console errors.
