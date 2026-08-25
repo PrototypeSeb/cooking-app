@@ -4023,7 +4023,7 @@ pre-existing `App.test.tsx` tests; there's also a legacy
 `addListener`/`removeListener` fallback for older WebKit, which matters
 because Safari is this app's primary real browser.
 
-### 5. `scripts/fix-bare-duplicate-ingredients.ts` (new) — NOT YET APPLIED
+### 5. `scripts/fix-bare-duplicate-ingredients.ts` (new) — APPLIED TO PRODUCTION
 
 The earlier `fix-ingredient-duplicates.ts` only ever matched leftover rows
 against *unlinked text* rows. It never compared a leftover against rows
@@ -4047,10 +4047,23 @@ by default, and `--apply --remote` additionally requires
 doesn't carry this bug pattern, consistent with the known local/remote
 drift. Don't read that as "already fixed".
 
-Apply with:
-```
-node --env-file=.env scripts/fix-bare-duplicate-ingredients.ts --apply --remote --i-have-a-backup
-```
+**Applied to remote D1 this session**, after confirming the R2 backup for
+2026-08-25 (08:00 UTC, 20 tables) existed AND that all 119 target ids were
+individually recoverable from it — the `--i-have-a-backup` flag was checked,
+not just asserted. Result, verified independently after the run:
+
+| | before | after |
+|---|---|---|
+| `recipe_ingredients` rows | 2290 | 2171 (−119 exactly) |
+| duplicate `(recipe, ingredient)` groups | 136 | 28 |
+| bare duplicates with a surviving real row | 119 | **0** |
+| recipes | 233 | 233 (no cascade) |
+
+**All 28 remaining groups are genuine repeat-use** — every row in every one
+of them carries real content; zero all-bare/no-survivor groups remain. Those
+28 are the cornstarch-in-marinade-and-sauce case, and the editor now labels
+them "probably deliberate" with no delete button. Nothing further to do to
+them.
 
 ### Two invisible-control bugs found by eye, not by tests
 

@@ -40,12 +40,14 @@ accident, not by design, and this pass made it usable at a desk.
   matcher already failed on these — score orders, it doesn't gate).
 - **`parseAmountInput` used to drop every fraction.** `Number('1/2')` is
   NaN, so `1/2`, `1 1/2` and `½` silently saved as `null`. Now parsed.
-- **`scripts/fix-bare-duplicate-ingredients.ts` is written and audited but
-  NOT APPLIED.** 119 bare duplicate rows across 56 recipes on remote,
-  independently verified against production (0 carry content, 0 lack a
-  survivor). PK-only DELETEs; `--apply --remote` needs
-  `--i-have-a-backup`. `--local` finds 0 — that's the known local/remote
-  drift, not "already fixed".
+- **`scripts/fix-bare-duplicate-ingredients.ts` HAS BEEN APPLIED to remote
+  D1** (2026-08-25). 119 bare duplicate rows deleted across 56 recipes;
+  2290 -> 2171 rows, 136 -> 28 duplicate groups, 0 bare duplicates left.
+  **The 28 that remain are all genuine repeat-use** (cornstarch in both a
+  marinade and a sauce) — real data, not a backlog. Do not "finish the
+  job" by deleting them. Re-running the script is a safe no-op.
+  `--local` still finds 0 candidates: that is the known local/remote
+  drift, not evidence the fix did nothing.
 - **`blend-preview.html` now serves real recipe bodies**, not
   `ingredients: []`. It caught mobile tap targets at 36/24/16px against a
   44px floor that the 1008-test suite passed straight over. Keep using it.
