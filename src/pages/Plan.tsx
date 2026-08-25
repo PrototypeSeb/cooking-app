@@ -120,7 +120,7 @@ export function Plan({ onUnauthorized }: { onUnauthorized: () => void }) {
     return (
       <div className="flex flex-col items-center gap-4 p-8 text-center">
         <p className="text-sm font-semibold text-neutral-700">Couldn't load your pool.</p>
-        <button type="button" onClick={load} className={`rounded-full bg-neutral-200 px-5 py-3 text-sm font-bold text-neutral-800 ${FOCUS_RING}`}>
+        <button type="button" onClick={load} className={`rounded-full bg-neutral-200 px-5 py-3 text-sm font-bold text-neutral-800 hover:bg-neutral-300 ${FOCUS_RING}`}>
           Reload
         </button>
       </div>
@@ -132,7 +132,11 @@ export function Plan({ onUnauthorized }: { onUnauthorized: () => void }) {
     // cold-start case. Shaped like the real sections rather than a spinner
     // (Addendum 2: a barely-visible "Loading…" read as "broken").
     return (
-      <div className="mx-auto flex w-full max-w-3xl flex-col gap-3.5 px-3.5 pt-1.5 pb-28 sm:px-6" aria-busy="true" aria-label="Loading your pool">
+      <div
+        className="mx-auto flex w-full max-w-3xl flex-col gap-3.5 px-3.5 pt-1.5 pb-28 sm:px-6 lg:max-w-4xl lg:pt-8 lg:pb-10"
+        aria-busy="true"
+        aria-label="Loading your pool"
+      >
         <SkeletonText className="h-8 w-52" />
         <SkeletonBlock className="h-44 w-full" />
         <SkeletonBlock className="h-32 w-full" />
@@ -154,7 +158,7 @@ export function Plan({ onUnauthorized }: { onUnauthorized: () => void }) {
   const total = plan.entries.length
 
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-3.5 px-3.5 pt-1.5 pb-28 sm:px-6">
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-3.5 px-3.5 pt-1.5 pb-28 sm:px-6 lg:max-w-4xl lg:pt-8 lg:pb-10">
       <h1 className="text-[27px] leading-[1.05]">This week's pool</h1>
 
       {/* The two actions sit ABOVE the sections rather than below them.
@@ -167,7 +171,7 @@ export function Plan({ onUnauthorized }: { onUnauthorized: () => void }) {
         <button
           type="button"
           onClick={() => navigate('/pick')}
-          className={`font-display flex flex-1 items-center justify-center gap-2 rounded-full bg-neutral-200 px-4 py-3.5 text-[15px] font-semibold text-neutral-900 ${FOCUS_RING}`}
+          className={`font-display flex flex-1 items-center justify-center gap-2 rounded-full bg-neutral-200 px-4 py-3.5 text-[15px] font-semibold text-neutral-900 hover:bg-neutral-300 ${FOCUS_RING}`}
         >
           Add more
           <IconPlus size={17} />
@@ -176,7 +180,7 @@ export function Plan({ onUnauthorized }: { onUnauthorized: () => void }) {
           type="button"
           onClick={handleRebuild}
           disabled={rebuilding}
-          className={`font-display flex flex-1 items-center justify-center gap-2 rounded-full bg-accent-700 px-4 py-3.5 text-[15px] font-semibold text-white disabled:opacity-50 ${FOCUS_RING}`}
+          className={`font-display flex flex-1 items-center justify-center gap-2 rounded-full bg-accent-700 px-4 py-3.5 text-[15px] font-semibold text-white hover:bg-accent-800 disabled:opacity-50 ${FOCUS_RING}`}
         >
           {rebuilding ? 'Rebuilding…' : 'Rebuild list'}
           <IconRefresh size={17} />

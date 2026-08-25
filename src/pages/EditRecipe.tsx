@@ -20,8 +20,27 @@
  * mean either letting them drift from the text (the exact bug this file
  * exists to avoid) or re-implementing the parser client-side — CLAUDE.md's
  * "hide the machinery" either way.
+ *
+ * DESKTOP PASS (repairing the ~60-recipe ingredient-duplication backlog):
+ * the ingredient list below `lg:` is a real 6-column CSS grid, not a
+ * responsive reflow of the mobile card. They're two genuinely separate
+ * render branches per row (`lg:hidden` / `hidden lg:grid`) sharing the same
+ * `EditIngredientLine` state, because the two layouts group fields
+ * differently (mobile: amount+unit+name+controls, then prep+group+optional,
+ * then a full-width link-status line; desktop: six columns, one line, with
+ * the link-status compressed into a chip and Optional folded into the
+ * controls cluster) — no single DOM order works as both a flex-wrap mobile
+ * card and a 6-column grid at once. Both branches share the SAME
+ * `IngredientLinkPicker` instance per row (rendered once, positioned via
+ * CSS: inline in mobile flow, an absolutely-positioned popover at `lg:`)
+ * rather than one-per-branch, specifically to avoid mounting it twice —
+ * two instances would double-fire `searchIngredients` on every keystroke.
+ * `EditRecipe.test.tsx` was updated wherever this duplication means a field
+ * now matches twice in jsdom (which doesn't evaluate `lg:` media queries,
+ * so both branches are "present" to Testing Library even though only one
+ * is visually shown) — see that file's comments at each touched test.
  */
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   fetchRecipeDetail,
   fetchRecipes,
@@ -34,6 +53,14 @@ import {
   type RecipeDetail as RecipeDetailType,
   type RecipeSummary,
 } from '../lib/api'
+import {
+  findDuplicateIngredients,
+  type DuplicateFinding,
+  type PossibleLinkCandidate,
+  type PossibleLinkFinding,
+  type RedundantBlankFinding,
+  type RepeatedUseFinding,
+} from '../lib/duplicateIngredients'
 import { navigate } from '../router'
 
 // Mirrors workers/api/src/import/allergens.ts's ALLERGENS exactly — the
@@ -62,12 +89,68 @@ const inputClass =
 const smallInputClass =
   'w-full rounded-md border border-neutral-300 px-2 py-2 text-sm text-neutral-800 placeholder:text-neutral-600 focus:border-accent-500 focus:outline-none'
 
-function parseAmountInput(v: string): number | null {
+// Notion's data is full of fractions ("1/2 cup", "1 1/2 tsp", "½ tsp") that
+// `Number(t)` silently turns into `null` — the amount would just vanish on
+// save. Handles: plain decimals, "a/b", "a b/c" mixed numbers, the common
+// Unicode vulgar fractions, and a mixed unicode form like "1½". Anything
+// else still returns null — never throws, never guesses.
+const VULGAR_FRACTIONS: Record<string, number> = {
+  '½': 1 / 2,
+  '⅓': 1 / 3,
+  '⅔': 2 / 3,
+  '¼': 1 / 4,
+  '¾': 3 / 4,
+  '⅕': 1 / 5,
+  '⅖': 2 / 5,
+  '⅗': 3 / 5,
+  '⅘': 4 / 5,
+  '⅙': 1 / 6,
+  '⅚': 5 / 6,
+  '⅛': 1 / 8,
+  '⅜': 3 / 8,
+  '⅝': 5 / 8,
+  '⅞': 7 / 8,
+}
+const VULGAR_CHARS = Object.keys(VULGAR_FRACTIONS).join('')
+
+export function parseAmountInput(v: string): number | null {
   const t = v.trim()
   if (t === '') return null
+
+  // Unicode vulgar fraction, optionally preceded by a whole number:
+  // "½", "1½", "1 ½".
+  const vulgar = t.match(new RegExp(`^(\\d+(?:\\.\\d+)?)?\\s*([${VULGAR_CHARS}])$`))
+  if (vulgar) {
+    const whole = vulgar[1] === undefined ? 0 : Number(vulgar[1])
+    const frac = VULGAR_FRACTIONS[vulgar[2]]
+    if (Number.isFinite(whole)) return whole + frac
+  }
+
+  // Mixed number: "1 1/2".
+  const mixed = t.match(/^(\d+)\s+(\d+)\/(\d+)$/)
+  if (mixed) {
+    const whole = Number(mixed[1])
+    const num = Number(mixed[2])
+    const den = Number(mixed[3])
+    if (den !== 0) return whole + num / den
+  }
+
+  // Simple fraction: "1/2".
+  const simple = t.match(/^(\d+)\/(\d+)$/)
+  if (simple) {
+    const num = Number(simple[1])
+    const den = Number(simple[2])
+    if (den !== 0) return num / den
+  }
+
+  // Plain decimal.
   const n = Number(t)
   return Number.isFinite(n) ? n : null
 }
+
+// `lg:` ingredient grid — shared by the column-header row and every desktop
+// row so they can never drift out of alignment with each other.
+const INGREDIENT_GRID_COLS = 'lg:grid-cols-[88px_104px_minmax(0,1.7fr)_minmax(0,1.4fr)_160px_auto]'
 
 function move<T>(list: T[], index: number, dir: -1 | 1): T[] {
   const target = index + dir
@@ -91,17 +174,17 @@ function RowControls({
 }) {
   return (
     <div className="flex shrink-0 items-center gap-1">
-      <button type="button" onClick={onUp} aria-label="Move up" className="flex h-9 w-9 items-center justify-center rounded-md text-neutral-500 hover:bg-neutral-100">
+      <button type="button" onClick={onUp} aria-label="Move up" className="flex h-11 w-11 items-center justify-center rounded-md text-neutral-600 hover:bg-neutral-100 lg:h-9 lg:w-9">
         ↑
       </button>
-      <button type="button" onClick={onDown} aria-label="Move down" className="flex h-9 w-9 items-center justify-center rounded-md text-neutral-500 hover:bg-neutral-100">
+      <button type="button" onClick={onDown} aria-label="Move down" className="flex h-11 w-11 items-center justify-center rounded-md text-neutral-600 hover:bg-neutral-100 lg:h-9 lg:w-9">
         ↓
       </button>
       <button
         type="button"
         onClick={onRemove}
         aria-label={removeLabel}
-        className="flex h-9 w-9 items-center justify-center rounded-md text-neutral-500 hover:bg-red-50 hover:text-red-600"
+        className="flex h-11 w-11 items-center justify-center rounded-md text-neutral-600 hover:bg-red-50 hover:text-red-600 lg:h-9 lg:w-9"
       >
         ✕
       </button>
@@ -143,43 +226,116 @@ function blankIngredientLine(): EditIngredientLine {
   return { key: nextKey(), ingredientId: null, name: '', amount: '', unit: '', prepNote: '', group: '', isOptional: false, newAllergens: null }
 }
 
-/** Inline search + "add as new" panel, opened under a row to (re)link it. */
-function IngredientLinkPicker({ onPick, onCreateNew, onCancel }: { onPick: (id: number, name: string) => void; onCreateNew: (name: string, allergens: string[]) => void; onCancel: () => void }) {
+const SEARCH_DEBOUNCE_MS = 200
+
+/**
+ * Inline search + "add as new" panel, opened to (re)link a row. Positioned
+ * by the caller (`className`) — inline in mobile document flow, or an
+ * absolutely-positioned popover at `lg:` (see IngredientEditRow). Only ever
+ * one instance mounted per row regardless of breakpoint, so a single
+ * `searchIngredients` debounce here is the only debounce that matters.
+ */
+function IngredientLinkPicker({
+  onPick,
+  onCreateNew,
+  onCancel,
+  className = '',
+}: {
+  onPick: (id: number, name: string) => void
+  onCreateNew: (name: string, allergens: string[]) => void
+  onCancel: () => void
+  className?: string
+}) {
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<IngredientSearchResult[]>([])
   const [newAllergens, setNewAllergens] = useState<string[]>([])
+  const [highlighted, setHighlighted] = useState(-1)
+  const rootRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    if (query.trim().length < 3) {
+    if (query.trim().length < 2) {
       setResults([])
+      setHighlighted(-1)
       return
     }
     let cancelled = false
-    searchIngredients(query).then((r) => {
-      if (!cancelled) setResults(r)
-    })
+    const timer = setTimeout(() => {
+      searchIngredients(query).then((r) => {
+        if (!cancelled) {
+          setResults(r)
+          setHighlighted(-1)
+        }
+      })
+    }, SEARCH_DEBOUNCE_MS)
     return () => {
       cancelled = true
+      clearTimeout(timer)
     }
   }, [query])
 
+  // Escape and click-outside both cancel — the picker is either an inline
+  // panel shoving the mobile card down, or a popover at `lg:`; both should
+  // close the same way.
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') onCancel()
+    }
+    function onPointerDown(e: MouseEvent) {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) onCancel()
+    }
+    document.addEventListener('keydown', onKeyDown)
+    document.addEventListener('mousedown', onPointerDown)
+    return () => {
+      document.removeEventListener('keydown', onKeyDown)
+      document.removeEventListener('mousedown', onPointerDown)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  function handleInputKeyDown(e: React.KeyboardEvent) {
+    if (results.length === 0) return
+    if (e.key === 'ArrowDown') {
+      e.preventDefault()
+      setHighlighted((h) => (h + 1) % results.length)
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault()
+      setHighlighted((h) => (h <= 0 ? results.length - 1 : h - 1))
+    } else if (e.key === 'Enter' && highlighted >= 0) {
+      e.preventDefault()
+      const r = results[highlighted]
+      onPick(r.id, r.name)
+    }
+  }
+
   return (
-    <div className="mt-2 flex flex-col gap-2 rounded-lg border border-accent-200 bg-accent-50 p-2.5">
+    <div
+      ref={rootRef}
+      className={`z-20 mt-2 flex w-full flex-col gap-2 rounded-lg border border-accent-200 bg-accent-50 p-2.5 ${className}`}
+    >
       <input
         autoFocus
         value={query}
         onChange={(e) => setQuery(e.target.value)}
+        onKeyDown={handleInputKeyDown}
         placeholder="Search ingredients…"
+        role="combobox"
+        aria-expanded={results.length > 0}
+        aria-controls="ingredient-link-results"
+        aria-activedescendant={highlighted >= 0 ? `ingredient-link-option-${highlighted}` : undefined}
         className={smallInputClass}
       />
       {results.length > 0 && (
-        <div className="flex flex-wrap gap-1.5">
-          {results.map((r) => (
+        <div id="ingredient-link-results" role="listbox" className="flex max-h-56 flex-col overflow-y-auto rounded-md border border-neutral-200 bg-neutral-0">
+          {results.map((r, i) => (
             <button
               key={r.id}
+              id={`ingredient-link-option-${i}`}
               type="button"
+              role="option"
+              aria-selected={i === highlighted}
+              onMouseEnter={() => setHighlighted(i)}
               onClick={() => onPick(r.id, r.name)}
-              className="rounded-md border border-neutral-300 bg-neutral-0 px-2.5 py-2 text-xs text-neutral-700 hover:border-accent-400"
+              className={`w-full px-3 py-2.5 text-left text-sm text-neutral-800 ${i === highlighted ? 'bg-accent-100' : 'hover:bg-neutral-50'} ${i > 0 ? 'border-t border-neutral-100' : ''}`}
             >
               {r.name}
             </button>
@@ -225,29 +381,112 @@ function IngredientEditRow({
   onUp,
   onDown,
   onRemove,
+  highlighted,
 }: {
   line: EditIngredientLine
   onChange: (line: EditIngredientLine) => void
   onUp: () => void
   onDown: () => void
   onRemove: () => void
+  /** True when this row participates in an actionable duplicate finding
+   * (redundant-blank or possible-link) — a subtle marker so the findings
+   * panel above the list and the row itself visibly agree. */
+  highlighted: boolean
 }) {
   const [linking, setLinking] = useState(false)
   const linked = line.ingredientId !== null
   const pendingNew = line.newAllergens !== null
+  const removeLabel = `Remove ${line.name || 'ingredient'}`
 
   return (
-    <div className="rounded-lg border border-neutral-200 p-3">
-      <div className="flex items-start gap-2">
-        <div className="w-16 shrink-0">
-          <input value={line.amount} onChange={(e) => onChange({ ...line, amount: e.target.value })} inputMode="decimal" placeholder="Amt" className={smallInputClass} />
+    <div className="relative">
+      {/* ── mobile card (`<lg`) ──────────────────────────────────────── */}
+      <div
+        className={`flex flex-col gap-2 rounded-lg border p-3 lg:hidden ${
+          highlighted ? 'border-neutral-200 border-l-4 border-l-accent-400 bg-accent-50/50' : 'border-neutral-200'
+        }`}
+      >
+        <div className="flex items-start gap-2">
+          <div className="w-16 shrink-0">
+            <input value={line.amount} onChange={(e) => onChange({ ...line, amount: e.target.value })} inputMode="decimal" placeholder="Amt" className={smallInputClass} />
+          </div>
+          <div className="w-20 shrink-0">
+            <input value={line.unit} onChange={(e) => onChange({ ...line, unit: e.target.value })} placeholder="Unit" className={smallInputClass} />
+          </div>
+          <div className="min-w-0 flex-1">
+            {linked ? (
+              <div className="flex h-full min-h-9 items-center text-sm text-neutral-800">{line.name}</div>
+            ) : (
+              <input
+                value={line.name}
+                onChange={(e) => onChange({ ...line, name: e.target.value })}
+                placeholder="Ingredient name"
+                className={smallInputClass}
+              />
+            )}
+          </div>
+          <RowControls onUp={onUp} onDown={onDown} onRemove={onRemove} removeLabel={removeLabel} />
         </div>
-        <div className="w-20 shrink-0">
-          <input value={line.unit} onChange={(e) => onChange({ ...line, unit: e.target.value })} placeholder="Unit" className={smallInputClass} />
+
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            value={line.prepNote}
+            onChange={(e) => onChange({ ...line, prepNote: e.target.value })}
+            placeholder="Prep note (e.g. finely diced)"
+            className={`${smallInputClass} min-w-0 flex-1`}
+          />
+          <input
+            value={line.group}
+            onChange={(e) => onChange({ ...line, group: e.target.value })}
+            placeholder="Group (e.g. For the sauce)"
+            className={`${smallInputClass} min-w-0 flex-1`}
+          />
+          <label className="flex min-h-11 shrink-0 items-center gap-1.5 px-1 text-xs text-neutral-600 lg:min-h-0 lg:px-0">
+            <input type="checkbox" checked={line.isOptional} onChange={(e) => onChange({ ...line, isOptional: e.target.checked })} className="h-5 w-5 lg:h-4 lg:w-4" />
+            Optional
+          </label>
         </div>
-        <div className="min-w-0 flex-1">
+
+        <div className="flex items-center gap-2 text-xs">
+          {linked && (
+            <>
+              <span className="text-neutral-600">Linked ingredient</span>
+              <button type="button" onClick={() => setLinking(true)} className="flex min-h-11 items-center text-accent-800 hover:underline lg:min-h-0">
+                Change link
+              </button>
+              <button
+                type="button"
+                onClick={() => onChange({ ...line, ingredientId: null, newAllergens: null })}
+                className="flex min-h-11 items-center text-neutral-600 hover:underline lg:min-h-0"
+              >
+                Unlink (keep as typed text)
+              </button>
+            </>
+          )}
+          {!linked && pendingNew && <span className="text-accent-700">New ingredient — will be added</span>}
+          {!linked && !pendingNew && (
+            <>
+              <span className="text-neutral-600">Not linked — saved as plain text</span>
+              <button type="button" onClick={() => setLinking(true)} className="flex min-h-11 items-center text-accent-800 hover:underline lg:min-h-0">
+                Link…
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* ── desktop grid row (`lg:`) ─────────────────────────────────── */}
+      <div
+        className={`hidden lg:grid lg:items-center lg:gap-3 lg:border-b lg:py-2 ${INGREDIENT_GRID_COLS} lg:hover:bg-neutral-50 ${
+          highlighted ? 'border-neutral-200 border-l-4 border-l-accent-400 bg-accent-50/40 lg:pl-2' : 'border-neutral-200'
+        }`}
+      >
+        <input value={line.amount} onChange={(e) => onChange({ ...line, amount: e.target.value })} inputMode="decimal" placeholder="Amt" className={smallInputClass} />
+        <input value={line.unit} onChange={(e) => onChange({ ...line, unit: e.target.value })} placeholder="Unit" className={smallInputClass} />
+
+        <div className="flex min-w-0 flex-col gap-0.5">
           {linked ? (
-            <div className="flex h-full min-h-9 items-center text-sm text-neutral-800">{line.name}</div>
+            <span className="truncate text-sm text-neutral-800">{line.name}</span>
           ) : (
             <input
               value={line.name}
@@ -256,58 +495,57 @@ function IngredientEditRow({
               className={smallInputClass}
             />
           )}
+          <div className="flex items-center gap-1.5 text-[11px]">
+            {linked && (
+              <>
+                <span className="rounded-full bg-neutral-100 px-1.5 py-0.5 text-neutral-600">Linked</span>
+                <button type="button" onClick={() => setLinking(true)} className="text-accent-800 hover:underline">
+                  Change link
+                </button>
+                <button type="button" onClick={() => onChange({ ...line, ingredientId: null, newAllergens: null })} className="text-neutral-600 hover:underline">
+                  Unlink
+                </button>
+              </>
+            )}
+            {!linked && pendingNew && <span className="rounded-full bg-accent-100 px-1.5 py-0.5 text-accent-800">New ingredient</span>}
+            {!linked && !pendingNew && (
+              <>
+                <span className="rounded-full bg-neutral-100 px-1.5 py-0.5 text-neutral-600">Not linked</span>
+                <button type="button" onClick={() => setLinking(true)} className="text-accent-800 hover:underline">
+                  Link…
+                </button>
+              </>
+            )}
+          </div>
         </div>
-        <RowControls onUp={onUp} onDown={onDown} onRemove={onRemove} removeLabel={`Remove ${line.name || 'ingredient'}`} />
-      </div>
 
-      <div className="mt-2 flex flex-wrap items-center gap-2">
         <input
           value={line.prepNote}
           onChange={(e) => onChange({ ...line, prepNote: e.target.value })}
-          placeholder="Prep note (e.g. finely diced)"
-          className={`${smallInputClass} min-w-0 flex-1`}
+          placeholder="Prep note"
+          className={smallInputClass}
         />
-        <input
-          value={line.group}
-          onChange={(e) => onChange({ ...line, group: e.target.value })}
-          placeholder="Group (e.g. For the sauce)"
-          className={`${smallInputClass} min-w-0 flex-1`}
-        />
-        <label className="flex shrink-0 items-center gap-1.5 text-xs text-neutral-600">
-          <input type="checkbox" checked={line.isOptional} onChange={(e) => onChange({ ...line, isOptional: e.target.checked })} className="h-4 w-4" />
-          Optional
-        </label>
+        <input value={line.group} onChange={(e) => onChange({ ...line, group: e.target.value })} placeholder="Group" className={smallInputClass} />
+
+        <div className="flex shrink-0 items-center gap-2">
+          <RowControls onUp={onUp} onDown={onDown} onRemove={onRemove} removeLabel={removeLabel} />
+          <label className="flex shrink-0 items-center gap-1 text-[11px] text-neutral-600">
+            <input type="checkbox" checked={line.isOptional} onChange={(e) => onChange({ ...line, isOptional: e.target.checked })} className="h-3.5 w-3.5" />
+            Optional
+          </label>
+        </div>
       </div>
 
-      <div className="mt-2 flex items-center gap-2 text-xs">
-        {linked && (
-          <>
-            <span className="text-neutral-600">Linked ingredient</span>
-            <button type="button" onClick={() => setLinking(true)} className="text-accent-800 hover:underline">
-              Change link
-            </button>
-            <button
-              type="button"
-              onClick={() => onChange({ ...line, ingredientId: null, newAllergens: null })}
-              className="text-neutral-600 hover:underline"
-            >
-              Unlink (keep as typed text)
-            </button>
-          </>
-        )}
-        {!linked && pendingNew && <span className="text-accent-700">New ingredient — will be added</span>}
-        {!linked && !pendingNew && (
-          <>
-            <span className="text-neutral-600">Not linked — saved as plain text</span>
-            <button type="button" onClick={() => setLinking(true)} className="text-accent-800 hover:underline">
-              Link…
-            </button>
-          </>
-        )}
-      </div>
-
+      {/* Single shared instance — mounted once regardless of which
+          breakpoint's "Link…"/"Change link" button opened it, so it never
+          double-fires `searchIngredients`. Inline in mobile document flow;
+          an absolutely-positioned popover at `lg:`, anchored under this
+          row (top:100% resolves against the outer `relative` wrapper,
+          whose rendered height at `lg:` is just the desktop row's ~44px
+          since the mobile card is `display:none` there). */}
       {linking && (
         <IngredientLinkPicker
+          className="lg:absolute lg:top-full lg:left-[216px] lg:mt-1 lg:w-[420px] lg:shadow-lg"
           onPick={(id, name) => {
             onChange({ ...line, ingredientId: id, name, newAllergens: null })
             setLinking(false)
@@ -385,6 +623,74 @@ function ComponentPicker({
   )
 }
 
+// ── dirty-check helpers ─────────────────────────────────────────────────
+//
+// `save()` needs each section's changed flag separately (to fire only the
+// ops that actually changed); the Ctrl/Cmd+S guard and the `beforeunload`
+// guard both just need "is ANYTHING dirty". Factored out here so there's
+// one definition of "changed" instead of two that could drift apart.
+
+function metadataChanged(recipe: RecipeDetailType, title: string, servings: string, cookTime: string, cuisine: string, notes: string): boolean {
+  return (
+    title.trim() !== recipe.title ||
+    servings !== String(recipe.servings) ||
+    cookTime !== (recipe.cookTimeMinutes === null ? '' : String(recipe.cookTimeMinutes)) ||
+    cuisine !== (recipe.cuisine ?? '') ||
+    notes !== (recipe.notes ?? '')
+  )
+}
+
+function ingredientsChanged(recipe: RecipeDetailType, ingredientLines: EditIngredientLine[]): boolean {
+  const originalKey = JSON.stringify(seedIngredientLines(recipe.ingredients).map(({ key: _key, ...rest }) => rest))
+  const currentKey = JSON.stringify(ingredientLines.map(({ key: _key, ...rest }) => rest))
+  return originalKey !== currentKey
+}
+
+function stepsChanged(recipe: RecipeDetailType, stepLines: EditStepLine[]): boolean {
+  const originalTexts = recipe.steps.map((s) => s.text)
+  const currentTexts = stepLines.map((s) => s.text)
+  return JSON.stringify(originalTexts) !== JSON.stringify(currentTexts)
+}
+
+/** `null` means "not applicable this session" — `allRecipes` never loaded,
+ * so Requires was never editable and must be treated as untouched rather
+ * than dirty. */
+function componentsChanged(recipe: RecipeDetailType, allRecipes: RecipeSummary[] | null, componentLines: EditComponentLine[]): boolean | null {
+  if (!allRecipes) return null
+  const originalKey = JSON.stringify(
+    recipe.components
+      .flatMap((c) => {
+        const match = allRecipes.find((r) => r.slug === c.slug)
+        return match ? [{ componentRecipeId: match.id, isRequired: c.isRequired }] : []
+      })
+      .sort((a, b) => a.componentRecipeId - b.componentRecipeId),
+  )
+  const currentKey = JSON.stringify(
+    [...componentLines].map((c) => ({ componentRecipeId: c.componentRecipeId, isRequired: c.isRequired })).sort((a, b) => a.componentRecipeId - b.componentRecipeId),
+  )
+  return originalKey !== currentKey
+}
+
+function anyDirty(
+  recipe: RecipeDetailType,
+  title: string,
+  servings: string,
+  cookTime: string,
+  cuisine: string,
+  notes: string,
+  ingredientLines: EditIngredientLine[],
+  stepLines: EditStepLine[],
+  allRecipes: RecipeSummary[] | null,
+  componentLines: EditComponentLine[],
+): boolean {
+  return (
+    metadataChanged(recipe, title, servings, cookTime, cuisine, notes) ||
+    ingredientsChanged(recipe, ingredientLines) ||
+    stepsChanged(recipe, stepLines) ||
+    componentsChanged(recipe, allRecipes, componentLines) === true
+  )
+}
+
 // ── main screen ────────────────────────────────────────────────────────
 
 export function EditRecipe({ slug, onUnauthorized }: { slug: string; onUnauthorized: () => void }) {
@@ -405,6 +711,10 @@ export function EditRecipe({ slug, onUnauthorized }: { slug: string; onUnauthori
 
   const [busy, setBusy] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
+
+  // "Not the same" dismissals — session-only, never persisted. Keyed by the
+  // blank line's own key, since a blank row is the anchor for its finding.
+  const [dismissedPossibleLink, setDismissedPossibleLink] = useState<Set<string>>(new Set())
 
   useEffect(() => {
     setRecipe(undefined)
@@ -452,6 +762,60 @@ export function EditRecipe({ slug, onUnauthorized }: { slug: string; onUnauthori
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [recipe, allRecipes])
 
+  // Ctrl/Cmd+S saves — desktop convenience. `save` is a hoisted function
+  // declaration defined further down, so referencing it here (before its
+  // textual definition) is valid.
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault()
+        if (!busy && recipe) save()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [busy, recipe, title, servings, cookTime, cuisine, notes, ingredientLines, stepLines, componentLines, allRecipes])
+
+  // Unsaved-changes guard — reuses the exact same change-detection `save()`
+  // fires ops from (via the helpers above `EditRecipe`), rather than a
+  // second, possibly-drifting notion of "dirty".
+  useEffect(() => {
+    if (!recipe) return
+    function onBeforeUnload(e: BeforeUnloadEvent) {
+      if (!recipe) return
+      if (anyDirty(recipe, title, servings, cookTime, cuisine, notes, ingredientLines, stepLines, allRecipes, componentLines)) {
+        e.preventDefault()
+        e.returnValue = ''
+      }
+    }
+    window.addEventListener('beforeunload', onBeforeUnload)
+    return () => window.removeEventListener('beforeunload', onBeforeUnload)
+  }, [recipe, title, servings, cookTime, cuisine, notes, ingredientLines, stepLines, componentLines, allRecipes])
+
+  // Must run before the early returns below (recipe===undefined while
+  // loading, etc.) — hooks can't be conditional, and `ingredientLines` is
+  // just `[]` until the recipe loads, so this is safe to compute early.
+  const duplicateFindings: DuplicateFinding[] = useMemo(() => findDuplicateIngredients(ingredientLines), [ingredientLines])
+  const redundantBlankFindings = duplicateFindings.filter((f): f is RedundantBlankFinding => f.kind === 'redundant-blank')
+  const repeatedUseFindings = duplicateFindings.filter((f): f is RepeatedUseFinding => f.kind === 'repeated-use')
+  const possibleLinkFindings = duplicateFindings.filter(
+    (f): f is PossibleLinkFinding => f.kind === 'possible-link' && !dismissedPossibleLink.has(f.blankKey) && f.candidates.length > 0,
+  )
+  const totalRemovableBlanks = redundantBlankFindings.reduce((n, f) => n + f.removableKeys.length, 0)
+  // Rows the findings panel is talking about — mirrored onto the row itself
+  // (subtle left-border tint) so the two visibly agree. Only actionable
+  // findings mark rows; `repeated-use` is informational and marks nothing.
+  const highlightedIngredientKeys = useMemo(() => {
+    const set = new Set<string>()
+    for (const f of redundantBlankFindings) for (const k of f.lineKeys) set.add(k)
+    for (const f of possibleLinkFindings) {
+      set.add(f.blankKey)
+      set.add(f.candidates[0].unlinkedKey)
+    }
+    return set
+  }, [redundantBlankFindings, possibleLinkFindings])
+
   if (error === 'offline') {
     return <p className="p-6 text-center text-sm text-neutral-700">This recipe isn't available offline to edit — only this week's planned recipes are cached.</p>
   }
@@ -469,19 +833,26 @@ export function EditRecipe({ slug, onUnauthorized }: { slug: string; onUnauthori
     setIngredientLines(ingredientLines.map((l, i) => (i === index ? next : l)))
   }
 
+  function removeIngredientKeys(keys: string[]) {
+    const set = new Set(keys)
+    setIngredientLines(ingredientLines.filter((l) => !set.has(l.key)))
+  }
+
+  function linkPossibleMatch(finding: PossibleLinkFinding, candidate: PossibleLinkCandidate) {
+    setIngredientLines(
+      ingredientLines
+        .filter((l) => l.key !== finding.blankKey)
+        .map((l) => (l.key === candidate.unlinkedKey ? { ...l, ingredientId: finding.blankIngredientId, name: finding.blankIngredientName, newAllergens: null } : l)),
+    )
+  }
+
   async function save() {
     setBusy(true)
     setSaveError(null)
     let ok = true
 
     // 1. Scalar fields — recipe.update, only when something actually changed.
-    const metadataChanged =
-      title.trim() !== recipe!.title ||
-      servings !== String(recipe!.servings) ||
-      cookTime !== (recipe!.cookTimeMinutes === null ? '' : String(recipe!.cookTimeMinutes)) ||
-      cuisine !== (recipe!.cuisine ?? '') ||
-      notes !== (recipe!.notes ?? '')
-    if (metadataChanged) {
+    if (metadataChanged(recipe!, title, servings, cookTime, cuisine, notes)) {
       ok =
         (await submitOp('recipe.update', {
           recipeId: recipe!.id,
@@ -496,9 +867,7 @@ export function EditRecipe({ slug, onUnauthorized }: { slug: string; onUnauthori
     // 2. Ingredients — always re-sent if the list itself was touched; a
     // cheap JSON compare against the seeded shape is enough to skip a no-op
     // save without hand-rolling a deep-equal.
-    const originalIngredientsKey = JSON.stringify(seedIngredientLines(recipe!.ingredients).map(({ key: _key, ...rest }) => rest))
-    const currentIngredientsKey = JSON.stringify(ingredientLines.map(({ key: _key, ...rest }) => rest))
-    if (originalIngredientsKey !== currentIngredientsKey) {
+    if (ingredientsChanged(recipe!, ingredientLines)) {
       const newIngredients = ingredientLines
         .filter((l) => l.newAllergens !== null)
         .map((l) => ({ name: l.name.trim(), containsAllergens: l.newAllergens ?? [] }))
@@ -516,9 +885,8 @@ export function EditRecipe({ slug, onUnauthorized }: { slug: string; onUnauthori
     }
 
     // 3. Steps — plain text only; the server re-derives every timeline field.
-    const originalStepTexts = recipe!.steps.map((s) => s.text)
     const currentStepTexts = stepLines.map((s) => s.text)
-    if (JSON.stringify(originalStepTexts) !== JSON.stringify(currentStepTexts)) {
+    if (stepsChanged(recipe!, stepLines)) {
       ok = (await submitOp('recipe.replace_steps', { recipeId: recipe!.id, stepTexts: currentStepTexts })) && ok
     }
 
@@ -526,18 +894,7 @@ export function EditRecipe({ slug, onUnauthorized }: { slug: string; onUnauthori
     // (i.e. allRecipes loaded); otherwise this section was never editable
     // this session and must be left untouched.
     if (allRecipes) {
-      const originalComponentsKey = JSON.stringify(
-        recipe!.components
-          .flatMap((c) => {
-            const match = allRecipes.find((r) => r.slug === c.slug)
-            return match ? [{ componentRecipeId: match.id, isRequired: c.isRequired }] : []
-          })
-          .sort((a, b) => a.componentRecipeId - b.componentRecipeId),
-      )
-      const currentComponentsKey = JSON.stringify(
-        [...componentLines].map((c) => ({ componentRecipeId: c.componentRecipeId, isRequired: c.isRequired })).sort((a, b) => a.componentRecipeId - b.componentRecipeId),
-      )
-      if (originalComponentsKey !== currentComponentsKey) {
+      if (componentsChanged(recipe!, allRecipes, componentLines)) {
         ok =
           (await submitOp('recipe.replace_components', {
             recipeId: recipe!.id,
@@ -552,7 +909,7 @@ export function EditRecipe({ slug, onUnauthorized }: { slug: string; onUnauthori
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 pt-4 pb-28 sm:px-6">
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 pt-4 pb-6 sm:px-6 lg:max-w-5xl">
       <h1 className="text-xl font-medium text-neutral-800">Edit recipe</h1>
 
       {saveError && <p className="rounded-lg border border-neutral-200 bg-neutral-50 p-3 text-sm text-neutral-700">{saveError}</p>}
@@ -583,11 +940,82 @@ export function EditRecipe({ slug, onUnauthorized }: { slug: string; onUnauthori
 
       <section className="flex flex-col gap-2">
         <h2 className="text-sm font-medium text-neutral-700">Ingredients</h2>
-        <div className="flex flex-col gap-2">
+
+        {(redundantBlankFindings.length > 0 || repeatedUseFindings.length > 0 || possibleLinkFindings.length > 0) && (
+          <div className="flex flex-col gap-2.5 rounded-lg border border-accent-200 bg-accent-50 p-3 text-sm">
+            {redundantBlankFindings.map((f) => (
+              <div key={`rb-${f.ingredientId}`} className="flex flex-wrap items-center gap-2">
+                <span className="text-neutral-800">{f.ingredientName} is listed twice — one row has no amount.</span>
+                {f.removableKeys.map((k) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => removeIngredientKeys([k])}
+                    className="rounded-md border border-accent-300 bg-neutral-0 px-2.5 py-1.5 text-xs font-medium text-accent-800 hover:border-accent-500"
+                  >
+                    Remove empty row
+                  </button>
+                ))}
+              </div>
+            ))}
+            {redundantBlankFindings.length > 1 && (
+              <button
+                type="button"
+                onClick={() => removeIngredientKeys(redundantBlankFindings.flatMap((f) => f.removableKeys))}
+                className="self-start rounded-md border border-accent-300 bg-neutral-0 px-2.5 py-1.5 text-xs font-medium text-accent-800 hover:border-accent-500"
+              >
+                Remove all {totalRemovableBlanks} empty duplicates
+              </button>
+            )}
+
+            {repeatedUseFindings.map((f) => (
+              <p key={`ru-${f.ingredientId}`} className="text-neutral-600 italic">
+                {f.ingredientName} is listed twice, both with amounts — this is probably deliberate.
+              </p>
+            ))}
+
+            {possibleLinkFindings.map((f) => {
+              const top = f.candidates[0]
+              return (
+                <div key={`pl-${f.blankKey}`} className="flex flex-wrap items-center gap-2">
+                  <span className="text-neutral-800">
+                    “{top.unlinkedName}” has no linked ingredient. This recipe also lists {f.blankIngredientName} with no amount — same thing?
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => linkPossibleMatch(f, top)}
+                    className="rounded-md border border-accent-300 bg-neutral-0 px-2.5 py-1.5 text-xs font-medium text-accent-800 hover:border-accent-500"
+                  >
+                    Link them
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDismissedPossibleLink(new Set(dismissedPossibleLink).add(f.blankKey))}
+                    className="py-1 text-xs text-neutral-600 hover:underline"
+                  >
+                    Not the same
+                  </button>
+                </div>
+              )
+            })}
+          </div>
+        )}
+
+        <div className={`hidden text-xs font-medium tracking-wide text-neutral-600 uppercase lg:grid lg:items-center lg:gap-3 lg:pb-1 ${INGREDIENT_GRID_COLS}`}>
+          <span>Amount</span>
+          <span>Unit</span>
+          <span>Ingredient</span>
+          <span>Prep note</span>
+          <span>Group</span>
+          <span aria-hidden />
+        </div>
+
+        <div className="flex flex-col gap-2 lg:gap-0">
           {ingredientLines.map((line, i) => (
             <IngredientEditRow
               key={line.key}
               line={line}
+              highlighted={highlightedIngredientKeys.has(line.key)}
               onChange={(next) => updateIngredient(i, next)}
               onUp={() => setIngredientLines(move(ingredientLines, i, -1))}
               onDown={() => setIngredientLines(move(ingredientLines, i, 1))}
@@ -608,7 +1036,7 @@ export function EditRecipe({ slug, onUnauthorized }: { slug: string; onUnauthori
         <h2 className="text-sm font-medium text-neutral-700">Steps</h2>
         <ol className="flex flex-col gap-2">
           {stepLines.map((step, i) => (
-            <li key={step.key} className="flex items-start gap-2 rounded-lg border border-neutral-200 p-3">
+            <li key={step.key} className="flex items-start gap-2 rounded-lg border border-neutral-200 p-3 lg:hover:bg-neutral-50">
               <span className="mt-2 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-accent-100 text-xs font-medium text-accent-700">
                 {i + 1}
               </span>
@@ -641,21 +1069,21 @@ export function EditRecipe({ slug, onUnauthorized }: { slug: string; onUnauthori
         {!allRecipes && <p className="text-sm text-neutral-600">Needs a connection to edit — showing what's already linked.</p>}
         <div className="flex flex-col gap-2">
           {componentLines.map((c) => (
-            <div key={c.componentRecipeId} className="flex items-center gap-3 rounded-lg border border-neutral-200 p-2.5">
+            <div key={c.componentRecipeId} className="flex items-center gap-3 rounded-lg border border-neutral-200 p-2.5 lg:hover:bg-neutral-50">
               <div className="h-10 w-10 shrink-0 overflow-hidden rounded-md bg-neutral-100">
                 {c.heroImageKey && <img src={imageUrl(c.heroImageKey, 'thumb')} alt="" className="h-full w-full object-cover" />}
               </div>
               <span className="min-w-0 flex-1 truncate text-sm text-neutral-700">{c.title}</span>
               {allRecipes && (
                 <>
-                  <label className="flex shrink-0 items-center gap-1.5 text-xs text-neutral-600">
+                  <label className="flex min-h-11 shrink-0 items-center gap-1.5 px-1 text-xs text-neutral-600 lg:min-h-0 lg:px-0">
                     <input
                       type="checkbox"
                       checked={!c.isRequired}
                       onChange={(e) =>
                         setComponentLines(componentLines.map((x) => (x.componentRecipeId === c.componentRecipeId ? { ...x, isRequired: !e.target.checked } : x)))
                       }
-                      className="h-4 w-4"
+                      className="h-5 w-5 lg:h-4 lg:w-4"
                     />
                     Optional
                   </label>
@@ -663,7 +1091,7 @@ export function EditRecipe({ slug, onUnauthorized }: { slug: string; onUnauthori
                     type="button"
                     onClick={() => setComponentLines(componentLines.filter((x) => x.componentRecipeId !== c.componentRecipeId))}
                     aria-label={`Remove ${c.title}`}
-                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-neutral-500 hover:bg-red-50 hover:text-red-600"
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-neutral-600 hover:bg-red-50 hover:text-red-600 lg:h-9 lg:w-9"
                   >
                     ✕
                   </button>
@@ -694,7 +1122,14 @@ export function EditRecipe({ slug, onUnauthorized }: { slug: string; onUnauthori
         )}
       </section>
 
-      <div className="flex items-center gap-3 pt-1">
+      {/* Sticky so Save is always reachable on a long form. The bottom
+          offset clears the mobile tab bar (`fixed`, ~72px plus its own
+          safe-area padding — see TabBar.tsx) below `lg:`; the tab bar is
+          gone above `lg:` (replaced by DesktopNav's left rail), so the bar
+          sticks flush to the viewport bottom there instead. */}
+      <div
+        className="sticky bottom-[calc(env(safe-area-inset-bottom)+72px)] z-10 -mx-4 flex items-center gap-3 border-t border-neutral-200 bg-neutral-50 px-4 py-3 sm:-mx-6 sm:px-6 lg:bottom-0"
+      >
         <button
           type="button"
           disabled={busy || title.trim().length === 0}

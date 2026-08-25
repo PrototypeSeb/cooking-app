@@ -42,9 +42,36 @@ export interface UseHideOnScrollResult {
  * contains `document.activeElement` — otherwise typing in a header search
  * field scrolls the results underneath it and the field you're typing in
  * scrolls itself off screen.
+ *
+ * DESKTOP GATE (added for the `lg:` sidebar layout, 2026-08-25): at
+ * `>=1024px` this always returns `hidden: false` and never installs the
+ * scroll listener. The whole point of auto-hide is reclaiming vertical
+ * space on a phone; at `lg:` the header is beside a persistent 240px
+ * sidebar, not competing with a mobile viewport, and the two-flicks-to-
+ * reveal behaviour that's deliberate on touch (see the file-level comment
+ * above) reads as broken with a mouse wheel — there's no equivalent of a
+ * "flick" and no reason to make a header vanish at all. Tracked via
+ * `matchMedia` + a `change` listener (not a one-time `window.innerWidth`
+ * read) so resizing the window across the breakpoint updates it live,
+ * including in responsive dev tools. Do NOT delete this to "restore
+ * consistency" with the mobile behaviour — the two are deliberately
+ * different, not a partially-finished unification.
+ *
+ * `matchMedia?.(...)` is deliberately optional-chained, same pattern as
+ * `offline/install-prompt.ts`'s `isStandalone`: jsdom (this repo's test
+ * environment) has no `window.matchMedia` at all, and an absent API here
+ * must degrade to "not desktop" — i.e. the existing, already-covered phone
+ * behaviour — rather than throwing and taking the whole component down
+ * with it. The `change`-listener effect below guards
+ * `addEventListener`/`removeEventListener` the same way for a different
+ * reason: older WebKit (Safari, this app's primary real browser) only ever
+ * implemented `MediaQueryList.addListener`/`removeListener`, not the
+ * standard `EventTarget` methods. Don't strip either guard as "defensive
+ * noise" — each one is covering a real, currently-relevant runtime.
  */
 export function useHideOnScroll(headerRef?: RefObject<HTMLElement | null>): UseHideOnScrollResult {
   const [hidden, setHidden] = useState(false)
+  const [desktop, setDesktop] = useState(() => window.matchMedia?.('(min-width: 1024px)').matches ?? false)
 
   // Mutable gesture-tracking state that must survive across scroll events
   // without re-subscribing the listener or triggering renders of its own.
@@ -55,6 +82,31 @@ export function useHideOnScroll(headerRef?: RefObject<HTMLElement | null>): UseH
   const idleTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
   useEffect(() => {
+    const mql = window.matchMedia?.('(min-width: 1024px)')
+    if (!mql) return // jsdom / any environment with no matchMedia — stay non-desktop.
+
+    const onChange = () => setDesktop(mql.matches)
+    onChange()
+
+    // Modern MediaQueryList is an EventTarget; older WebKit only has the
+    // legacy addListener/removeListener pair (see the docblock above).
+    if (typeof mql.addEventListener === 'function') {
+      mql.addEventListener('change', onChange)
+      return () => mql.removeEventListener('change', onChange)
+    }
+    type LegacyMediaQueryList = { addListener(cb: () => void): void; removeListener(cb: () => void): void }
+    const legacy = mql as unknown as LegacyMediaQueryList
+    legacy.addListener(onChange)
+    return () => legacy.removeListener(onChange)
+  }, [])
+
+  useEffect(() => {
+    // Desktop: always visible, no listener — see the docblock above.
+    if (desktop) {
+      setHidden(false)
+      return
+    }
+
     const onScroll = (e: Event) => {
       const target = e.target
       const offset =
@@ -114,7 +166,7 @@ export function useHideOnScroll(headerRef?: RefObject<HTMLElement | null>): UseH
         clearTimeout(idleTimerRef.current)
       }
     }
-  }, [headerRef])
+  }, [headerRef, desktop])
 
   return { hidden }
 }

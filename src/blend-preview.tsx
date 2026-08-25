@@ -223,6 +223,111 @@ const pickCard = (r: (typeof RECIPES)[number], i: number) => ({
   missingComponents: i === 3 ? [14] : [],
 })
 
+/**
+ * Realistic recipe-detail bodies, added so the EDIT screen can be
+ * eye-verified — the stub used to return ingredients: [] for every slug,
+ * which meant /recipes/:slug/edit rendered an empty editor and proved
+ * nothing.
+ *
+ * These three slugs reproduce the three real duplicate classes found in
+ * production D1 (see docs/PROGRESS.md), so the editor's duplicate-finding
+ * panel can be exercised against each without a passcode or a database:
+ *
+ *  - REDUNDANT BLANK  arepitas: "Vegetable Oil — 1 cup, for frying" plus a
+ *    second all-null "Vegetable Oil" row. Garbage from a failed import
+ *    match; safe to delete.
+ *  - REPEATED USE     beef-with-broccoli: "Cornstarch — 0.5 tsp" and
+ *    "Cornstarch — 2 tsp". Both real (marinade + sauce). Must NOT be
+ *    offered for deletion.
+ *  - POSSIBLE LINK    crispy-rice-salad: a blank linked row for
+ *    "Short-Grain Rice (Sushi Rice)" beside an unlinked free-text row
+ *    "steamed white rice". Same ingredient; the importer's matcher missed.
+ *    A human call the editor should make one click.
+ */
+const ing = (
+  name: string,
+  amount: number | null,
+  unit: string | null,
+  ingredientId: number | null,
+  prepNote: string | null = null,
+  group: string | null = null,
+  isOptional = false,
+) => ({ name, amount, unit, prepNote, group, isOptional, ingredientId })
+
+const step = (stepNumber: number, text: string) => ({ stepNumber, text, durationMinutes: null, isPassive: false, station: null })
+
+const DETAIL_BODIES: Record<string, { ingredients: ReturnType<typeof ing>[]; steps: ReturnType<typeof step>[] }> = {
+  'arepitas-de-yuca-cassava-fritters': {
+    ingredients: [
+      ing('Yuca (Cassava)', 2, 'lb', 301, 'peeled and grated'),
+      ing('Yuca (Cassava)', null, null, 301),
+      ing('Vegetable Oil', 1, 'cup', 302, 'for frying'),
+      ing('Vegetable Oil', null, null, 302),
+      ing('Queso de Freír', 8, 'oz', 303, 'grated'),
+      ing('Kosher Salt', 1, 'tsp', 304),
+      ing('Large Eggs', 2, null, 305, 'beaten'),
+    ],
+    steps: [
+      step(1, 'Peel and grate 2 lb of yuca on the large holes of a box grater, then squeeze it dry in a clean towel.'),
+      step(2, 'Fold in 8 oz grated queso de freír, 2 beaten eggs and 1 tsp kosher salt until it holds together.'),
+      step(3, 'Heat 1 cup vegetable oil to 350°F and fry the fritters in batches until deep golden, about 3 minutes a side.'),
+    ],
+  },
+  'beef-with-broccoli': {
+    ingredients: [
+      ing('Flank/Strip Steak', 1, 'lb', 401, 'flank, hanger, or flap, cut into ¼-inch-thick strips'),
+      ing('Flank/Strip Steak', null, null, 401),
+      ing('Cornstarch', 0.5, 'tsp', 402, null, 'For the marinade'),
+      ing('Cornstarch', 2, 'tsp', 402, null, 'For the sauce'),
+      ing('Granulated Sugar', 0.5, 'tsp', 403, null, 'For the marinade'),
+      ing('Granulated Sugar', 1, 'tbsp', 403, null, 'For the sauce'),
+      ing('Broccoli', 1, 'lb', 404, 'cut into florets'),
+      ing('Soy Sauce', 3, 'tbsp', 405),
+      ing('Toasted sesame oil', null, null, null, 'to finish', null, true),
+    ],
+    steps: [
+      step(1, 'Toss the sliced beef with ½ tsp cornstarch, ½ tsp sugar and 1 tbsp of the soy sauce. Rest 20 minutes.'),
+      step(2, 'Whisk the remaining 2 tsp cornstarch, 1 tbsp sugar and 2 tbsp soy sauce with ¼ cup water.'),
+      step(3, 'Sear the beef in a ripping-hot wok, add the broccoli and a splash of water, then the sauce.'),
+    ],
+  },
+  'crispy-rice-salad': {
+    ingredients: [
+      ing('steamed white rice', 3, 'cup', null, 'day-old, cold'),
+      ing('Short-Grain Rice (Sushi Rice)', null, null, 501),
+      ing('Roasted Peanuts', 0.5, 'cup', 502, 'roughly chopped'),
+      ing('Fresh Mint', 1, 'cup', 503, 'leaves picked'),
+      ing('Fish Sauce', 3, 'tbsp', 504),
+      ing('Lime', 2, null, 505, 'juiced'),
+      ing('red curry paste', 2, 'tbsp', null),
+    ],
+    steps: [
+      step(1, 'Crumble 3 cups of cold rice with 2 tbsp red curry paste until every grain is coated.'),
+      step(2, 'Fry in a thin film of oil, pressing into a cake, until the underside is deep gold and crisp.'),
+      step(3, 'Break up the crust and toss with 3 tbsp fish sauce, the juice of 2 limes, mint and peanuts.'),
+    ],
+  },
+}
+
+/** A broader ingredient master list so the editor's link picker returns
+ *  something to arrow through, and so the query actually filters. */
+const INGREDIENT_MASTER = [
+  { id: 301, name: 'Yuca (Cassava)' },
+  { id: 302, name: 'Vegetable Oil' },
+  { id: 303, name: 'Queso de Freír' },
+  { id: 401, name: 'Flank/Strip Steak' },
+  { id: 402, name: 'Cornstarch' },
+  { id: 404, name: 'Broccoli' },
+  { id: 405, name: 'Soy Sauce' },
+  { id: 501, name: 'Short-Grain Rice (Sushi Rice)' },
+  { id: 502, name: 'Roasted Peanuts' },
+  { id: 506, name: 'Long-Grain Rice (Jasmine)' },
+  { id: 507, name: 'Brown Rice' },
+  { id: 508, name: 'Red Curry Paste' },
+  { id: 509, name: 'Rice Vinegar' },
+  { id: 900, name: 'Fresh Ginger, hand-sized piece' },
+].map((r) => ({ ...r, defaultStore: 'Food Lion', groceryLocation: ['Produce'], neverPurchase: false }))
+
 const ROUTES: Array<[RegExp, unknown]> = [
   [/\/api\/session$/, { authenticated: true }],
   [/\/api\/plan$/, PLAN],
@@ -238,7 +343,9 @@ const ROUTES: Array<[RegExp, unknown]> = [
     },
   ],
   [/\/api\/pick$/, { planId: 1, seed: 1, cards: RECIPES.slice(0, 6).map(pickCard), shortfalls: [], breakfasts: [{ recipeId: 11, slug: 'shakshuka', title: 'Shakshuka with Feta and Toasted Pita', heroImageKey: null, cookTimeMinutes: 25 }], nudge: null }],
-  [/\/api\/ingredients\?/, [{ id: 900, name: 'Fresh Ginger, hand-sized piece', defaultStore: 'Food Lion', groceryLocation: ['Produce'], neverPurchase: false }]],
+  // `/api/ingredients?q=` is handled specially below — it has to actually
+  // filter against INGREDIENT_MASTER, or the editor's link picker reads as
+  // broken rather than stubbed.
   // `/api/ops` is handled specially below — it has to echo the posted
   // opIds back in the `{ results: [{ opId, applied }] }` shape the write
   // queue actually parses.
@@ -260,6 +367,13 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       status: 200,
       headers: { 'Content-Type': 'application/json' },
     })
+  }
+
+  const searchMatch = url.match(/\/api\/ingredients\?q=([^&]*)/)
+  if (searchMatch) {
+    const q = decodeURIComponent(searchMatch[1]).toLowerCase()
+    const hits = q.length === 0 ? [] : INGREDIENT_MASTER.filter((r) => r.name.toLowerCase().includes(q)).slice(0, 10)
+    return new Response(JSON.stringify(hits), { status: 200, headers: { 'Content-Type': 'application/json' } })
   }
 
   for (const [pattern, body] of ROUTES) {
@@ -284,9 +398,15 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
         notes: null,
         sourceCitation: null,
         sourceUrl: null,
-        ingredients: [],
-        steps: [],
-        components: [],
+        // Falls back to the arepitas body rather than an empty one: a slug
+        // with no entry here should still exercise the editor, not render a
+        // blank form that reads like a bug.
+        ingredients: (DETAIL_BODIES[slug] ?? DETAIL_BODIES['arepitas-de-yuca-cassava-fritters']).ingredients,
+        steps: (DETAIL_BODIES[slug] ?? DETAIL_BODIES['arepitas-de-yuca-cassava-fritters']).steps,
+        components:
+          slug === 'crispy-rice-salad'
+            ? [{ slug: 'charred-cabbage', title: 'Charred Cabbage with Brown Butter Breadcrumbs', isRequired: true, heroImageKey: null, inStock: true }]
+            : [],
       }),
       { status: 200, headers: { 'Content-Type': 'application/json' } },
     )

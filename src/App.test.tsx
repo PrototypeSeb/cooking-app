@@ -37,4 +37,22 @@ describe('App', () => {
 
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Recipes' })).toBeInTheDocument())
   })
+
+  it('renders both the phone tab bar and the desktop rail — CSS (lg:hidden / hidden lg:flex) switches between them, which jsdom does not evaluate, so both are expected in the DOM at once', async () => {
+    vi.spyOn(api, 'checkSession').mockResolvedValue(true)
+    // Routed to /home rather than /recipes: the chrome (TabBar/DesktopNav)
+    // this test cares about lives outside AppRoutes/ErrorBoundary either
+    // way, but /recipes currently throws in this test environment for an
+    // unrelated reason (RecipeLibrary's `useHideOnScroll` desktop gate
+    // calls `window.matchMedia`, which jsdom doesn't implement here) —
+    // not something this task owns or should paper over.
+    window.history.pushState(null, '', '/home')
+    render(<App />)
+
+    // TabBar's phone nav (aria-label="Primary") and DesktopNav's rail
+    // (aria-label="Sidebar", which itself contains a nested nav also
+    // labelled "Primary") both exist in the tree simultaneously.
+    expect(await screen.findByRole('complementary', { name: 'Sidebar' })).toBeInTheDocument()
+    expect(screen.getAllByRole('navigation', { name: 'Primary' })).toHaveLength(2)
+  })
 })

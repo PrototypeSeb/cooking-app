@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
 import { checkSession, subscribeUnauthorized } from './lib/api'
 import { PasscodeGate } from './components/PasscodeGate'
 import { TabBar } from './components/TabBar'
+import { DesktopNav } from './components/DesktopNav'
 import { InstallBanner } from './components/InstallBanner'
 import { PendingChangesIndicator } from './components/PendingChangesIndicator'
 import { ErrorBoundary } from './components/ErrorBoundary'
@@ -47,14 +48,14 @@ function AppRoutes({ onUnauthorized }: { onUnauthorized: () => void }) {
   if (route.name === 'library' || route.name === 'detail') {
     return (
       <div className="lg:flex lg:h-svh lg:overflow-hidden">
-        <div className={`lg:h-svh lg:w-[420px] lg:shrink-0 lg:overflow-y-auto lg:border-r lg:border-neutral-200 ${route.name === 'detail' ? 'hidden lg:block' : ''}`}>
+        <div className={`lg:h-svh lg:w-[360px] xl:w-[420px] lg:shrink-0 lg:overflow-y-auto lg:border-r lg:border-neutral-200 ${route.name === 'detail' ? 'hidden lg:block' : ''}`}>
           <RecipeLibrary onUnauthorized={onUnauthorized} />
         </div>
         <div className="lg:h-svh lg:flex-1 lg:overflow-y-auto">
           {route.name === 'detail' ? (
             <RecipeDetail slug={route.slug} onUnauthorized={onUnauthorized} />
           ) : (
-            <div className="hidden items-center justify-center text-sm text-neutral-400 lg:flex lg:h-full">
+            <div className="hidden items-center justify-center text-sm text-neutral-600 lg:flex lg:h-full">
               Select a recipe
             </div>
           )}
@@ -99,19 +100,28 @@ function AppShell({ onUnauthorized }: { onUnauthorized: () => void }) {
   return (
     <>
       <InstallBanner />
-      <ErrorBoundary key={routeKey}>
-        {/* A lazy chunk that fails to load (offline mid-navigation, a stale
-            deploy reference) throws during render, same as any other render
-            error — the ErrorBoundary above already catches that; this
-            Suspense only covers the ordinary "chunk is still downloading"
-            case. No spinner: same reasoning as the `authState === 'checking'`
-            blank screen below — a lazy chunk is typically sub-100ms once
-            precached, and a flash of blank beats a flash of spinner. */}
-        <Suspense fallback={null}>
-          <AppRoutes onUnauthorized={onUnauthorized} />
-        </Suspense>
-      </ErrorBoundary>
+      {/* `lg:pl-60` offsets content for DesktopNav's fixed 240px (`w-60`)
+          rail — the rail doesn't reserve its own layout space since it's
+          `fixed`. Overlays/chrome below (PendingChangesIndicator, the
+          PlusMenu/QuickAdd sheets, Toast) are deliberately outside this
+          wrapper — they already position themselves relative to the full
+          viewport, not the content column. */}
+      <div className="lg:pl-60">
+        <ErrorBoundary key={routeKey}>
+          {/* A lazy chunk that fails to load (offline mid-navigation, a stale
+              deploy reference) throws during render, same as any other render
+              error — the ErrorBoundary above already catches that; this
+              Suspense only covers the ordinary "chunk is still downloading"
+              case. No spinner: same reasoning as the `authState === 'checking'`
+              blank screen below — a lazy chunk is typically sub-100ms once
+              precached, and a flash of blank beats a flash of spinner. */}
+          <Suspense fallback={null}>
+            <AppRoutes onUnauthorized={onUnauthorized} />
+          </Suspense>
+        </ErrorBoundary>
+      </div>
       <PendingChangesIndicator />
+      <DesktopNav current={route.name} groceryCount={groceryCount} onPlus={() => setPlusOpen(true)} />
       <TabBar current={route.name} groceryCount={groceryCount} onPlus={() => setPlusOpen(true)} />
 
       {plusOpen && (

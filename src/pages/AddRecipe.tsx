@@ -211,14 +211,14 @@ export function AddRecipe({ onUnauthorized }: { onUnauthorized: () => void }) {
 
   if (offline) {
     return (
-      <div className="mx-auto w-full max-w-3xl px-4 pt-10 pb-24 sm:px-6">
+      <div className="mx-auto w-full max-w-3xl px-4 pt-10 pb-24 sm:px-6 lg:pt-8 lg:pb-10">
         <p className="text-center text-sm text-neutral-700">Adding a recipe needs a connection — it has to fetch the page and check your ingredients.</p>
       </div>
     )
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-4 pt-4 pb-28 sm:px-6">
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-4 pt-4 pb-28 sm:px-6 lg:pt-8 lg:pb-10">
       <h1 className="text-xl font-medium text-neutral-800">Add a recipe</h1>
 
       {error && <p className="rounded-lg border border-neutral-200 bg-neutral-50 p-3 text-sm text-neutral-700">{error}</p>}
@@ -487,7 +487,7 @@ function IngredientRow({ line, decision, onDecide }: { line: ImportLine; decisio
                   })
                 }
                 className={`rounded-full border px-2.5 py-3 text-xs ${
-                  on ? 'border-accent-400 bg-accent-50 text-accent-800' : 'border-neutral-300 text-neutral-600'
+                  on ? 'border-accent-400 bg-accent-50 text-accent-800' : 'border-neutral-300 text-neutral-600 hover:border-accent-400'
                 }`}
               >
                 {on ? '✓ ' : ''}Contains {a.replace('_', ' ')}

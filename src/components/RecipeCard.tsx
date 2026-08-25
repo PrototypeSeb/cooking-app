@@ -55,7 +55,7 @@ export function RecipeCard({ recipe, onAdded }: { recipe: RecipeSummary; onAdded
     .join(' · ')
 
   return (
-    <div className="flex flex-col overflow-hidden rounded-[28px] bg-neutral-0 shadow-sm shadow-neutral-900/8">
+    <div className="flex flex-col overflow-hidden rounded-[28px] bg-neutral-0 shadow-sm shadow-neutral-900/8 transition-shadow hover:shadow-md hover:shadow-neutral-900/12 motion-reduce:transition-none">
       <Link to={`/recipes/${recipe.slug}`} className="block">
         <RecipeTile
           title={recipe.title}
@@ -124,7 +124,7 @@ export function RecipeListRow({ recipe, onAdded }: { recipe: RecipeSummary; onAd
     .join(' · ')
 
   return (
-    <li className="flex items-center gap-3 rounded-[24px] bg-neutral-0 py-2 pr-2 pl-3 shadow-sm shadow-neutral-900/8">
+    <li className="flex items-center gap-3 rounded-[24px] bg-neutral-0 py-2 pr-2 pl-3 shadow-sm shadow-neutral-900/8 transition-shadow hover:shadow-md hover:shadow-neutral-900/12 motion-reduce:transition-none">
       <Link to={`/recipes/${recipe.slug}`} className="flex min-w-0 flex-1 items-center gap-3">
         <RecipeBlob title={recipe.title} />
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">

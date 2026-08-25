@@ -96,7 +96,7 @@ function PoolRow({ entry }: { entry: PlanEntry }) {
 
   return (
     <li>
-      <Link to={`/recipes/${entry.recipeSlug}`} className={`flex items-center gap-3 rounded-[22px] bg-neutral-50 py-2 pr-3 pl-3 ${FOCUS_RING}`}>
+      <Link to={`/recipes/${entry.recipeSlug}`} className={`flex items-center gap-3 rounded-[22px] bg-neutral-50 py-2 pr-3 pl-3 hover:bg-neutral-100 ${FOCUS_RING}`}>
         <RecipeBlob title={entry.recipeTitle} />
         <span className="flex min-w-0 flex-1 flex-col gap-0.5 py-1">
           <span
@@ -120,7 +120,7 @@ function FreezerCard({ item }: { item: FreezerItem }) {
   return (
     <Link
       to={`/recipes/${item.slug}`}
-      className={`flex items-start gap-3 rounded-[24px] bg-neutral-0 p-3 shadow-sm shadow-neutral-900/8 ${FOCUS_RING}`}
+      className={`flex items-start gap-3 rounded-[24px] bg-neutral-0 p-3 shadow-sm shadow-neutral-900/8 hover:bg-neutral-50 ${FOCUS_RING}`}
     >
       <RecipeBlob title={item.title} />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -185,7 +185,7 @@ export function Home({ onUnauthorized }: { onUnauthorized: () => void }) {
     return (
       <div className="flex flex-col items-center gap-4 p-8 text-center">
         <p className="text-sm font-semibold text-neutral-700">Couldn't load your week.</p>
-        <button type="button" onClick={load} className="rounded-full bg-neutral-200 px-5 py-3 text-sm font-bold text-neutral-800">
+        <button type="button" onClick={load} className="rounded-full bg-neutral-200 px-5 py-3 text-sm font-bold text-neutral-800 hover:bg-neutral-300">
           Reload
         </button>
       </div>
@@ -199,7 +199,11 @@ export function Home({ onUnauthorized }: { onUnauthorized: () => void }) {
     // real page rather than a spinner, so it reads as "arriving," not
     // "broken."
     return (
-      <div className="mx-auto flex w-full max-w-3xl flex-col gap-[18px] px-3.5 pt-1.5 pb-28 sm:px-6" aria-busy="true" aria-label="Loading your week">
+      <div
+        className="mx-auto flex w-full max-w-3xl flex-col gap-[18px] px-3.5 pt-1.5 pb-28 sm:px-6 lg:max-w-4xl lg:pt-8 lg:pb-10"
+        aria-busy="true"
+        aria-label="Loading your week"
+      >
         <SkeletonText className="h-8 w-56" />
         <SkeletonBlock className="h-64 w-full" />
         <SkeletonBlock className="h-44 w-full" />
@@ -211,7 +215,7 @@ export function Home({ onUnauthorized }: { onUnauthorized: () => void }) {
   const shown = inBucket.slice(0, HOME_POOL_LIMIT)
 
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-[18px] px-3.5 pt-1.5 pb-28 sm:px-6">
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-[18px] px-3.5 pt-1.5 pb-28 sm:px-6 lg:max-w-4xl lg:pt-8 lg:pb-10">
       <header className="flex items-center justify-between gap-2.5">
         <div className="min-w-0">
           <p className="text-[11.5px] font-bold tracking-[0.1em] text-neutral-600">{dateLine(now)}</p>
@@ -220,7 +224,7 @@ export function Home({ onUnauthorized }: { onUnauthorized: () => void }) {
         <Link
           to="/settings"
           aria-label="Settings"
-          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-neutral-200 text-neutral-700 ${FOCUS_RING}`}
+          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-neutral-200 text-neutral-700 hover:bg-neutral-300 ${FOCUS_RING}`}
         >
           <IconSettings />
         </Link>
@@ -232,7 +236,7 @@ export function Home({ onUnauthorized }: { onUnauthorized: () => void }) {
           <button
             type="button"
             onClick={() => navigate('/plan')}
-            className={`inline-flex min-h-11 shrink-0 items-center rounded-full bg-neutral-50 px-3.5 text-[12.5px] font-bold text-sage-800 ${FOCUS_RING}`}
+            className={`inline-flex min-h-11 shrink-0 items-center rounded-full bg-neutral-50 px-3.5 text-[12.5px] font-bold text-sage-800 hover:bg-neutral-100 ${FOCUS_RING}`}
           >
             Manage
           </button>
@@ -246,7 +250,7 @@ export function Home({ onUnauthorized }: { onUnauthorized: () => void }) {
               onClick={() => setBucket(b)}
               aria-pressed={bucket === b}
               className={`flex min-h-11 flex-1 items-center justify-center rounded-full px-2 text-xs font-bold ${
-                bucket === b ? 'bg-sage-700 text-white' : 'bg-neutral-50 text-neutral-700'
+                bucket === b ? 'bg-sage-700 text-white hover:bg-sage-800' : 'bg-neutral-50 text-neutral-700 hover:bg-neutral-100'
               } ${FOCUS_RING}`}
             >
               {b}
@@ -270,7 +274,7 @@ export function Home({ onUnauthorized }: { onUnauthorized: () => void }) {
           <button
             type="button"
             onClick={() => navigate('/plan')}
-            className={`inline-flex min-h-11 items-center gap-1.5 self-start px-1.5 text-[13px] font-bold text-accent-800 ${FOCUS_RING}`}
+            className={`inline-flex min-h-11 items-center gap-1.5 self-start px-1.5 text-[13px] font-bold text-accent-800 hover:text-accent-700 ${FOCUS_RING}`}
           >
             {inBucket.length - shown.length} more in the pool
             <IconArrowRight size={15} />
@@ -298,13 +302,13 @@ export function Home({ onUnauthorized }: { onUnauthorized: () => void }) {
             type="button"
             onClick={() => setQuickAddOpen(true)}
             aria-label="Quick-add an item to the grocery list"
-            className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-accent-700 text-white shadow-md shadow-neutral-900/15 ${FOCUS_RING}`}
+            className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-accent-700 text-white shadow-md shadow-neutral-900/15 hover:bg-accent-800 ${FOCUS_RING}`}
           >
             <IconPlus size={26} />
           </button>
         </div>
 
-        <Link to="/grocery" className={`flex flex-col gap-2 rounded-[22px] bg-neutral-50 p-3 text-left ${FOCUS_RING}`}>
+        <Link to="/grocery" className={`flex flex-col gap-2 rounded-[22px] bg-neutral-50 p-3 text-left hover:bg-neutral-100 ${FOCUS_RING}`}>
           {preview.length > 0 ? (
             preview.map((item) => (
               <span key={item.id} className="flex items-center gap-2.5">
@@ -327,7 +331,7 @@ export function Home({ onUnauthorized }: { onUnauthorized: () => void }) {
       <section className="flex flex-col gap-2.5">
         <h2 className="text-[21px]">Fridge &amp; freezer</h2>
         {plan.freezer.length > 0 ? (
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4">
             {plan.freezer.map((item) => (
               <FreezerCard key={item.recipeId} item={item} />
             ))}

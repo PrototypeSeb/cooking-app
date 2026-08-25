@@ -26,7 +26,7 @@
  * accounted for. Only a *real* `popstate` (browser back/forward gesture, or
  * `window.history.back()`) decrements.
  */
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useState, type AnchorHTMLAttributes, type ReactNode } from 'react'
 
 export type Route =
   | { name: 'home' }
@@ -111,9 +111,27 @@ export function RouterProvider({ children }: { children: ReactNode }) {
   return <RouteContext.Provider value={route}>{children}</RouteContext.Provider>
 }
 
-export function Link({ to, className, children, onClick }: { to: string; className?: string; children: ReactNode; onClick?: () => void }) {
+/**
+ * `rest` forwards ordinary anchor attributes (`aria-current`, `title`,
+ * `aria-label`, …) through to the `<a>`. Added for `DesktopNav`'s Settings
+ * row, which needs `aria-current="page"` on the link itself — without this
+ * the only place to hang it was the wrapping `<li>`, which is not where a
+ * screen reader looks for it. `href`/`className`/`onClick` stay explicit
+ * above the spread so `rest` can never override the navigation behaviour.
+ */
+export function Link({
+  to,
+  className,
+  children,
+  onClick,
+  ...rest
+}: { to: string; className?: string; children: ReactNode; onClick?: () => void } & Omit<
+  AnchorHTMLAttributes<HTMLAnchorElement>,
+  'href' | 'className' | 'children' | 'onClick'
+>) {
   return (
     <a
+      {...rest}
       href={to}
       className={className}
       onClick={(e) => {

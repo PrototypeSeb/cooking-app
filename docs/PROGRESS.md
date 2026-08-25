@@ -3893,3 +3893,214 @@ of the local mirror before the next session that needs to diff against
 it — this session's audit numbers (56 recipes / 272 leftover rows) are
 LOCAL-mirror numbers, already stale relative to remote's real 57/306 at
 the time of the remote dry run.
+
+## Desktop interface + ingredient-editor rework (2026-08-25)
+
+Two user-reported problems, one session, branch `desktop-interface`. Both
+came from the same place: this app had only ever been driven on a phone,
+and Sebastian now needs to sit at a desktop and repair ~60 recipes damaged
+by the Notion ingredient-duplication bug.
+
+### 1. There was no navigation at all on desktop
+
+`TabBar` has carried `lg:hidden` since the Blend redesign, and **nothing
+was ever built to replace it**. At >=1024px the app rendered a
+`max-w-3xl` phone column, floating, with no way to reach Home, Grocery,
+Pantry, or Settings — you could only move between screens by editing the
+URL. The half-finished `lg:` two-pane Recipes layout in `App.tsx` (§7.3)
+was the only desktop-aware code in the client.
+
+Fixed with a persistent left rail:
+
+- **`src/components/navItems.ts` (new)** — `TABS` + `activeTab()` lifted
+  out of TabBar. Both nav surfaces import from here, so the phone bar and
+  the rail can never disagree about which tab is lit. This is the whole
+  point of the file; don't inline either back into its consumer.
+- **`src/components/DesktopNav.tsx` (new)** — `fixed inset-y-0 left-0
+  w-60`, `hidden … lg:flex`. Wordmark, a full-width New button (same
+  `onPlus` the mobile FAB fires), the four tabs, and **Settings pinned to
+  the bottom** — which the phone bar has never had a row for.
+- `App.tsx` wraps only the `ErrorBoundary`/`Suspense`/`AppRoutes` block in
+  `lg:pl-60`. `InstallBanner`, `PendingChangesIndicator`, `PlusMenu`,
+  `QuickAdd` and `Toast` are deliberately OUTSIDE that wrapper — they
+  position against the full viewport, and pulling them inside shifts every
+  overlay 240px right.
+- The two-pane master column went `lg:w-[420px]` -> `lg:w-[360px]
+  xl:w-[420px]`. With a 240px rail, 420 + 240 = 660px of chrome before the
+  detail pane starts, which is unusable at exactly 1024px.
+
+**`activeTab()` maps `settings` -> `home`** so the phone bar always has
+something lit. The rail has its own Settings row, so it suppresses that
+mapping for that one route — otherwise Home and Settings both light up.
+
+`router.tsx`'s `Link` now forwards arbitrary anchor attributes via a rest
+spread, so the Settings row carries `aria-current="page"` on the `<a>`
+itself rather than on a wrapping `<li>`.
+
+### 2. Ingredient editing, reworked for the repair job
+
+`EditRecipe.tsx`'s ingredient section was a stack of ~140px cards with a
+64px "Amt" box, an 80px "Unit" box, and a link picker that expanded inline
+and shoved the rest of the form down the page.
+
+- **Desktop is now a real 6-column grid** —
+  `lg:grid-cols-[88px_104px_minmax(0,1.7fr)_minmax(0,1.4fr)_160px_auto]`,
+  shared via `INGREDIENT_GRID_COLS` between the header row and every data
+  row so they cannot drift. Mobile keeps a stacked card.
+- **Each row renders two branches** (`lg:hidden` card, `hidden lg:grid`
+  row) over one piece of state. jsdom does not evaluate `lg:`, so **both
+  branches are "present" in every test** — three pre-existing tests moved
+  to `getAllBy*`/`findAllBy*` for exactly this reason. That is expected,
+  not a bug; don't "fix" it by deleting a branch.
+- The link picker is one shared instance per row (rendered outside both
+  branches), positioned inline on mobile and as an `lg:absolute` popover
+  on desktop. Mounting it per-branch would double-fire `searchIngredients`
+  on every keystroke.
+- Picker also gained: 200ms debounce, both thresholds at 2 chars (they
+  were inconsistently 3 and 2), a vertical result list, and
+  ArrowUp/Down/Enter/Escape with `role="listbox"`.
+- `parseAmountInput` was doing `Number(t)`, so **`1/2`, `1 1/2` and `½`
+  all silently became `null` and the amount was dropped on save.** Notion's
+  data is full of fractions. Now parses decimals, `a/b`, `a b/c`, all 15
+  Unicode vulgar fractions, and mixed forms like `1½`. Unparseable still
+  returns `null`, never throws.
+- Ctrl/Cmd+S saves; `beforeunload` guards unsaved changes. Both reuse the
+  same dirty-check `save()` uses — factored into `metadataChanged` /
+  `ingredientsChanged` / `stepsChanged` / `componentsChanged` / `anyDirty`.
+  **The op payloads and their order in `save()` are byte-identical to
+  before**; only the boolean computation moved.
+
+### 3. `src/lib/duplicateIngredients.ts` (new) — the actual repair tool
+
+A pure detector, no React. Three kinds, and **the distinction between them
+is the entire point**:
+
+- **`redundant-blank`** — same `ingredientId` twice, one row blank
+  (amount/unit/prepNote all empty). Actionable: "Remove empty row", plus a
+  "Remove all N" bulk action. This is the `Vegetable Oil — 1 cup` + bare
+  `Vegetable Oil` shape.
+- **`repeated-use`** — same `ingredientId` twice, **both carrying real
+  content**. `beef-with-broccoli` genuinely uses cornstarch twice
+  (marinade + sauce). Informational only, and the type carries **no
+  removable field at all** — this is enforced at the type level, not by an
+  empty array. Never make this actionable.
+- **`possible-link`** — a blank linked row coexisting with an unlinked
+  free-text row. `"steamed white rice"` beside a bare `Short-Grain Rice
+  (Sushi Rice)`. Offers "Link them" / "Not the same". Candidates are ranked
+  by word-set similarity but **included even at score 0** — the importer's
+  matcher already failed on these, so similarity orders the list, it does
+  not gate it.
+
+Verified in the browser against all three: "Link them" moves the amount
+and prep note onto the surviving linked row and drops the blank one
+(`3 cup, day-old, cold` survived onto `Short-Grain Rice`), and the
+cornstarch/sugar findings render with zero buttons.
+
+### 4. Page-level desktop pass
+
+Every page got `lg:pt-8 lg:pb-10` (the `pb-28` reserve exists for a tab
+bar that isn't there at `lg:`). Max widths were set per screen rather than
+globally: Home/Plan/Pick/Grocery `lg:max-w-4xl`, Pantry `lg:max-w-5xl`
+(plus a 2-column item grid), EditRecipe `lg:max-w-5xl`. **RecipeDetail
+stays `max-w-2xl`** — it's a reading surface and that's a correct measure.
+Settings/AddRecipe/IngredientCleanup stay `max-w-3xl`; a wider form is a
+worse form.
+
+**RecipeLibrary's grid is `lg:grid-cols-2`, and that is not a typo.**
+RecipeLibrary renders *inside* the §7.3 master column (`lg:w-[360px]
+xl:w-[420px]`), not full width, on every `lg:` visit to Recipes. A
+`lg:grid-cols-4` would put cards at ~70–110px. 2-up lands at ~150–180px,
+which matches `RecipeCard.tsx`'s own `imageSizes="(min-width: 1024px)
+180px"` hint — the card was already designed for this. `sm:`/`md:` run
+full-width below the split and are untouched.
+
+**`useHideOnScroll` is disabled at >=1024px.** A header that hides on
+scroll and needs *two upward flicks* to return is right for reclaiming
+phone pixels and wrong for a mouse wheel. Gated with `matchMedia` +
+a `change` listener. Both calls are optional-chained (`matchMedia?.`)
+because jsdom has no `matchMedia` and the unguarded version broke two
+pre-existing `App.test.tsx` tests; there's also a legacy
+`addListener`/`removeListener` fallback for older WebKit, which matters
+because Safari is this app's primary real browser.
+
+### 5. `scripts/fix-bare-duplicate-ingredients.ts` (new) — APPLIED TO PRODUCTION
+
+The earlier `fix-ingredient-duplicates.ts` only ever matched leftover rows
+against *unlinked text* rows. It never compared a leftover against rows
+**already linked to the same ingredient**, so production still had 136
+duplicate `(recipe, ingredient_id)` groups across 57 recipes.
+
+119 of those rows (56 recipes) are a bare row — `ingredient_id` set,
+`amount`/`unit`/`display_text` NULL, `prep_note` NULL-or-blank,
+`ingredient_group` NULL, not optional — sitting beside a non-bare row for
+the same ingredient. Those are mechanical deletes.
+
+Verified independently against remote D1, not just from the script's own
+report: all 119 ids exist, **0** carry content in any column, **0** lack a
+surviving non-bare row. Both real `Cornstarch` rows and both
+`Granulated Sugar` rows in `beef-with-broccoli` are correctly absent from
+the plan.
+
+Safety: PK-only `DELETE`s (`WHERE id = <pk>`, never a predicate), dry-run
+by default, and `--apply --remote` additionally requires
+`--i-have-a-backup`. **`--local` finds 0 candidates** — the local mirror
+doesn't carry this bug pattern, consistent with the known local/remote
+drift. Don't read that as "already fixed".
+
+**Applied to remote D1 this session**, after confirming the R2 backup for
+2026-08-25 (08:00 UTC, 20 tables) existed AND that all 119 target ids were
+individually recoverable from it — the `--i-have-a-backup` flag was checked,
+not just asserted. Result, verified independently after the run:
+
+| | before | after |
+|---|---|---|
+| `recipe_ingredients` rows | 2290 | 2171 (−119 exactly) |
+| duplicate `(recipe, ingredient)` groups | 136 | 28 |
+| bare duplicates with a surviving real row | 119 | **0** |
+| recipes | 233 | 233 (no cascade) |
+
+**All 28 remaining groups are genuine repeat-use** — every row in every one
+of them carries real content; zero all-bare/no-survivor groups remain. Those
+28 are the cornstarch-in-marinade-and-sauce case, and the editor now labels
+them "probably deliberate" with no delete button. Nothing further to do to
+them.
+
+### Two invisible-control bugs found by eye, not by tests
+
+The neutral ramp in this app is INVERTED (index.css) — `neutral-400`/`-500`
+are near-white *border* colours, and CLAUDE.md has said "never use them for
+text" since the Blend redesign. Two places were doing exactly that, both
+pre-existing, both invisible, and both on surfaces this pass made reachable:
+
+- **`EditRecipe`'s row controls** — the up/down/remove glyphs were
+  `text-neutral-500` (#c8c6c4) on a white card: **~1.7:1**, against a 3:1
+  floor for UI glyphs. On the exact screen Sebastian reported as "very
+  difficult to use." Now `neutral-600` (#6f6b6b, 5.26:1), confirmed in the
+  browser as `rgb(111,107,107)`.
+- **`App.tsx`'s "Select a recipe" empty state** — `text-neutral-400`
+  (#d7d3d3) on the #f3f2f2 ground is roughly **1.2:1**. It only renders in
+  the desktop two-pane layout, which nobody could reach until this pass
+  built the nav, so it had never been seen. Also `neutral-600`.
+
+Neither was caught by 1008 passing tests. Both were caught by opening the
+page. That is the third time the fetch-stub harness has paid for itself.
+
+### What's verified, and what isn't
+
+Eye-verified in a real browser at 1440px and 375px via `blend-preview.html`
+(the fetch-stub harness), which now carries **real recipe bodies** for the
+three duplicate classes instead of the `ingredients: []` it used to return
+— that stub meant the edit screen previously rendered an empty form and
+proved nothing.
+
+That harness caught a real regression the 1008-test suite did not: mobile
+tap targets in the ingredient row were 36px (move/remove), 24px (link
+actions) and 16px (the optional checkbox), against a 44px floor — and
+"hard to use on mobile" was half the original complaint. Now 44px on
+mobile, still 36px at `lg:` where a mouse doesn't need more.
+
+**Not verified:** real iOS/Safari hardware — safe-area, the on-screen
+keyboard, and PWA install still need Sebastian's own pass. The two-phone
+airplane-mode regression (§8.4) was not re-run this session; nothing here
+touches the write queue or cache, but that claim is reasoning, not a test
+result.

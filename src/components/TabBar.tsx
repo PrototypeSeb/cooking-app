@@ -3,6 +3,11 @@
  *
  * Left to right: Home · Grocery · [+] · Recipes · Pantry.
  *
+ * This is the `<lg` surface only — `hidden` above `lg` via the `lg:hidden`
+ * class below. The `>=lg` counterpart is `DesktopNav.tsx` (a persistent
+ * left rail); both read their tab list and active-route logic from
+ * `./navItems` so the two can never disagree about which tab is lit.
+ *
  * WHAT CHANGED AND WHY (Blend draft 3):
  *
  *  - The Plan/Pool tab is GONE from the bar. Five tabs plus a create
@@ -23,28 +28,10 @@
  *  - Grocery carries the outstanding-item count — the one number worth
  *    knowing without opening a screen.
  */
-import type { ComponentType } from 'react'
 import type { Route } from '../router'
 import { navigate } from '../router'
-import { IconBook, IconCart, IconHome, IconPantry, IconPlus } from './BlendIcons'
-
-type IconComponent = ComponentType<{ size?: number; strokeWidth?: number; className?: string }>
-
-const TABS: Array<{ route: Route['name']; path: string; label: string; Icon: IconComponent }> = [
-  { route: 'home', path: '/home', label: 'Home', Icon: IconHome },
-  { route: 'grocery', path: '/grocery', label: 'Grocery', Icon: IconCart },
-  { route: 'library', path: '/recipes', label: 'Recipes', Icon: IconBook },
-  { route: 'pantry', path: '/pantry', label: 'Pantry', Icon: IconPantry },
-]
-
-/** Which tab lights up for routes that aren't themselves tabs. Recipe
- * detail and the add-recipe flow belong to the library; the pool, the pick
- * flow, settings and the cleanup queue all hang off Home. */
-function activeTab(current: Route['name']): Route['name'] {
-  if (current === 'detail' || current === 'edit' || current === 'add') return 'library'
-  if (current === 'plan' || current === 'pick' || current === 'settings' || current === 'cleanup') return 'home'
-  return current
-}
+import { IconPlus } from './BlendIcons'
+import { TABS, activeTab } from './navItems'
 
 export function TabBar({
   current,
