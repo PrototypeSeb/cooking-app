@@ -4104,3 +4104,25 @@ keyboard, and PWA install still need Sebastian's own pass. The two-phone
 airplane-mode regression (§8.4) was not re-run this session; nothing here
 touches the write queue or cache, but that claim is reasoning, not a test
 result.
+
+### Ship
+
+Merged into `main` with `--no-ff` (`bac6ca6`), pushed, and deployed —
+`npm run deploy`, version `513cf8a0-ff27-4ae6-8038-339ca55f262b`, live at
+https://cooking-app-api.smorontablanco.workers.dev.
+
+Deploy verified rather than assumed: production's `index.html` references
+the same `index-CZ2eVQGy.js` the local build produced, the live main bundle
+contains the desktop rail (`Sidebar`, `lg:pl-60`), the live
+`EditRecipe-BVv7NdyA.js` chunk contains all three duplicate-finding strings
+("Remove empty row", "probably deliberate", "same thing?"), and the site
+boots at 1440px with zero console errors.
+
+The D1 data fix had already gone live earlier in the session (D1 is shared,
+so it was live the moment it was applied, independent of this deploy).
+
+**Still unverified, and only Sebastian can do it:** real iOS/Safari
+hardware — safe-area insets, the on-screen keyboard against the new sticky
+save bar, and PWA install. The §8.4 two-phone airplane-mode regression was
+not re-run; nothing in this pass touches the write queue or cache, but that
+is reasoning, not a test result.
