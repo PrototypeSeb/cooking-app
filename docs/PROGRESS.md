@@ -4263,3 +4263,21 @@ inside `RecipeDetail` opens a text input — has only been checked in a
 1440px desktop browser and a 375px emulated mobile viewport, never on an
 actual iPad (the width band `useIsDesktop`'s own docblock calls out as
 the reason it exists).
+
+### Ship
+
+Committed directly to `main` (`f93c558`, both fixes together — Recipes
+layout and meal type editing were developed and reviewed as one pass),
+pushed, and deployed: version `99e10526-949d-4bed-bac3-0e7a8434ec41`, live
+at https://cooking-app-api.smorontablanco.workers.dev.
+
+Deploy verified rather than assumed, same standard as the prior ship note:
+production's bundle hash matches the local build, the live main chunk
+contains `dialog`/ (the peek), the live `RecipeLibrary` chunk
+contains `lg:grid-cols-3 xl:grid-cols-4`, the live `EditRecipe` chunk
+contains the "Meal type" label and the full canonical taxonomy including
+"Sandwich/Wrap", and the site boots with zero console errors.
+
+Same unverified-on-real-hardware caveat as every pass before it: an iPad
+is exactly the width band `useIsDesktop.ts` exists to get right, and
+nobody has opened this peek dialog on one yet.
