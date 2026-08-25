@@ -4,7 +4,53 @@ Mobile-first PWA replacing a Notion meal-planning system for a two-person
 household. Full spec: `docs/PRD.md` — read the relevant section before
 building a feature. Do not re-derive decisions already logged there (§13).
 
-## Current state (2026-08-20, dedup fix + Recipe Detail redesign — deployed)
+## Current state (2026-08-25, desktop interface + ingredient editor)
+
+Read the newest docs/PROGRESS.md entry ("Desktop interface + ingredient-
+editor rework"). Branch `desktop-interface`. The app was phone-only by
+accident, not by design, and this pass made it usable at a desk.
+
+- **There was no desktop navigation at all.** `TabBar` has carried
+  `lg:hidden` since the Blend redesign and nothing ever replaced it — at
+  >=1024px you could not reach Home, Grocery, Pantry or Settings except by
+  editing the URL. `DesktopNav.tsx` is now the `>=lg` rail (`w-60`,
+  `fixed`); `App.tsx` offsets **only** the route content with `lg:pl-60`.
+  Overlays (InstallBanner, PendingChangesIndicator, PlusMenu, QuickAdd,
+  Toast) sit deliberately OUTSIDE that wrapper — pulling them in shifts
+  every sheet 240px right. Both navs read `components/navItems.ts`; don't
+  inline `TABS`/`activeTab()` back into either one.
+- **`RecipeLibrary`'s desktop grid is `lg:grid-cols-2` on purpose.** It
+  renders inside the §7.3 master column (`lg:w-[360px] xl:w-[420px]`), not
+  full width. 4-up would put cards at ~70px. Measured, not guessed.
+- **`useHideOnScroll` is off at >=1024px** — two-flick reveal is right for
+  a thumb, wrong for a wheel. Its `matchMedia` calls are optional-chained
+  because jsdom has none, plus a legacy `addListener` fallback for Safari.
+- **The ingredient editor renders two branches per row** (`lg:hidden` card
+  + `hidden lg:grid` row) over one state object. jsdom ignores `lg:`, so
+  **both are present in every test** — that's why several assertions use
+  `getAllBy*`. Expected, not a bug.
+- **`lib/duplicateIngredients.ts` distinguishes three cases, and the
+  distinction is the whole point.** `redundant-blank` (bare row beside a
+  real one) is actionable. **`repeated-use` — the same ingredient twice
+  with real amounts on both, like `beef-with-broccoli`'s cornstarch
+  (marinade + sauce) — is CORRECT data and is informational only; its type
+  carries no removable field at all.** Never make it actionable.
+  `possible-link` proposes linking an unlinked text row to a bare linked
+  one, and includes candidates even at similarity score 0 (the importer's
+  matcher already failed on these — score orders, it doesn't gate).
+- **`parseAmountInput` used to drop every fraction.** `Number('1/2')` is
+  NaN, so `1/2`, `1 1/2` and `½` silently saved as `null`. Now parsed.
+- **`scripts/fix-bare-duplicate-ingredients.ts` is written and audited but
+  NOT APPLIED.** 119 bare duplicate rows across 56 recipes on remote,
+  independently verified against production (0 carry content, 0 lack a
+  survivor). PK-only DELETEs; `--apply --remote` needs
+  `--i-have-a-backup`. `--local` finds 0 — that's the known local/remote
+  drift, not "already fixed".
+- **`blend-preview.html` now serves real recipe bodies**, not
+  `ingredients: []`. It caught mobile tap targets at 36/24/16px against a
+  44px floor that the 1008-test suite passed straight over. Keep using it.
+
+## Earlier state (2026-08-20, dedup fix + Recipe Detail redesign — deployed)
 
 Read the newest docs/PROGRESS.md entry ("Ingredient duplication fix +
 Recipe Detail redesign", including its "Ship" section). Two things, both

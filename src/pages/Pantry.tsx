@@ -115,7 +115,7 @@ function ItemRow({ item, onChanged }: { item: PantryItem; onChanged: () => void 
           type="button"
           onClick={() => setExpanded((e) => !e)}
           aria-expanded={expanded}
-          className={`flex min-w-0 flex-1 flex-col items-start gap-0.5 py-1 text-left ${FOCUS_RING}`}
+          className={`flex min-w-0 flex-1 flex-col items-start gap-0.5 rounded-xl py-1 text-left hover:bg-neutral-100 ${FOCUS_RING}`}
         >
           <span className="w-full truncate text-[14.5px] leading-[1.3] font-semibold">{item.name}</span>
           {meta && <span className="text-[10.5px] font-bold tracking-[0.05em] text-neutral-600">{meta}</span>}
@@ -141,7 +141,9 @@ function ItemRow({ item, onChanged }: { item: PantryItem; onChanged: () => void 
                 aria-pressed={active}
                 aria-label={`${STATUS_LABELS[status]} — ${item.name}`}
                 className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[15px] ${FOCUS_RING} ${
-                  active ? 'blend-pop bg-sage-600 font-bold text-white' : 'border-[1.5px] border-neutral-400 bg-neutral-0 text-neutral-700'
+                  active
+                    ? 'blend-pop bg-sage-600 font-bold text-white hover:bg-sage-700'
+                    : 'border-[1.5px] border-neutral-400 bg-neutral-0 text-neutral-700 hover:bg-neutral-50'
                 }`}
               >
                 <span aria-hidden>{STATUS_GLYPHS[status]}</span>
@@ -231,7 +233,7 @@ function CategoryBlock({ category, onChanged, onSwept }: { category: PantryCateg
         type="button"
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
-        className={`flex w-full items-center justify-between gap-2.5 px-4 py-4 text-left ${FOCUS_RING}`}
+        className={`flex w-full items-center justify-between gap-2.5 px-4 py-4 text-left hover:bg-neutral-50 ${FOCUS_RING}`}
       >
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="flex min-w-0 items-center gap-2.5">
@@ -261,14 +263,14 @@ function CategoryBlock({ category, onChanged, onSwept }: { category: PantryCateg
                 <button
                   type="button"
                   onClick={() => setConfirmingSweepOut(false)}
-                  className="inline-flex min-h-11 items-center rounded-full bg-neutral-0 px-3.5 text-xs font-bold text-neutral-700"
+                  className="inline-flex min-h-11 items-center rounded-full bg-neutral-0 px-3.5 text-xs font-bold text-neutral-700 hover:bg-neutral-50"
                 >
                   Cancel
                 </button>
                 <button
                   type="button"
                   onClick={() => sweep('out_of_stock')}
-                  className="inline-flex min-h-11 items-center rounded-full bg-accent-700 px-3.5 text-xs font-bold text-white"
+                  className="inline-flex min-h-11 items-center rounded-full bg-accent-700 px-3.5 text-xs font-bold text-white hover:bg-accent-800"
                 >
                   Mark all out
                 </button>
@@ -279,7 +281,7 @@ function CategoryBlock({ category, onChanged, onSwept }: { category: PantryCateg
               <button
                 type="button"
                 onClick={() => sweep('in_stock')}
-                className={`flex min-h-11 items-center gap-1.5 rounded-full bg-sage-100 px-3.5 text-xs font-bold text-sage-900 ${FOCUS_RING}`}
+                className={`flex min-h-11 items-center gap-1.5 rounded-full bg-sage-100 px-3.5 text-xs font-bold text-sage-900 hover:bg-sage-200 ${FOCUS_RING}`}
               >
                 <IconCheck size={13} strokeWidth={3.4} />
                 Mark all HAVE
@@ -291,7 +293,7 @@ function CategoryBlock({ category, onChanged, onSwept }: { category: PantryCateg
               <button
                 type="button"
                 onClick={() => setConfirmingSweepOut(true)}
-                className={`flex min-h-11 items-center gap-1.5 rounded-full bg-accent-100 px-3.5 text-xs font-bold text-accent-800 ${FOCUS_RING}`}
+                className={`flex min-h-11 items-center gap-1.5 rounded-full bg-accent-100 px-3.5 text-xs font-bold text-accent-800 hover:bg-accent-200 ${FOCUS_RING}`}
               >
                 <IconCircle size={13} />
                 Mark all OUT
@@ -299,7 +301,12 @@ function CategoryBlock({ category, onChanged, onSwept }: { category: PantryCateg
             </div>
           )}
           <StatusColumnHeaders />
-          <ul className="flex flex-col gap-2">
+          {/* Two columns at `lg:` — a dense 389-ingredient library reads as
+              a single very wide, mostly-empty row otherwise once the page
+              widens past a phone. `StatusColumnHeaders` stays a single row
+              above both columns since it's a once-per-category legend, not
+              per-row content. */}
+          <ul className="flex flex-col gap-2 lg:grid lg:grid-cols-2 lg:gap-2">
             {category.items.map((item) => (
               <ItemRow key={item.ingredientId} item={item} onChanged={onChanged} />
             ))}
@@ -333,7 +340,7 @@ export function Pantry({ onUnauthorized }: { onUnauthorized: () => void }) {
 
   if (offline) {
     return (
-      <div className="mx-auto w-full max-w-3xl px-4 pt-10 pb-28 text-center sm:px-6">
+      <div className="mx-auto w-full max-w-3xl px-4 pt-10 pb-28 text-center sm:px-6 lg:max-w-5xl lg:pt-8 lg:pb-10">
         <p className="text-sm font-semibold text-neutral-700">The pantry needs a connection.</p>
         <p className="mt-2 text-sm font-semibold text-neutral-600">Your grocery list still works offline.</p>
       </div>
@@ -343,7 +350,7 @@ export function Pantry({ onUnauthorized }: { onUnauthorized: () => void }) {
     return (
       <div className="flex flex-col items-center gap-4 p-8 text-center">
         <p className="text-sm font-semibold text-neutral-700">Couldn't load the pantry.</p>
-        <button type="button" onClick={load} className="rounded-full bg-neutral-200 px-5 py-3 text-sm font-bold text-neutral-800">
+        <button type="button" onClick={load} className="rounded-full bg-neutral-200 px-5 py-3 text-sm font-bold text-neutral-800 hover:bg-neutral-300">
           Reload
         </button>
       </div>
@@ -359,7 +366,7 @@ export function Pantry({ onUnauthorized }: { onUnauthorized: () => void }) {
   const summary = `${totalItems} ingredients · ${pantry.overdue.length} probably out`
 
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-3.5 px-3.5 pt-1.5 pb-28 sm:px-6">
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-3.5 px-3.5 pt-1.5 pb-28 sm:px-6 lg:max-w-5xl lg:pt-8 lg:pb-10">
       <div>
         <h1 className="text-[27px] leading-[1.05]">Pantry</h1>
         <p className="mt-1 text-[13px] font-semibold text-neutral-700">{summary}</p>
@@ -378,7 +385,7 @@ export function Pantry({ onUnauthorized }: { onUnauthorized: () => void }) {
       <button
         type="button"
         onClick={() => setMarkOutOpen(true)}
-        className={`flex items-center justify-between gap-2.5 rounded-full bg-neutral-0 py-3.5 pr-4 pl-4 text-left shadow-sm shadow-neutral-900/8 ${FOCUS_RING}`}
+        className={`flex items-center justify-between gap-2.5 rounded-full bg-neutral-0 py-3.5 pr-4 pl-4 text-left shadow-sm shadow-neutral-900/8 hover:bg-neutral-50 ${FOCUS_RING}`}
       >
         <span className="flex min-w-0 items-center gap-3">
           <span aria-hidden className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full bg-accent-100 text-accent-800">
@@ -398,7 +405,7 @@ export function Pantry({ onUnauthorized }: { onUnauthorized: () => void }) {
             <ul className="flex flex-col gap-2">
               {stockedComponents.map((c) => (
                 <li key={c.recipeId}>
-                  <Link to={`/recipes/${c.slug}`} className="flex items-center gap-3 rounded-[22px] bg-neutral-50 py-2 pr-3 pl-2.5">
+                  <Link to={`/recipes/${c.slug}`} className="flex items-center gap-3 rounded-[22px] bg-neutral-50 py-2 pr-3 pl-2.5 hover:bg-neutral-100">
                     <RecipeBlob title={c.title} size={38} />
                     <span className="min-w-0 flex-1 text-[14px] leading-[1.3] font-semibold text-pretty">{c.title}</span>
                     {c.expiresAt && <span className="shrink-0 text-[11px] font-semibold text-neutral-600">keeps to {shortDateLabel(c.expiresAt)}</span>}

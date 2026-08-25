@@ -218,7 +218,7 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
     // docs/PROGRESS.md): a barely-visible "Loading…" reads as broken on a
     // slow connection, where this state shows far more often and longer.
     return (
-      <div className="mx-auto w-full max-w-2xl pb-24" aria-busy="true" aria-label="Loading recipe">
+      <div className="mx-auto w-full max-w-2xl pb-24 lg:pb-10 lg:pt-8" aria-busy="true" aria-label="Loading recipe">
         <div className="relative">
           <BackButton />
           <SkeletonBlock className="aspect-4/3 w-full sm:rounded-b-2xl" />
@@ -239,7 +239,7 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
     return (
       <div className="p-6 text-center">
         <p className="text-sm text-neutral-700">Recipe not found.</p>
-        <Link to="/recipes" className="mt-2 inline-block text-sm text-accent-800">
+        <Link to="/recipes" className="mt-2 inline-block text-sm text-accent-800 hover:underline">
           Back to recipes
         </Link>
       </div>
@@ -247,7 +247,7 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
   }
 
   return (
-    <article className="mx-auto w-full max-w-2xl pb-24">
+    <article className="mx-auto w-full max-w-2xl pb-24 lg:pb-10 lg:pt-8">
       <div className="relative aspect-4/3 w-full overflow-hidden bg-neutral-100 sm:rounded-b-2xl">
         <BackButton />
         {recipe.heroImageKey && !imageFailed ? (

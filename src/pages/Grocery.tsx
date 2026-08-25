@@ -133,7 +133,7 @@ function SubstitutePicker({ onPick, onClose }: { onPick: (ingredient: Ingredient
             type="button"
             onClick={onClose}
             aria-label="Cancel"
-            className="flex h-11 w-11 items-center justify-center rounded-full bg-neutral-200 text-neutral-700"
+            className="flex h-11 w-11 items-center justify-center rounded-full bg-neutral-200 text-neutral-700 hover:bg-neutral-300"
           >
             <IconClose />
           </button>
@@ -154,7 +154,7 @@ function SubstitutePicker({ onPick, onClose }: { onPick: (ingredient: Ingredient
               <button
                 type="button"
                 onClick={() => onPick(r)}
-                className="w-full rounded-[24px] bg-neutral-0 px-4 py-3.5 text-left text-[14.5px] font-bold"
+                className="w-full rounded-[24px] bg-neutral-0 px-4 py-3.5 text-left text-[14.5px] font-bold hover:bg-neutral-50"
               >
                 {r.name}
               </button>
@@ -202,7 +202,7 @@ function WhyPanel({ item, onShowIngredient }: { item: GroceryItem; onShowIngredi
         <ul className="flex flex-col gap-1">
           {item.sources.map((s) => (
             <li key={`${s.recipeId}-${s.amount}-${s.unit}`} className="flex items-baseline justify-between gap-3">
-              <Link to={`/recipes/${s.recipeSlug}`} className="min-w-0 flex-1 text-[12.5px] leading-[1.45] font-semibold text-accent-800 underline">
+              <Link to={`/recipes/${s.recipeSlug}`} className="min-w-0 flex-1 text-[12.5px] leading-[1.45] font-semibold text-accent-800 underline hover:text-accent-700">
                 {s.recipeTitle}
               </Link>
               {s.amount !== null && (
@@ -219,7 +219,7 @@ function WhyPanel({ item, onShowIngredient }: { item: GroceryItem; onShowIngredi
         <span className="text-[12.5px] font-semibold text-neutral-700">No planned recipes to show.</span>
       )}
       {onShowIngredient && (
-        <button type="button" onClick={onShowIngredient} className="self-start pt-0.5 text-[12.5px] font-bold text-accent-800 underline">
+        <button type="button" onClick={onShowIngredient} className="self-start pt-0.5 text-[12.5px] font-bold text-accent-800 underline hover:text-accent-700">
           About {item.name}
         </button>
       )}
@@ -354,7 +354,9 @@ function ItemRow({
           // tick, and pops once so a tap registers peripherally while you're
           // looking at the shelf, not the phone.
           className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full ${FOCUS_RING} ${
-            resolved ? 'blend-pop bg-sage-600 text-white' : 'border-[2.5px] border-neutral-500 bg-neutral-0 text-transparent'
+            resolved
+              ? 'blend-pop bg-sage-600 text-white hover:bg-sage-700'
+              : 'border-[2.5px] border-neutral-500 bg-neutral-0 text-transparent hover:bg-neutral-50'
           }`}
         >
           <IconCheck size={20} />
@@ -364,7 +366,7 @@ function ItemRow({
           type="button"
           onClick={onToggleExpand}
           aria-expanded={expanded}
-          className={`flex min-w-0 flex-1 flex-col items-start gap-0.5 py-1 text-left ${FOCUS_RING}`}
+          className={`flex min-w-0 flex-1 flex-col items-start gap-0.5 rounded-xl py-1 text-left ${resolved ? 'hover:bg-neutral-200' : 'hover:bg-neutral-100'} ${FOCUS_RING}`}
         >
           {!hideName && (
             <span
@@ -383,7 +385,7 @@ function ItemRow({
               onClick={() => setMenuOpen((v) => !v)}
               aria-label={`Skip ${item.name}`}
               aria-expanded={menuOpen}
-              className={`flex h-11 w-11 items-center justify-center rounded-full bg-neutral-100 text-neutral-600 ${FOCUS_RING}`}
+              className={`flex h-11 w-11 items-center justify-center rounded-full bg-neutral-100 text-neutral-600 hover:bg-neutral-200 ${FOCUS_RING}`}
             >
               <IconClose size={16} />
             </button>
@@ -397,7 +399,7 @@ function ItemRow({
                       setStatus('skipped', { skipReason: 'have_it' })
                       onSkipped(item.name)
                     }}
-                    className="px-4 py-3 text-left text-sm font-semibold"
+                    className="px-4 py-3 text-left text-sm font-semibold hover:bg-neutral-50"
                   >
                     Already have it
                   </button>
@@ -407,7 +409,7 @@ function ItemRow({
                       setMenuOpen(false)
                       setSubstituteFor(true)
                     }}
-                    className="px-4 py-3 text-left text-sm font-semibold"
+                    className="px-4 py-3 text-left text-sm font-semibold hover:bg-neutral-50"
                   >
                     Substituting…
                   </button>
@@ -417,7 +419,7 @@ function ItemRow({
                       setStatus('skipped', { skipReason: 'not_needed' })
                       onSkipped(item.name)
                     }}
-                    className="px-4 py-3 text-left text-sm font-semibold"
+                    className="px-4 py-3 text-left text-sm font-semibold hover:bg-neutral-50"
                   >
                     Not needed
                   </button>
@@ -431,7 +433,7 @@ function ItemRow({
           <button
             type="button"
             onClick={() => setStatus('needed')}
-            className={`inline-flex min-h-11 shrink-0 items-center rounded-full bg-neutral-0 px-3.5 text-xs font-bold text-accent-800 ${FOCUS_RING}`}
+            className={`inline-flex min-h-11 shrink-0 items-center rounded-full bg-neutral-0 px-3.5 text-xs font-bold text-accent-800 hover:bg-neutral-50 ${FOCUS_RING}`}
           >
             Undo
           </button>
@@ -511,7 +513,7 @@ function ItemCluster({
               <button
                 type="button"
                 onClick={() => onShowIngredient(cluster.items[0].ingredientId)}
-                className="pb-1 text-left text-[15.5px] leading-[1.3] font-bold text-pretty underline"
+                className="pb-1 text-left text-[15.5px] leading-[1.3] font-bold text-pretty underline hover:text-accent-700"
               >
                 {cluster.name}
               </button>
@@ -665,7 +667,7 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
     return (
       <div className="flex flex-col items-center gap-4 p-8 text-center">
         <p className="text-sm font-semibold text-neutral-700">Couldn't load the grocery list.</p>
-        <button type="button" onClick={load} className="rounded-full bg-neutral-200 px-5 py-3 text-sm font-bold text-neutral-800">
+        <button type="button" onClick={load} className="rounded-full bg-neutral-200 px-5 py-3 text-sm font-bold text-neutral-800 hover:bg-neutral-300">
           Reload
         </button>
       </div>
@@ -679,7 +681,7 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
     // most. Shaped like real sections, not a spinner.
     return (
       <div
-        className="mx-auto flex w-full max-w-3xl flex-col gap-3.5 px-3.5 pt-1.5 pb-28 sm:px-6"
+        className="mx-auto flex w-full max-w-3xl flex-col gap-3.5 px-3.5 pt-1.5 pb-28 sm:px-6 lg:max-w-4xl lg:pt-8 lg:pb-10"
         aria-busy="true"
         aria-label="Loading your grocery list"
       >
@@ -749,11 +751,11 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
   // screen and this banner hasn't fired yet.
   const allDone = list.items.length > 0 && neededCount === 0 && neededStaples.length === 0
 
-  const segOn = 'flex min-h-11 items-center gap-1.5 rounded-full bg-sage-700 px-4 text-[13px] font-bold text-white'
-  const segOff = 'flex min-h-11 items-center gap-1.5 rounded-full bg-neutral-0 px-4 text-[13px] font-bold text-neutral-700 shadow-sm shadow-neutral-900/8'
+  const segOn = 'flex min-h-11 items-center gap-1.5 rounded-full bg-sage-700 px-4 text-[13px] font-bold text-white hover:bg-sage-800'
+  const segOff = 'flex min-h-11 items-center gap-1.5 rounded-full bg-neutral-0 px-4 text-[13px] font-bold text-neutral-700 shadow-sm shadow-neutral-900/8 hover:bg-neutral-50'
 
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-3.5 px-3.5 pt-1.5 pb-28 sm:px-6">
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-3.5 px-3.5 pt-1.5 pb-28 sm:px-6 lg:max-w-4xl lg:pt-8 lg:pb-10">
       <div className="flex items-center justify-between gap-2.5">
         <div className="min-w-0">
           <h1 className="text-[27px] leading-[1.05]">Grocery list</h1>
@@ -765,7 +767,7 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
           type="button"
           onClick={() => setQuickAddOpen(true)}
           aria-label="Quick-add an item"
-          className={`flex h-13 w-13 shrink-0 items-center justify-center rounded-full bg-accent-700 text-white shadow-md shadow-neutral-900/15 ${FOCUS_RING}`}
+          className={`flex h-13 w-13 shrink-0 items-center justify-center rounded-full bg-accent-700 text-white shadow-md shadow-neutral-900/15 hover:bg-accent-800 ${FOCUS_RING}`}
         >
           <IconPlus size={27} />
         </button>
@@ -812,14 +814,14 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
                   return next.size === 0 ? null : next
                 })
               }
-              className={`inline-flex min-h-11 items-center rounded-full px-3.5 text-[12.5px] font-bold ${on ? 'bg-sage-700 text-white' : 'bg-neutral-100 text-neutral-700'}`}
+              className={`inline-flex min-h-11 items-center rounded-full px-3.5 text-[12.5px] font-bold ${on ? 'bg-sage-700 text-white hover:bg-sage-800' : 'bg-neutral-100 text-neutral-700 hover:bg-neutral-200'}`}
             >
               {store}
             </button>
           )
         })}
         {shopModeStores !== null && (
-          <button type="button" onClick={() => setShopModeStores(null)} className="inline-flex min-h-11 items-center px-2 text-xs font-bold text-accent-800 underline">
+          <button type="button" onClick={() => setShopModeStores(null)} className="inline-flex min-h-11 items-center px-2 text-xs font-bold text-accent-800 underline hover:text-accent-700">
             Show all
           </button>
         )}
@@ -845,11 +847,11 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
               type="button"
               onClick={handleRebuild}
               disabled={rebuilding}
-              className="inline-flex min-h-11 items-center rounded-full bg-neutral-0 px-3.5 text-xs font-bold text-accent-800 disabled:opacity-50"
+              className="inline-flex min-h-11 items-center rounded-full bg-neutral-0 px-3.5 text-xs font-bold text-accent-800 hover:bg-neutral-50 disabled:opacity-50"
             >
               {rebuilding ? 'Trying…' : 'Try again'}
             </button>
-            <button type="button" onClick={() => setRebuildError(null)} className="inline-flex min-h-11 items-center px-2 text-xs font-bold text-accent-800 underline">
+            <button type="button" onClick={() => setRebuildError(null)} className="inline-flex min-h-11 items-center px-2 text-xs font-bold text-accent-800 underline hover:text-accent-700">
               Dismiss
             </button>
           </div>
@@ -859,7 +861,7 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
       {list.items.length === 0 && (
         <p className="rounded-[30px] bg-neutral-0 p-6 text-center text-[13px] font-semibold text-neutral-700 shadow-sm shadow-neutral-900/8">
           Nothing on the list yet —{' '}
-          <Link to="/plan" className="font-bold text-accent-800 underline">
+          <Link to="/plan" className="font-bold text-accent-800 underline hover:text-accent-700">
             fill the pool
           </Link>
           , then rebuild.
@@ -900,7 +902,7 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
                 // role query) can't tell "filter to Food Lion" from
                 // "collapse Food Lion's section".
                 aria-label={`${collapsed ? 'Expand' : 'Collapse'} ${storeGroup.store}${collapsed ? `, ${storeGroup.items.length} needed` : ''}`}
-                className="flex min-h-11 items-center justify-between gap-2 px-1 text-left"
+                className="flex min-h-11 items-center justify-between gap-2 rounded-2xl px-1 text-left hover:bg-neutral-50"
               >
                 <h2 className="flex items-center gap-2.5 text-[19px]">
                   <span aria-hidden className="h-[13px] w-[13px] shrink-0 rounded-full" style={{ background: locationTint(storeGroup.store) }} />
@@ -946,7 +948,7 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
                 onClick={() => toggleCollapsed(setCollapsedAisles, aisleGroup.aisle)}
                 aria-expanded={!collapsed}
                 aria-label={`${collapsed ? 'Expand' : 'Collapse'} ${aisleGroup.aisle}${collapsed ? `, ${aisleGroup.items.length} needed` : ''}`}
-                className="flex min-h-11 items-center justify-between gap-2 px-1 text-left"
+                className="flex min-h-11 items-center justify-between gap-2 rounded-2xl px-1 text-left hover:bg-neutral-50"
               >
                 <h2 className="flex items-center gap-2.5 text-[19px]">
                   <span aria-hidden className="h-[13px] w-[13px] shrink-0 rounded-full" style={{ background: locationTint(aisleGroup.aisle) }} />
@@ -991,7 +993,7 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
             type="button"
             onClick={() => setStapleOpen((v) => !v)}
             aria-expanded={stapleOpen}
-            className="flex items-center justify-between gap-2 px-4 py-4 text-left text-[18px]"
+            className="flex items-center justify-between gap-2 px-4 py-4 text-left text-[18px] hover:bg-neutral-50"
           >
             <h2 className="text-[18px]">Staples you may be out of ({neededStaples.length})</h2>
             <span aria-hidden className="text-[17px] text-neutral-700">
@@ -1027,7 +1029,7 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
             type="button"
             onClick={() => setCartOpen((v) => !v)}
             aria-expanded={cartOpen}
-            className="flex items-center justify-between gap-2 px-4 py-4 text-left"
+            className="flex items-center justify-between gap-2 px-4 py-4 text-left hover:bg-neutral-50"
           >
             <h2 className="flex items-center gap-2.5 text-[18px]">
               <span className="text-sage-700">
@@ -1059,14 +1061,14 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
           type="button"
           onClick={handleRebuild}
           disabled={rebuilding}
-          className={`font-display flex flex-1 items-center justify-center rounded-full bg-neutral-200 px-4 py-4 text-[15px] text-neutral-900 disabled:opacity-50 ${FOCUS_RING}`}
+          className={`font-display flex flex-1 items-center justify-center rounded-full bg-neutral-200 px-4 py-4 text-[15px] text-neutral-900 hover:bg-neutral-300 disabled:opacity-50 ${FOCUS_RING}`}
         >
           {rebuilding ? 'Rebuilding…' : 'Rebuild from pool'}
         </button>
         <button
           type="button"
           onClick={handleCompleteTrip}
-          className={`font-display flex flex-1 items-center justify-center gap-2 rounded-full bg-sage-700 px-4 py-4 text-[15px] text-white ${FOCUS_RING}`}
+          className={`font-display flex flex-1 items-center justify-center gap-2 rounded-full bg-sage-700 px-4 py-4 text-[15px] text-white hover:bg-sage-800 ${FOCUS_RING}`}
         >
           Finish the trip
           <IconCheck size={19} />

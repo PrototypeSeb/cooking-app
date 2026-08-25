@@ -148,7 +148,7 @@ export function Settings({ onUnauthorized }: { onUnauthorized: () => void }) {
 
   if (offline) {
     return (
-      <div className="mx-auto w-full max-w-3xl px-4 pt-10 pb-24 text-center sm:px-6">
+      <div className="mx-auto w-full max-w-3xl px-4 pt-10 pb-24 text-center sm:px-6 lg:pt-8 lg:pb-10">
         <p className="text-sm text-neutral-600">Settings need a connection.</p>
       </div>
     )
@@ -175,14 +175,14 @@ export function Settings({ onUnauthorized }: { onUnauthorized: () => void }) {
   const available = recipes.filter((r) => r.mealType === 'Breakfast' && !r.isComponent && !inRotation.has(r.id))
 
   return (
-    <div className={`mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 pt-4 pb-24 sm:px-6 ${busy ? 'opacity-70' : ''}`}>
+    <div className={`mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 pt-4 pb-24 sm:px-6 lg:pt-8 lg:pb-10 ${busy ? 'opacity-70' : ''}`}>
       <div className="flex items-center justify-between">
         <h1 className="text-xl font-medium text-neutral-800">Settings</h1>
         {/* Points at Home, not Pantry: the Blend redesign moved the way IN
             to this screen (the gear) from Pantry's header to Home's, and the
             tab bar lights Home while you're here. A back link to the tab you
             didn't come from strands you. */}
-        <Link to="/home" className="inline-flex min-h-11 items-center rounded-full px-3 text-sm font-bold text-accent-800">
+        <Link to="/home" className="inline-flex min-h-11 items-center rounded-full px-3 text-sm font-bold text-accent-800 hover:bg-accent-50">
           Done
         </Link>
       </div>

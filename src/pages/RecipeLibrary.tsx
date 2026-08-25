@@ -145,8 +145,29 @@ function RecipeResults({
       </ul>
     )
   }
+  // Desktop columns (2026-08-25) — measured live, not assumed. `sm:`/`md:`
+  // below are untouched: below `lg:` this screen is genuinely full-width,
+  // no sidebar and no split. At `lg:` and up it is NOT full-width: App.tsx's
+  // pre-existing §7.3 two-pane master/detail split (`route.name === 'library'
+  // || 'detail'`) always renders this screen inside a `lg:w-[360px]
+  // xl:w-[420px]` master column beside the detail pane — every visit to
+  // Recipes at `lg:`, whether or not a recipe is open, not just once one is
+  // selected. `max-w-6xl` on the outer container (left alone per spec) is
+  // therefore moot at `lg:`/`xl:`: the real cap is the 360–420px pane.
+  // `md:grid-cols-4` was inherited straight through into that pane and
+  // never corrected, because the app "has only ever been used on a phone"
+  // (CLAUDE.md) — nobody had actually opened this at `lg:` width to notice.
+  // Verified in the running app: at `lg:` (360px pane) a flat grid has
+  // ~312px to work with after padding; at `xl:` (420px pane) ~372px.
+  // `grid-cols-2` there lands at ~150px (lg) to ~180px (xl) per card — the
+  // 180px is not a coincidence, it's exactly `RecipeCard.tsx`'s own
+  // `imageSizes="(min-width: 1024px) 180px, …"`, i.e. the card was already
+  // designed for a 2-up column at this width. `lg:grid-cols-2` (no further
+  // `xl:` bump — the design target is flat at 180px, not larger) restores
+  // that. Do NOT "restore" `lg:grid-cols-5` from git history — that number
+  // predates the master/detail split and was never actually seen rendered.
   return (
-    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-2">
       {recipes.map((recipe) => (
         <RecipeCard key={recipe.id} recipe={recipe} onAdded={onAdded} />
       ))}
@@ -319,7 +340,7 @@ export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }
     setOpenGroups((prev) => ({ ...prev, [name]: !(prev[name] ?? index === 0) }))
 
   return (
-    <div className="mx-auto flex w-full max-w-6xl flex-col gap-3.5 px-3.5 pt-1.5 pb-28 sm:px-6">
+    <div className="mx-auto flex w-full max-w-6xl flex-col gap-3.5 px-3.5 pt-1.5 pb-28 sm:px-6 lg:pt-8 lg:pb-10">
       {/* `top-0` alone is a real-device bug, not just a style choice: `body`'s
           safe-area padding (index.css) only fixes this header's UNSTUCK
           position — `position: sticky` re-anchors to the raw viewport edge
@@ -389,7 +410,7 @@ export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }
             type="button"
             onClick={() => navigate('/add')}
             aria-label="Add a recipe"
-            className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-accent-700 text-white ${FOCUS_RING}`}
+            className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-accent-700 text-white hover:bg-accent-800 ${FOCUS_RING}`}
           >
             <IconPlus size={24} />
           </button>
@@ -423,7 +444,7 @@ export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }
             type="button"
             onClick={() => setSheetOpen(true)}
             aria-label={activeFilters > 0 ? `Filters — ${activeFilters} active` : 'Filters'}
-            className={`relative flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-full bg-neutral-0 text-neutral-700 shadow-sm shadow-neutral-900/8 ${FOCUS_RING}`}
+            className={`relative flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-full bg-neutral-0 text-neutral-700 shadow-sm shadow-neutral-900/8 hover:bg-neutral-50 ${FOCUS_RING}`}
           >
             <IconFilter size={18} />
             {activeFilters > 0 && (
@@ -482,7 +503,7 @@ export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }
             type="button"
             onClick={() => setViewMode(viewMode === 'grid' ? 'list' : 'grid')}
             aria-label={viewMode === 'grid' ? 'Switch to list view' : 'Switch to grid view'}
-            className={`flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-full bg-neutral-0 text-neutral-700 shadow-sm shadow-neutral-900/8 ${FOCUS_RING}`}
+            className={`flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-full bg-neutral-0 text-neutral-700 shadow-sm shadow-neutral-900/8 hover:bg-neutral-50 ${FOCUS_RING}`}
           >
             {viewMode === 'grid' ? <IconRows size={18} /> : <IconGrid size={18} />}
           </button>
@@ -529,7 +550,9 @@ export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }
                   // three-way choice plus off, not a mandatory mode.
                   onClick={() => setGroupBy(groupBy === m.key ? null : m.key)}
                   className={`inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full ${
-                    groupBy === m.key ? 'bg-sage-700 text-white' : 'bg-neutral-0 text-neutral-700 shadow-sm shadow-neutral-900/8'
+                    groupBy === m.key
+                      ? 'bg-sage-700 text-white hover:bg-sage-800'
+                      : 'bg-neutral-0 text-neutral-700 shadow-sm shadow-neutral-900/8 hover:bg-neutral-50'
                   } ${FOCUS_RING}`}
                 >
                   <Icon size={18} />
@@ -549,7 +572,7 @@ export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }
       {error === 'other' && (
         <div className="flex flex-col items-center gap-4 py-12 text-center">
           <p className="text-sm font-semibold text-neutral-700">Couldn't load recipes. Check your connection and reload.</p>
-          <button type="button" onClick={loadRecipes} className="rounded-full bg-neutral-200 px-5 py-3 text-sm font-bold text-neutral-800">
+          <button type="button" onClick={loadRecipes} className="rounded-full bg-neutral-200 px-5 py-3 text-sm font-bold text-neutral-800 hover:bg-neutral-300">
             Reload
           </button>
         </div>
@@ -563,7 +586,7 @@ export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }
         <>
           {slow && <p className="pb-2 text-center text-xs font-semibold text-neutral-600">Still loading — this can take a moment on a slow connection.</p>}
           {viewMode === 'grid' ? (
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5" aria-busy="true" aria-label="Loading recipes">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-2" aria-busy="true" aria-label="Loading recipes">
               {Array.from({ length: 10 }, (_, i) => (
                 <SkeletonCard key={i} />
               ))}
@@ -584,7 +607,7 @@ export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }
           <button
             type="button"
             onClick={() => setFilters(DEFAULT_FILTERS)}
-            className="rounded-full bg-neutral-200 px-5 py-3 text-sm font-bold text-neutral-800"
+            className="rounded-full bg-neutral-200 px-5 py-3 text-sm font-bold text-neutral-800 hover:bg-neutral-300"
           >
             Reset filters
           </button>
@@ -603,7 +626,7 @@ export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }
                 type="button"
                 onClick={() => toggleGroup(group.name, i)}
                 aria-expanded={open}
-                className="flex items-center justify-between gap-2.5 px-4 py-4 text-left"
+                className="flex items-center justify-between gap-2.5 px-4 py-4 text-left hover:bg-neutral-50"
               >
                 <span className="flex min-w-0 items-center gap-2.5">
                   <span aria-hidden className="h-[13px] w-[13px] shrink-0 rounded-full" style={{ background: group.dot }} />

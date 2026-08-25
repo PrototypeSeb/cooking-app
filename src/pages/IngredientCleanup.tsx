@@ -342,7 +342,7 @@ export function IngredientCleanup({ onUnauthorized }: { onUnauthorized: () => vo
 
   if (offline) {
     return (
-      <div className="mx-auto w-full max-w-3xl px-4 pt-10 pb-24 text-center sm:px-6">
+      <div className="mx-auto w-full max-w-3xl px-4 pt-10 pb-24 text-center sm:px-6 lg:pt-8 lg:pb-10">
         <p className="text-sm text-neutral-600">Ingredient cleanup needs a connection.</p>
         <p className="mt-2 text-sm text-neutral-600">Your grocery list still works offline.</p>
       </div>
@@ -380,7 +380,7 @@ export function IngredientCleanup({ onUnauthorized }: { onUnauthorized: () => vo
   const pct = total > 0 ? Math.round((sortedCount / total) * 100) : 0
 
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-4 pt-4 pb-24 sm:px-6">
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-4 pt-4 pb-24 sm:px-6 lg:pt-8 lg:pb-10">
       <div className="flex items-center justify-between">
         <h1 className="text-xl font-medium text-neutral-800">Ingredient cleanup</h1>
         <Link to="/settings" className="text-sm font-medium text-accent-800 hover:underline">

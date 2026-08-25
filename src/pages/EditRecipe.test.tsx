@@ -1,9 +1,64 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
-import { EditRecipe } from './EditRecipe'
+import { EditRecipe, parseAmountInput } from './EditRecipe'
 import * as api from '../lib/api'
 
 vi.mock('../router', () => ({ navigate: vi.fn() }))
+
+describe('parseAmountInput', () => {
+  it('parses plain decimals', () => {
+    expect(parseAmountInput('2')).toBe(2)
+    expect(parseAmountInput('0.5')).toBe(0.5)
+    expect(parseAmountInput('1.25')).toBe(1.25)
+  })
+
+  it('parses a simple fraction', () => {
+    expect(parseAmountInput('1/2')).toBe(0.5)
+    expect(parseAmountInput('3/4')).toBe(0.75)
+  })
+
+  it('parses a mixed a-b/c number', () => {
+    expect(parseAmountInput('1 1/2')).toBe(1.5)
+    expect(parseAmountInput('2 3/4')).toBe(2.75)
+  })
+
+  it('parses every documented Unicode vulgar fraction', () => {
+    expect(parseAmountInput('½')).toBeCloseTo(1 / 2)
+    expect(parseAmountInput('⅓')).toBeCloseTo(1 / 3)
+    expect(parseAmountInput('⅔')).toBeCloseTo(2 / 3)
+    expect(parseAmountInput('¼')).toBeCloseTo(1 / 4)
+    expect(parseAmountInput('¾')).toBeCloseTo(3 / 4)
+    expect(parseAmountInput('⅕')).toBeCloseTo(1 / 5)
+    expect(parseAmountInput('⅖')).toBeCloseTo(2 / 5)
+    expect(parseAmountInput('⅗')).toBeCloseTo(3 / 5)
+    expect(parseAmountInput('⅘')).toBeCloseTo(4 / 5)
+    expect(parseAmountInput('⅙')).toBeCloseTo(1 / 6)
+    expect(parseAmountInput('⅚')).toBeCloseTo(5 / 6)
+    expect(parseAmountInput('⅛')).toBeCloseTo(1 / 8)
+    expect(parseAmountInput('⅜')).toBeCloseTo(3 / 8)
+    expect(parseAmountInput('⅝')).toBeCloseTo(5 / 8)
+    expect(parseAmountInput('⅞')).toBeCloseTo(7 / 8)
+  })
+
+  it('parses a mixed Unicode form, with and without a space', () => {
+    expect(parseAmountInput('1½')).toBeCloseTo(1.5)
+    expect(parseAmountInput('1 ½')).toBeCloseTo(1.5)
+    expect(parseAmountInput('2¾')).toBeCloseTo(2.75)
+  })
+
+  it('returns null for empty or whitespace-only input', () => {
+    expect(parseAmountInput('')).toBeNull()
+    expect(parseAmountInput('   ')).toBeNull()
+  })
+
+  it('returns null rather than guessing at unparseable input, never throws', () => {
+    expect(parseAmountInput('a bunch')).toBeNull()
+    expect(parseAmountInput('1/0')).toBeNull() // divide by zero — refuse, don't produce Infinity
+    expect(parseAmountInput('1 2 3')).toBeNull()
+    expect(() => parseAmountInput('¼¼')).not.toThrow()
+    expect(parseAmountInput('¼¼')).toBeNull()
+  })
+})
 
 function detail(over: Partial<api.RecipeDetail> = {}): api.RecipeDetail {
   return {
@@ -50,7 +105,10 @@ describe('EditRecipe — loading', () => {
     // A linked ingredient's name renders read-only (see IngredientEditRow) —
     // editing it wouldn't change what it's linked to, so it's text, not an
     // input.
-    expect(screen.getByText('White Onion')).toBeInTheDocument()
+    // The ingredient row renders twice (a mobile card and a desktop grid
+    // row, toggled by `lg:` classes jsdom doesn't evaluate) — both carry
+    // the same read-only name, so two matches is correct here.
+    expect(screen.getAllByText('White Onion')).toHaveLength(2)
     expect(screen.getByDisplayValue('Boil water')).toBeInTheDocument()
   })
 
@@ -91,8 +149,13 @@ describe('EditRecipe — saving', () => {
     const submitOp = vi.spyOn(api, 'submitOp').mockResolvedValue(true)
     render(<EditRecipe slug="garlic-noodles" onUnauthorized={noop} />)
 
-    const amountInput = await screen.findByDisplayValue('2')
-    fireEvent.change(amountInput, { target: { value: '3' } })
+    // Two matches — the mobile card's amount input and the desktop grid
+    // row's amount input, both bound to the same line's state (see
+    // EditRecipe.tsx's header comment). Either can be edited; the change
+    // reaches the same underlying `ingredientLines` entry.
+    const amountInputs = await screen.findAllByDisplayValue('2')
+    expect(amountInputs).toHaveLength(2)
+    fireEvent.change(amountInputs[0], { target: { value: '3' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
 
     await waitFor(() => expect(submitOp).toHaveBeenCalledWith('recipe.replace_ingredients', expect.anything()))
@@ -111,9 +174,16 @@ describe('EditRecipe — saving', () => {
     render(<EditRecipe slug="garlic-noodles" onUnauthorized={noop} />)
 
     fireEvent.click(await screen.findByRole('button', { name: '+ Add ingredient' }))
-    const nameInput = screen.getByPlaceholderText('Ingredient name')
-    fireEvent.change(nameInput, { target: { value: 'Gochujang' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Link…' }))
+    // Two matches — mobile card + desktop grid row for the new blank line
+    // (see EditRecipe.tsx's header comment on the deliberate dual layout).
+    // Either one drives the same underlying line, so the first is fine.
+    const nameInputs = screen.getAllByPlaceholderText('Ingredient name')
+    expect(nameInputs).toHaveLength(2)
+    fireEvent.change(nameInputs[0], { target: { value: 'Gochujang' } })
+    fireEvent.click(screen.getAllByRole('button', { name: 'Link…' })[0])
+    // The link picker itself is a single shared instance regardless of
+    // which breakpoint's "Link…" button opened it (mounting it twice would
+    // double-fire `searchIngredients` on every keystroke) — one match.
     fireEvent.change(screen.getByPlaceholderText('Search ingredients…'), { target: { value: 'Gochujang' } })
     fireEvent.click(await screen.findByRole('button', { name: 'Add “Gochujang” as a new ingredient' }))
 

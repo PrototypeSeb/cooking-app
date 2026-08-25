@@ -164,7 +164,7 @@ function clearPersistedPickSession() {
 const FOCUS_RING = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-400 focus-visible:ring-offset-2'
 
 function chipClass(on: boolean): string {
-  return `inline-flex min-h-11 items-center rounded-full px-3.5 text-[12.5px] font-bold ${on ? 'bg-sage-700 text-white' : 'bg-neutral-50 text-neutral-700'} ${FOCUS_RING}`
+  return `inline-flex min-h-11 items-center rounded-full px-3.5 text-[12.5px] font-bold ${on ? 'bg-sage-700 text-white hover:bg-sage-800' : 'bg-neutral-50 text-neutral-700 hover:bg-neutral-100'} ${FOCUS_RING}`
 }
 
 function SuggestionCard({
@@ -211,9 +211,9 @@ function SuggestionCard({
             // by measuring the rendered page, not by any test), but growing
             // the visible chip to 44 would eat a third of a ~145px tile on
             // a phone. Separating the two is the only way to have both.
-            className={`absolute top-0 right-0 flex h-11 w-11 items-center justify-center disabled:opacity-50 ${FOCUS_RING}`}
+            className={`group absolute top-0 right-0 flex h-11 w-11 items-center justify-center disabled:opacity-50 ${FOCUS_RING}`}
           >
-            <span className="flex h-9 w-9 items-center justify-center rounded-full bg-neutral-0/90 text-neutral-700">
+            <span className="flex h-9 w-9 items-center justify-center rounded-full bg-neutral-0/90 text-neutral-700 group-hover:bg-neutral-0">
               <IconRefresh size={16} strokeWidth={2.9} />
             </span>
           </button>
@@ -233,7 +233,7 @@ function SuggestionCard({
           onClick={onAdd}
           disabled={busy || added}
           className={`mt-auto flex min-h-11 items-center justify-center gap-1.5 rounded-full px-3 text-[12.5px] font-bold disabled:opacity-70 ${
-            added ? 'bg-sage-700 text-white' : 'bg-accent-700 text-white'
+            added ? 'bg-sage-700 text-white hover:bg-sage-800' : 'bg-accent-700 text-white hover:bg-accent-800'
           } ${FOCUS_RING}`}
         >
           {added ? (
@@ -287,7 +287,7 @@ function SuggestionRow({
         onClick={onReroll}
         disabled={busy}
         aria-label={`Swap this suggestion — ${card.title}`}
-        className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-neutral-50 text-neutral-700 disabled:opacity-50 ${FOCUS_RING}`}
+        className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-neutral-50 text-neutral-700 hover:bg-neutral-100 disabled:opacity-50 ${FOCUS_RING}`}
       >
         <IconRefresh size={17} strokeWidth={2.9} />
       </button>
@@ -297,7 +297,7 @@ function SuggestionRow({
         disabled={busy || added}
         aria-label={added ? `${card.title} is in the plan` : `Add ${card.title} to plan`}
         className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white disabled:opacity-70 ${
-          added ? 'bg-sage-700' : 'bg-accent-700'
+          added ? 'bg-sage-700 hover:bg-sage-800' : 'bg-accent-700 hover:bg-accent-800'
         } ${FOCUS_RING}`}
       >
         {added ? <IconCheck size={18} strokeWidth={3.2} /> : <IconPlus size={18} strokeWidth={3.2} />}
@@ -552,7 +552,7 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
 
   if (offline) {
     return (
-      <div className="mx-auto w-full max-w-3xl px-4 pt-10 pb-28 text-center sm:px-6">
+      <div className="mx-auto w-full max-w-3xl px-4 pt-10 pb-28 text-center sm:px-6 lg:max-w-4xl lg:pt-8 lg:pb-10">
         <p className="text-sm font-semibold text-neutral-700">Choosing meals needs a connection — it looks across your whole library.</p>
         <p className="mt-2 text-sm font-semibold text-neutral-600">Your pool and grocery list still work offline.</p>
       </div>
@@ -563,13 +563,13 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
   const cards = result?.cards ?? []
 
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-3.5 pt-1.5 pb-28 sm:px-6">
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-3.5 pt-1.5 pb-28 sm:px-6 lg:max-w-4xl lg:pt-8 lg:pb-10">
       <div className="flex items-center gap-2.5">
         <button
           type="button"
           onClick={() => navigate('/home')}
           aria-label="Back"
-          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-neutral-200 text-neutral-700 ${FOCUS_RING}`}
+          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-neutral-200 text-neutral-700 hover:bg-neutral-300 ${FOCUS_RING}`}
         >
           <IconArrowLeft />
         </button>
@@ -582,7 +582,7 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
       {error && (
         <div className="flex items-center justify-between gap-3 rounded-[22px] bg-accent-100 px-4 py-3 text-sm font-semibold text-accent-900">
           <span>{error}</span>
-          <button type="button" onClick={options ? () => run() : loadOptions} className="shrink-0 font-bold underline">
+          <button type="button" onClick={options ? () => run() : loadOptions} className="shrink-0 font-bold underline hover:text-accent-700">
             Try again
           </button>
         </div>
@@ -595,7 +595,7 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
             type="button"
             onClick={clearFilters}
             disabled={filterCount === 0}
-            className="inline-flex min-h-11 items-center px-1 text-xs font-bold text-accent-800 disabled:text-neutral-600"
+            className="inline-flex min-h-11 items-center px-1 text-xs font-bold text-accent-800 hover:text-accent-700 disabled:text-neutral-600 disabled:hover:text-neutral-600"
           >
             {filterCount ? `Clear ${filterCount} filter${filterCount === 1 ? '' : 's'}` : 'No filters yet'}
           </button>
@@ -628,7 +628,7 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
           ))}
         </div>
 
-        <button type="button" onClick={() => setShowMore((s) => !s)} className="inline-flex min-h-11 items-center self-start text-xs font-bold text-accent-800">
+        <button type="button" onClick={() => setShowMore((s) => !s)} className="inline-flex min-h-11 items-center self-start text-xs font-bold text-accent-800 hover:text-accent-700">
           {showMore ? 'Fewer options' : 'More options'}
         </button>
 
@@ -659,7 +659,7 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
               type="button"
               onClick={() => run({ locked: [], seed: Math.floor(Math.random() * 1_000_000) })}
               disabled={busy}
-              className="inline-flex min-h-11 items-center self-start rounded-full bg-neutral-200 px-4 text-[12.5px] font-bold text-neutral-900 disabled:opacity-50"
+              className="inline-flex min-h-11 items-center self-start rounded-full bg-neutral-200 px-4 text-[12.5px] font-bold text-neutral-900 hover:bg-neutral-300 disabled:opacity-50"
             >
               {busy ? 'Thinking…' : 'Apply these'}
             </button>
@@ -679,7 +679,7 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
           type="button"
           onClick={rerollAll}
           disabled={busy}
-          className={`flex min-h-11 min-w-0 flex-1 items-center justify-center gap-2 rounded-full bg-neutral-200 px-3.5 text-[13px] font-bold text-neutral-900 disabled:opacity-50 ${FOCUS_RING}`}
+          className={`flex min-h-11 min-w-0 flex-1 items-center justify-center gap-2 rounded-full bg-neutral-200 px-3.5 text-[13px] font-bold text-neutral-900 hover:bg-neutral-300 disabled:opacity-50 ${FOCUS_RING}`}
         >
           {/* Keyed on the spin counter so the animation replays on every
               press — a CSS animation only runs once per element mount
@@ -693,7 +693,7 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
           type="button"
           onClick={() => setBoardView(boardView === 'grid' ? 'list' : 'grid')}
           aria-label={boardView === 'grid' ? 'Switch to list view' : 'Switch to grid view'}
-          className={`flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-full bg-neutral-0 text-neutral-700 shadow-sm shadow-neutral-900/8 ${FOCUS_RING}`}
+          className={`flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-full bg-neutral-0 text-neutral-700 shadow-sm shadow-neutral-900/8 hover:bg-neutral-50 ${FOCUS_RING}`}
         >
           {boardView === 'grid' ? <IconRows size={18} /> : <IconGrid size={18} />}
         </button>
@@ -779,11 +779,11 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
               type="button"
               onClick={() => setAcceptedNudge((a) => !a)}
               aria-pressed={acceptedNudge}
-              className={`inline-flex min-h-11 items-center rounded-full px-3.5 text-xs font-bold ${acceptedNudge ? 'bg-sage-700 text-white' : 'bg-neutral-0 text-sage-800'}`}
+              className={`inline-flex min-h-11 items-center rounded-full px-3.5 text-xs font-bold ${acceptedNudge ? 'bg-sage-700 text-white hover:bg-sage-800' : 'bg-neutral-0 text-sage-800 hover:bg-sage-50'}`}
             >
               {acceptedNudge ? 'Added' : 'Add it'}
             </button>
-            <button type="button" onClick={dismissNudge} className="inline-flex min-h-11 items-center rounded-full px-3.5 text-xs font-bold text-neutral-700">
+            <button type="button" onClick={dismissNudge} className="inline-flex min-h-11 items-center rounded-full px-3.5 text-xs font-bold text-neutral-700 hover:bg-neutral-100">
               Not this time
             </button>
           </div>
@@ -793,7 +793,7 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
       <button
         type="button"
         onClick={finish}
-        className={`font-display flex items-center justify-center gap-2.5 rounded-full bg-sage-700 px-4 py-4 text-[16px] text-white ${FOCUS_RING}`}
+        className={`font-display flex items-center justify-center gap-2.5 rounded-full bg-sage-700 px-4 py-4 text-[16px] text-white hover:bg-sage-800 ${FOCUS_RING}`}
       >
         Done — {added.length} added
         <IconCheck size={19} />
