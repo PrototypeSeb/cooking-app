@@ -4343,3 +4343,15 @@ toast on click. `out` mode's sheet was not given the same button, and
 still shows the unchanged honest empty-state message.
 
 ### Ship
+
+Committed directly to `main` (`ead7d1e`), pushed, and deployed: version
+`fceb4da9-7254-43ba-af3b-6361669eac31`, live at
+https://cooking-app-api.smorontablanco.workers.dev.
+
+Deploy verified rather than assumed: the live `index.html` names the same
+main chunk hash the local build produced (`index-pb_D09lj.js`), a
+same-hash byte comparison of that chunk confirms it's the exact build
+that shipped, and the live bundle contains both the new `add`-mode string
+("Nothing by that name yet" / the `Add "…" to the list` button text) and
+the unchanged `out`-mode string ("no bother, add it from the list
+screen") — the deliberate two-mode split held through the build.
