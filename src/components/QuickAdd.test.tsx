@@ -58,6 +58,37 @@ describe('QuickAdd — add mode', () => {
     await typeAndWait()
     expect(screen.getByText('GMART · MIDDLE AISLES')).toBeInTheDocument()
   })
+
+  it('lets an unmatched name be added as a new free-text item', async () => {
+    vi.spyOn(api, 'searchIngredients').mockResolvedValue([])
+    const submitOp = vi.spyOn(api, 'submitOp').mockResolvedValue(true)
+    const onAdded = vi.fn()
+
+    render(<QuickAdd mode="add" onClose={vi.fn()} onAdded={onAdded} />)
+    fireEvent.change(screen.getByPlaceholderText('Three letters is plenty…'), { target: { value: 'nori sheets' } })
+
+    const button = await screen.findByText('Add "nori sheets" to the list')
+    fireEvent.click(button)
+
+    await waitFor(() => expect(onAdded).toHaveBeenCalledWith('Popped nori sheets on the list'))
+    expect(submitOp).toHaveBeenCalledWith('grocery.add_manual', { listId: null, ingredientId: null, displayName: 'nori sheets' })
+    expect(submitOp).not.toHaveBeenCalledWith('pantry.set_status', expect.anything())
+  })
+
+  it('does not report success when the free-text add fails', async () => {
+    vi.spyOn(api, 'searchIngredients').mockResolvedValue([])
+    vi.spyOn(api, 'submitOp').mockResolvedValue(false)
+    const onAdded = vi.fn()
+
+    render(<QuickAdd mode="add" onClose={vi.fn()} onAdded={onAdded} />)
+    fireEvent.change(screen.getByPlaceholderText('Three letters is plenty…'), { target: { value: 'nori sheets' } })
+
+    const button = await screen.findByText('Add "nori sheets" to the list')
+    fireEvent.click(button)
+
+    await waitFor(() => expect(api.submitOp).toHaveBeenCalled())
+    expect(onAdded).not.toHaveBeenCalled()
+  })
 })
 
 describe('QuickAdd — out mode', () => {
@@ -96,6 +127,16 @@ describe('QuickAdd — out mode', () => {
 
     await waitFor(() => expect(api.submitOp).toHaveBeenCalled())
     expect(onAdded).not.toHaveBeenCalled()
+  })
+
+  it('does NOT offer free-text creation — there is no ingredient id to mark out', async () => {
+    vi.spyOn(api, 'searchIngredients').mockResolvedValue([])
+
+    render(<QuickAdd mode="out" onClose={vi.fn()} onAdded={vi.fn()} />)
+    fireEvent.change(screen.getByPlaceholderText('Three letters is plenty…'), { target: { value: 'nori sheets' } })
+
+    expect(await screen.findByText('Nothing by that name yet — no bother, add it from the list screen.')).toBeInTheDocument()
+    expect(screen.queryByText('Add "nori sheets" to the list')).not.toBeInTheDocument()
   })
 })
 

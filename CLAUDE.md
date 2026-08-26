@@ -4,7 +4,31 @@ Mobile-first PWA replacing a Notion meal-planning system for a two-person
 household. Full spec: `docs/PRD.md` — read the relevant section before
 building a feature. Do not re-derive decisions already logged there (§13).
 
-## Current state (2026-08-25, Recipes peek layout + meal type editing)
+## Current state (2026-08-26, Quick-add free-text creation)
+
+Read the newest docs/PROGRESS.md entry ("Quick-add can create a
+genuinely new item"). One small, targeted fix:
+
+- **Every "add to the grocery list" entrypoint in the app — the + FAB's
+  own "Add to the grocery list", `Home.tsx`'s +, and `Grocery.tsx`'s own
+  + — shares one component, `QuickAdd.tsx`, in its `add` mode.** Its empty
+  state (typed ≥ 3 chars, zero ingredient-master matches) used to just say
+  "add it from the list screen" — which was never actually possible
+  anywhere, since the list screen's + opens this same component. It now
+  offers an `Add "<query>" to the list` button that fires the SAME
+  `grocery.add_manual` op the search results already use, just with
+  `ingredientId: null` and the typed text as `displayName` — a free-text,
+  unlinked row, the same shape Phase 8's ingredient cleanup queue already
+  exists to work through later. Nothing needed to change server-side or
+  in the offline optimistic patch; both already handled this shape.
+- **`out` mode (Pantry's "mark something out of stock") deliberately did
+  NOT get the same button.** Marking something out of stock writes
+  `pantry_state` keyed by a real `ingredient_id` — there's no row to mark
+  out for a name that isn't a real ingredient yet. Don't add one there
+  without a real design for what "out of stock" would even mean for an
+  ingredient that doesn't exist.
+
+## Earlier state (2026-08-25, Recipes peek layout + meal type editing)
 
 Read the two newest docs/PROGRESS.md entries ("Recipes desktop layout +
 meal type editing" and, immediately before it, "Desktop interface +

@@ -24,10 +24,22 @@ import { IconClose, IconPlus } from './BlendIcons'
  * step by hand. The meta line on each row says so plainly rather than
  * leaving the double effect as a surprise.
  *
- * Inline creation for a genuinely unknown item is still not built (flagged
- * in docs/PROGRESS.md as the first thing cut if a session ran long) —
- * search-and-add against the 389-row master covers the common case, and
- * the empty state says so honestly rather than pretending.
+ * `add` mode's empty state can create a genuinely new item now (2026-08-26
+ * fix — every "add to the list" entrypoint shares this component, so this
+ * one change covers PlusMenu's Quick add, Home's + and Grocery's + at
+ * once). It fires `grocery.add_manual` with `ingredientId: null` and the
+ * typed text as `displayName` — the same free-text, unlinked-row shape
+ * Phase 8's ingredient cleanup queue already exists to work through later
+ * (`ingredient.link_text` et al.), so nothing new was needed server-side.
+ * The empty state used to just say "add it from the list screen," which
+ * was never true — the list screen's own + opens this exact component.
+ *
+ * `out` mode's empty state deliberately does NOT get the same button.
+ * Marking something "out of stock" writes to `pantry_state` keyed by a
+ * real `ingredient_id` — there's no row to mark out for a name that isn't
+ * a real ingredient yet. Its honest "add it from the list screen" message
+ * stays, and now that message is true for `add` mode's own empty state,
+ * even if a touch confusing to read literally in `out` mode itself.
  *
  * The `useVisualViewport` sizing is load-bearing and predates Blend: iOS
  * Safari's software keyboard shrinks only the VISUAL viewport, never the
@@ -54,6 +66,7 @@ export function QuickAdd({
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<IngredientSearchResult[]>([])
   const [busyId, setBusyId] = useState<number | null>(null)
+  const [creatingNew, setCreatingNew] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
   const { height: viewportHeight, offsetTop: viewportOffsetTop } = useVisualViewport()
 
@@ -92,6 +105,22 @@ export function QuickAdd({
     setBusyId(null)
     if (ok) {
       onAdded(outMode ? `${ingredient.name} marked out — on the next list` : `Popped ${ingredient.name} on the list`)
+    }
+  }
+
+  // `add` mode only — see the file-top docblock for why `out` mode can't
+  // offer this. `displayName`-only, `ingredientId: null` is the same
+  // free-text row shape `groceryAddManual` already accepts server-side
+  // (workers/api/src/routes/ops.ts) for the "Added by hand" case; nothing
+  // new needed on that end.
+  async function handleCreateNew() {
+    const name = query.trim()
+    if (!name) return
+    setCreatingNew(true)
+    const ok = await submitOp('grocery.add_manual', { listId: null, ingredientId: null, displayName: name })
+    setCreatingNew(false)
+    if (ok) {
+      onAdded(`Popped ${name} on the list`)
     }
   }
 
@@ -140,9 +169,23 @@ export function QuickAdd({
         </div>
         <ul className="flex flex-1 flex-col gap-2 overflow-y-auto px-3">
           {typed > 0 && typed < 3 && <li className="px-3 py-4 text-sm font-semibold text-neutral-600">Keep typing…</li>}
-          {typed >= 3 && results.length === 0 && (
+          {typed >= 3 && results.length === 0 && outMode && (
             <li className="px-3 py-4 text-sm font-semibold text-neutral-700">
               Nothing by that name yet — no bother, add it from the list screen.
+            </li>
+          )}
+          {typed >= 3 && results.length === 0 && !outMode && (
+            <li className="flex flex-col gap-2.5 rounded-[24px] bg-neutral-0 px-4 py-3.5">
+              <span className="text-sm font-semibold text-neutral-700">Nothing by that name yet.</span>
+              <button
+                type="button"
+                disabled={creatingNew}
+                onClick={handleCreateNew}
+                className="flex min-h-11 items-center justify-between gap-2.5 rounded-full bg-accent-700 px-4 text-left text-[14.5px] font-bold text-white disabled:opacity-50"
+              >
+                <span className="min-w-0 flex-1 text-pretty">{creatingNew ? 'Adding…' : `Add "${query.trim()}" to the list`}</span>
+                {!creatingNew && <IconPlus size={19} />}
+              </button>
             </li>
           )}
           {results.map((ingredient) => (

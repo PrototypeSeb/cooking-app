@@ -4281,3 +4281,65 @@ contains the "Meal type" label and the full canonical taxonomy including
 Same unverified-on-real-hardware caveat as every pass before it: an iPad
 is exactly the width band `useIsDesktop.ts` exists to get right, and
 nobody has opened this peek dialog on one yet.
+
+## Quick-add can create a genuinely new item (2026-08-26)
+
+Sebastian reported that adding an item that doesn't exist in the
+ingredient master was bugged: from the + FAB's "Add to the grocery list"
+(`PlusMenu` → `App.tsx`'s `QuickAdd`), typing something with no search
+matches said "no bother, add it from the list screen" — and the Grocery
+screen's own + button opens the exact same `QuickAdd` component, so that
+was never actually possible anywhere. `QuickAdd.tsx`'s own header
+docblock already admitted this ("inline creation for a genuinely unknown
+item is still not built... the empty state says so honestly rather than
+pretending") — a known, named gap, not a regression, but one that made
+every "add to the list" entrypoint in the app a dead end for anything not
+already in the 389-row master.
+
+**The fix is entirely in `QuickAdd.tsx`.** `groceryAddManual`
+(`workers/api/src/routes/ops.ts`) already accepted `ingredientId: null` +
+`displayName` — a free-text, unlinked grocery row is the same shape
+Phase 8's ingredient cleanup queue already exists to work through later
+(`ingredient.link_text` and friends), and `ItemRow`/`WhyPanel` in
+`Grocery.tsx` already render an `ingredientId === null` row correctly
+(`source: 'manual'` → "Added by hand", no "About X" link). The offline
+optimistic patch (`applyGroceryOpOptimistically` in
+`lib/offline/optimistic.ts`) already handled `displayName`-only adds too.
+Nothing server-side or offline-side needed to change — only the empty
+state that never gave the user a way to fire the op that already existed.
+
+`add` mode's empty state (typed ≥ 3, zero search results) now shows an
+`Add "<query>" to the list` button that calls `submitOp('grocery.
+add_manual', { listId: null, ingredientId: null, displayName: query })`.
+Because `QuickAdd` is the one component behind every "add to the grocery
+list" entrypoint — `PlusMenu`'s Quick add, `Home.tsx`'s own +, and
+`Grocery.tsx`'s own + all mount it in `add` mode — this one change fixes
+all three at once, exactly as the user asked ("all the established
+entrypoints").
+
+**`out` mode (Pantry's "mark something out of stock," and the +
+FAB's own out-of-stock item) deliberately does NOT get the same button.**
+Marking something out of stock is a `pantry_state` write keyed by a real
+`ingredient_id` — there's no row to mark out for a name that isn't a real
+ingredient yet, so its original honest "add it from the list screen"
+empty state stays untouched. Its own docblock comment already explained
+this distinction was intentional; extended it to explain the new `add`-
+mode behavior alongside it rather than leaving the two modes' empty
+states looking inconsistent for no stated reason.
+
+### Verified
+
+Two new tests in `QuickAdd.test.tsx` (free-text add succeeds and calls
+`grocery.add_manual` with the right payload; free-text add reports no
+success when `submitOp` fails) plus one regression guard (`out` mode's
+empty state still shows the honest message and never renders the new
+button). Full suite green (1018/1018, up from 1015). Eye-verified in
+`blend-preview.html`: typed an unmatched name into the sheet reached from
+the + FAB's "Add to the grocery list" (the exact path Sebastian reported
+broken) and separately from Home's own +, both showed the new button with
+the typed text quoted back correctly (including an apostrophe, "za'atar
+spice"), both closed the sheet and fired the "Popped ⟨name⟩ on the list"
+toast on click. `out` mode's sheet was not given the same button, and
+still shows the unchanged honest empty-state message.
+
+### Ship
