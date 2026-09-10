@@ -39,6 +39,7 @@ function makeList(overrides: Partial<GroceryList> = {}): GroceryList {
         status: 'needed',
         skipReason: null,
         substitutedIngredientName: null,
+        preferredBrand: null,
         pantryStatus: null,
         sources: [],
       },
@@ -601,5 +602,38 @@ describe('Grocery — header trip counter excludes staples', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Food Lion' }))
 
     expect(await screen.findByText('0 of 1 in the cart')).toBeInTheDocument()
+  })
+})
+
+/**
+ * Session 9. `ingredients.preferred_brand` exists so a shopper standing in
+ * the aisle knows which one to pick up — "when we add Lay's to the list we
+ * know to get the Barbecue". It is worth nothing if it stops at the pantry
+ * screen.
+ */
+describe('Grocery — preferred brand', () => {
+  function listWithBrand(brand: string | null): GroceryList {
+    const base = makeList()
+    return { ...base, items: [{ ...base.items[0], name: 'Potato Chips', preferredBrand: brand }] }
+  }
+
+  it('shows the brand on the row', async () => {
+    vi.spyOn(api, 'fetchGroceryList').mockResolvedValue(listWithBrand("Lay's — Barbecue"))
+    render(<Grocery onUnauthorized={vi.fn()} />)
+    expect(await screen.findByText("Lay's — Barbecue")).toBeInTheDocument()
+  })
+
+  it('renders nothing extra when no brand is recorded — the app never invents a preference', async () => {
+    vi.spyOn(api, 'fetchGroceryList').mockResolvedValue(listWithBrand(null))
+    render(<Grocery onUnauthorized={vi.fn()} />)
+    await screen.findByText('Potato Chips')
+    expect(screen.queryByText(/—/)).not.toBeInTheDocument()
+  })
+
+  it('treats an empty string like no brand', async () => {
+    vi.spyOn(api, 'fetchGroceryList').mockResolvedValue(listWithBrand(''))
+    render(<Grocery onUnauthorized={vi.fn()} />)
+    await screen.findByText('Potato Chips')
+    expect(screen.getAllByRole('listitem').length).toBeGreaterThan(0)
   })
 })

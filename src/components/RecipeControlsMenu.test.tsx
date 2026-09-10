@@ -1,3 +1,4 @@
+import type React from 'react'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { RecipeControlsMenu, countActiveControls } from './RecipeControlsMenu'
@@ -19,7 +20,9 @@ const GROUP_MODES = [
   { key: 'time', label: 'Cook Time', icon: Glyph },
 ] as const
 
-function setup(overrides: Partial<Parameters<typeof RecipeControlsMenu>[0]> = {}) {
+type MenuProps = React.ComponentProps<typeof RecipeControlsMenu<'cuisine' | 'type' | 'time'>>
+
+function setup(overrides: Partial<MenuProps> = {}) {
   const props = {
     open: true,
     onClose: vi.fn(),
@@ -40,7 +43,7 @@ function setup(overrides: Partial<Parameters<typeof RecipeControlsMenu>[0]> = {}
     resultCount: 42,
     ...overrides,
   }
-  render(<RecipeControlsMenu {...(props as never)} />)
+  render(<RecipeControlsMenu {...props} />)
   return props
 }
 

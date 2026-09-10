@@ -10,6 +10,8 @@ import {
   type IngredientSearchResult,
 } from '../lib/api'
 import { Link } from '../router'
+import { splitCompoundText, suggestIngredientName } from '../lib/cleanupText'
+import { STORES } from '../lib/stores'
 
 /**
  * Phase 8 — docs/PROGRESS.md's "Held for Phase 8". The grocery list's
@@ -47,7 +49,120 @@ import { Link } from '../router'
  * read from this, so changing it can never leave them lying. */
 const BATCH_SIZE = 20
 
-type ResolvedState = { kind: 'linked'; name: string } | { kind: 'neverBuy' }
+/**
+ * Session 9 addendum — the last 26 groups.
+ *
+ * Sebastian worked the backlog from 151 down to 26 and then hit a wall the
+ * queue could not get past: *"None of the remaining ones link to an
+ * existing ingredient, they are new or combinations of two ingredients
+ * (Ex. 'White vinegar and Thai chile flakes' is two ingredients)."*
+ *
+ * Every action above resolves text by pointing it at an ingredient that
+ * already exists. Two more actions close the gap — create one, or split
+ * into several — and both are undoable through the same
+ * `ingredient.unlink_text` path the plain link already uses, so the
+ * "every destructive action is undoable" convention holds without a new
+ * mechanism.
+ *
+ * The proposed names come from `lib/cleanupText.ts`, which is deliberately
+ * conservative: it strips quantities, units, parentheticals and prep notes,
+ * and nothing else. Every proposal is editable before it is committed.
+ */
+type ResolvedState =
+  | { kind: 'linked'; name: string }
+  | { kind: 'neverBuy' }
+  | { kind: 'created'; name: string }
+  | { kind: 'split'; names: string[] }
+
+/** One editable ingredient-to-be. `id` set means "link to this existing
+ * row"; `id` null means "create it with these fields". */
+interface DraftIngredient {
+  key: string
+  id: number | null
+  name: string
+  defaultStore: string | null
+  aisle: string
+}
+
+let draftKeySeq = 0
+function draftFrom(name: string, id: number | null = null): DraftIngredient {
+  draftKeySeq += 1
+  return { key: `d${draftKeySeq}`, id, name, defaultStore: null, aisle: '' }
+}
+
+const FIELD_CLASS =
+  'w-full rounded-lg border border-neutral-300 bg-neutral-0 px-3 py-2.5 text-base text-neutral-800 outline-none focus:border-accent-500 focus:ring-2 focus:ring-accent-200'
+
+/**
+ * Name, store and aisle for one ingredient being created.
+ *
+ * Store and aisle are here rather than left for later on purpose: §6.9b's
+ * whole diagnosis is that an unmatched line "has nothing to sort by", so
+ * creating an ingredient with neither would resolve the queue entry while
+ * leaving the grocery line exactly as unsorted as it was.
+ */
+function DraftFields({
+  draft,
+  onChange,
+  onRemove,
+  labelSuffix,
+}: {
+  draft: DraftIngredient
+  onChange: (next: DraftIngredient) => void
+  onRemove?: () => void
+  labelSuffix: string
+}) {
+  return (
+    <div className="flex flex-col gap-2 rounded-lg border border-neutral-200 bg-neutral-50 p-3">
+      <div className="flex items-start gap-2">
+        <input
+          type="text"
+          value={draft.name}
+          onChange={(e) => onChange({ ...draft, name: e.target.value, id: null })}
+          placeholder="Ingredient name"
+          aria-label={`Ingredient name — ${labelSuffix}`}
+          className={FIELD_CLASS}
+        />
+        {onRemove && (
+          <button
+            type="button"
+            onClick={onRemove}
+            aria-label={`Remove ${draft.name || 'this part'} — ${labelSuffix}`}
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-neutral-700 hover:bg-neutral-200"
+          >
+            ✕
+          </button>
+        )}
+      </div>
+      {draft.id === null && (
+        <div className="flex flex-wrap gap-2">
+          <select
+            value={draft.defaultStore ?? ''}
+            onChange={(e) => onChange({ ...draft, defaultStore: e.target.value || null })}
+            aria-label={`Where we buy it — ${labelSuffix}`}
+            className={`${FIELD_CLASS} min-h-11 flex-1`}
+          >
+            <option value="">No usual store</option>
+            {STORES.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+          </select>
+          <input
+            type="text"
+            value={draft.aisle}
+            onChange={(e) => onChange({ ...draft, aisle: e.target.value })}
+            placeholder="Aisle (optional)"
+            aria-label={`Aisle — ${labelSuffix}`}
+            className={`${FIELD_CLASS} min-h-11 flex-1`}
+          />
+        </div>
+      )}
+      {draft.id !== null && <p className="text-xs text-neutral-700">Links to the existing “{draft.name}”.</p>}
+    </div>
+  )
+}
 
 function GroupCard({
   group,
@@ -57,6 +172,8 @@ function GroupCard({
   onNeverBuy,
   onUndoNeverBuy,
   onSkip,
+  onCreate,
+  onSplit,
 }: {
   group: CleanupGroup
   resolved: ResolvedState | undefined
@@ -65,9 +182,14 @@ function GroupCard({
   onNeverBuy: (group: CleanupGroup) => Promise<void>
   onUndoNeverBuy: (group: CleanupGroup) => Promise<void>
   onSkip: (group: CleanupGroup) => void
+  onCreate: (group: CleanupGroup, draft: DraftIngredient) => Promise<void>
+  onSplit: (group: CleanupGroup, drafts: DraftIngredient[]) => Promise<void>
 }) {
   const hasSuggestion = group.suggestion !== null
   const [choosingAlt, setChoosingAlt] = useState(false)
+  const [mode, setMode] = useState<'actions' | 'create' | 'split'>('actions')
+  const [createDraft, setCreateDraft] = useState<DraftIngredient | null>(null)
+  const [splitDrafts, setSplitDrafts] = useState<DraftIngredient[]>([])
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<IngredientSearchResult[]>([])
   const [busy, setBusy] = useState(false)
@@ -101,13 +223,51 @@ function GroupCard({
 
   async function undo() {
     setUndoing(true)
-    if (resolved?.kind === 'linked') await onUnlink(group)
-    else await onUndoNeverBuy(group)
+    // `created` and `split` both write an ingredient_text_rules row through
+    // the same path a plain link does, so the same op reverses all three.
+    if (resolved?.kind === 'neverBuy') await onUndoNeverBuy(group)
+    else await onUnlink(group)
     setUndoing(false)
   }
 
+  function startCreate() {
+    setCreateDraft(draftFrom(suggestIngredientName(group.sampleText)))
+    setMode('create')
+  }
+
+  function startSplit() {
+    const guessed = splitCompoundText(group.sampleText)
+    // Always at least two rows: the point of this mode is that the line
+    // names more than one thing, so an empty second slot is the prompt.
+    const drafts = (guessed.length >= 2 ? guessed : [guessed[0] ?? '', '']).map((n) => draftFrom(n))
+    setSplitDrafts(drafts)
+    setMode('split')
+  }
+
+  async function commitCreate() {
+    if (createDraft === null || createDraft.name.trim() === '') return
+    setBusy(true)
+    await onCreate(group, createDraft)
+    setBusy(false)
+  }
+
+  async function commitSplit() {
+    const usable = splitDrafts.filter((d) => d.name.trim() !== '')
+    if (usable.length < 2) return
+    setBusy(true)
+    await onSplit(group, usable)
+    setBusy(false)
+  }
+
   if (resolved) {
-    const label = resolved.kind === 'linked' ? `Linked to ${resolved.name}` : "Won't buy"
+    const label =
+      resolved.kind === 'linked'
+        ? `Linked to ${resolved.name}`
+        : resolved.kind === 'created'
+          ? `Created ${resolved.name}`
+          : resolved.kind === 'split'
+            ? `Split into ${resolved.names.join(' + ')}`
+            : "Won't buy"
     return (
       <li className="flex items-center justify-between gap-2 rounded-xl border border-neutral-200 bg-neutral-50 px-4 py-3 text-sm text-neutral-600">
         <span className="min-w-0 flex-1 truncate">
@@ -146,7 +306,73 @@ function GroupCard({
         </p>
       </div>
 
-      {!showChooser && group.suggestion ? (
+      {mode === 'create' && createDraft !== null ? (
+        <div className="flex flex-col gap-2">
+          <p className="text-xs font-medium text-neutral-700">Create this as a new ingredient</p>
+          <DraftFields draft={createDraft} onChange={setCreateDraft} labelSuffix={group.sampleText} />
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={busy || createDraft.name.trim() === ''}
+              onClick={commitCreate}
+              aria-label={`Create ${createDraft.name || 'ingredient'} — ${group.sampleText}`}
+              className="rounded-full bg-accent-700 px-3.5 py-2.5 text-xs font-medium text-white hover:bg-accent-800 disabled:opacity-50"
+            >
+              Create it
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode('actions')}
+              className="rounded-full px-3.5 py-2.5 text-xs font-medium text-neutral-700 hover:bg-neutral-100"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : mode === 'split' ? (
+        <div className="flex flex-col gap-2">
+          <p className="text-xs font-medium text-neutral-700">
+            One line, several ingredients. Edit each — amounts are copied across, never divided.
+          </p>
+          {splitDrafts.map((d, i) => (
+            <DraftFields
+              key={d.key}
+              draft={d}
+              labelSuffix={`part ${i + 1} of ${group.sampleText}`}
+              onChange={(next) => setSplitDrafts((prev) => prev.map((p) => (p.key === d.key ? next : p)))}
+              onRemove={
+                splitDrafts.length > 2 ? () => setSplitDrafts((prev) => prev.filter((p) => p.key !== d.key)) : undefined
+              }
+            />
+          ))}
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => setSplitDrafts((prev) => [...prev, draftFrom('')])}
+              aria-label={`Add another part — ${group.sampleText}`}
+              className="rounded-full border border-neutral-300 px-3.5 py-2.5 text-xs font-medium text-neutral-700 hover:border-accent-400 hover:text-accent-700"
+            >
+              Add another
+            </button>
+            <button
+              type="button"
+              disabled={busy || splitDrafts.filter((d) => d.name.trim() !== '').length < 2}
+              onClick={commitSplit}
+              aria-label={`Split — ${group.sampleText}`}
+              className="rounded-full bg-accent-700 px-3.5 py-2.5 text-xs font-medium text-white hover:bg-accent-800 disabled:opacity-50"
+            >
+              Split it
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode('actions')}
+              className="rounded-full px-3.5 py-2.5 text-xs font-medium text-neutral-700 hover:bg-neutral-100"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : !showChooser && group.suggestion ? (
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
@@ -173,6 +399,22 @@ function GroupCard({
             className="rounded-full border border-accent-300 px-3.5 py-2.5 text-xs font-medium text-accent-800 hover:bg-accent-50 disabled:opacity-50"
           >
             Never buy
+          </button>
+          <button
+            type="button"
+            onClick={startCreate}
+            aria-label={`Create as a new ingredient — ${group.sampleText}`}
+            className="rounded-full border border-sage-300 px-3.5 py-2.5 text-xs font-medium text-sage-900 hover:bg-sage-50"
+          >
+            Create as new
+          </button>
+          <button
+            type="button"
+            onClick={startSplit}
+            aria-label={`This is two ingredients — ${group.sampleText}`}
+            className="rounded-full border border-sage-300 px-3.5 py-2.5 text-xs font-medium text-sage-900 hover:bg-sage-50"
+          >
+            This is two ingredients
           </button>
           <button
             type="button"
@@ -246,6 +488,22 @@ function GroupCard({
               className="rounded-full border border-accent-300 px-3.5 py-2.5 text-xs font-medium text-accent-800 hover:bg-accent-50 disabled:opacity-50"
             >
               Never buy
+            </button>
+            <button
+              type="button"
+              onClick={startCreate}
+              aria-label={`Create as a new ingredient — ${group.sampleText}`}
+              className="rounded-full border border-sage-300 px-3.5 py-2.5 text-xs font-medium text-sage-900 hover:bg-sage-50"
+            >
+              Create as new
+            </button>
+            <button
+              type="button"
+              onClick={startSplit}
+              aria-label={`This is two ingredients — ${group.sampleText}`}
+              className="rounded-full border border-sage-300 px-3.5 py-2.5 text-xs font-medium text-sage-900 hover:bg-sage-50"
+            >
+              This is two ingredients
             </button>
             <button
               type="button"
@@ -340,6 +598,42 @@ export function IngredientCleanup({ onUnauthorized }: { onUnauthorized: () => vo
     setSkipped((prev) => new Set(prev).add(group.normalizedText))
   }
 
+  /** Aisle is a single free-text field here but `grocery_location` is a JSON
+   * array — one aisle is the realistic case at creation time, and the full
+   * chip editor lives on the ingredient editor screen. */
+  function draftFields(draft: DraftIngredient) {
+    return {
+      name: draft.name.trim(),
+      defaultStore: draft.defaultStore,
+      groceryLocation: draft.aisle.trim() === '' ? [] : [draft.aisle.trim()],
+    }
+  }
+
+  async function handleCreate(group: CleanupGroup, draft: DraftIngredient) {
+    const ok = await submitOp('ingredient.create_from_text', {
+      normalizedText: group.normalizedText,
+      sampleText: group.sampleText,
+      ...draftFields(draft),
+    })
+    if (ok) setResolved((prev) => ({ ...prev, [group.normalizedText]: { kind: 'created', name: draft.name.trim() } }))
+  }
+
+  async function handleSplit(group: CleanupGroup, drafts: DraftIngredient[]) {
+    const ok = await submitOp('ingredient.split_text', {
+      normalizedText: group.normalizedText,
+      sampleText: group.sampleText,
+      // An existing ingredient is referenced by id; a new one carries its
+      // fields. The server creates only the latter.
+      targets: drafts.map((d) => (d.id !== null ? { ingredientId: d.id } : draftFields(d))),
+    })
+    if (ok) {
+      setResolved((prev) => ({
+        ...prev,
+        [group.normalizedText]: { kind: 'split', names: drafts.map((d) => d.name.trim()) },
+      }))
+    }
+  }
+
   if (offline) {
     return (
       <div className="mx-auto w-full max-w-3xl px-4 pt-10 pb-24 text-center sm:px-6 lg:pt-8 lg:pb-10">
@@ -430,6 +724,8 @@ export function IngredientCleanup({ onUnauthorized }: { onUnauthorized: () => vo
                     onNeverBuy={handleNeverBuy}
                     onUndoNeverBuy={handleUndoNeverBuy}
                     onSkip={handleSkip}
+                  onCreate={handleCreate}
+                  onSplit={handleSplit}
                   />
                 ))}
               </ul>
@@ -461,6 +757,8 @@ export function IngredientCleanup({ onUnauthorized }: { onUnauthorized: () => vo
                     onNeverBuy={handleNeverBuy}
                     onUndoNeverBuy={handleUndoNeverBuy}
                     onSkip={handleSkip}
+                  onCreate={handleCreate}
+                  onSplit={handleSplit}
                   />
                 ))}
               </ul>

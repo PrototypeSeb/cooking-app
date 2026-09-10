@@ -375,6 +375,19 @@ function ItemRow({
               {item.name}
             </span>
           )}
+          {/* Session 9's `ingredients.preferred_brand`, in the one place it
+              is worth anything: standing in the aisle. "When we add Lay's to
+              the list we want to know to get the Barbecue." Its own line
+              rather than folded into `meta`, because `meta` answers "what is
+              this for" (the source meal) and this answers "which one do I
+              pick up" — running them together with a `·` would read as one
+              sentence made of two unrelated facts. Suppressed inside a
+              same-name cluster along with the name it qualifies. */}
+          {!hideName && item.preferredBrand !== null && item.preferredBrand !== '' && (
+            <span className={`text-left text-[12.5px] font-semibold text-accent-800 ${resolved ? 'line-through opacity-70' : ''}`}>
+              {item.preferredBrand}
+            </span>
+          )}
           <span className={`text-left text-[12.5px] font-semibold text-neutral-600 ${hideName && resolved ? 'line-through' : ''}`}>{meta}</span>
         </button>
 

@@ -16,6 +16,7 @@ function makeItem(overrides: Partial<GroceryItem> = {}): GroceryItem {
     status: 'needed',
     skipReason: null,
     substitutedIngredientName: null,
+  preferredBrand: null,
     pantryStatus: null,
     sources: [],
     ...overrides,

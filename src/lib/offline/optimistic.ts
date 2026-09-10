@@ -87,6 +87,11 @@ export function applyGroceryOpOptimistically(
         id: tempId(op.opId),
         ingredientId,
         name: master?.name ?? displayName ?? 'New item',
+        // The cached ingredient master (/api/ingredients/all) is a lean
+        // payload by design (00a78.4a) and carries no brand, so an item added
+        // offline shows none until the list round-trips. Honest null beats
+        // a guess a shopper might act on in the aisle.
+        preferredBrand: null,
         amountTotal,
         unit,
         source: 'manual',

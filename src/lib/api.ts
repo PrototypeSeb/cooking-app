@@ -462,6 +462,9 @@ export interface GroceryItem {
   status: GroceryItemStatus
   skipReason: SkipReason | null
   substitutedIngredientName: string | null
+  /** Session 9: `ingredients.preferred_brand`, resolved through the join.
+   * Null for a free-text line, which has no ingredient to carry one. */
+  preferredBrand: string | null
   // §8.4: "pantry state for anything on the list" — Phase 2B addition.
   pantryStatus: PantryStatus | null
   sources: GrocerySourceView[]
