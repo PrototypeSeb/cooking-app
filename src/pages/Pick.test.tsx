@@ -276,7 +276,10 @@ describe('Pick — Search adds a recipe with its inferred slot', () => {
     await renderBoard([cardA], makeOptions(), { recipes: [recipe({ id: 77, title: 'Weeknight Tacos', mealType: 'Main' })] })
     const submitOp = vi.spyOn(api, 'submitOp').mockResolvedValue(true)
 
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Weeknight Tacos' }))
+    // Search shows nothing until a query is typed (2026-09-10) — the
+    // "Recently added" fallback it used to lean on is gone.
+    fireEvent.change(screen.getByPlaceholderText('Search recipes to add…'), { target: { value: 'taco' } })
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Weeknight Tacos' }))
 
     await waitFor(() => expect(submitOp).toHaveBeenCalledWith('plan.add_entry', { recipeId: 77, slot: 'dinner', assignedDate: null }))
     expect(await screen.findAllByText('Weeknight Tacos')).not.toHaveLength(0)

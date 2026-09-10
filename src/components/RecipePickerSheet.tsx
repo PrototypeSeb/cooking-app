@@ -55,11 +55,15 @@ export function RecipePickerSheet({ onAdded }: { onAdded: (recipe: RecipeSummary
   }, [])
 
   const q = query.trim().toLowerCase()
-  const recent = [...recipes]
-    .filter((r) => !r.isComponent)
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-    .slice(0, 12)
-  const results = q.length === 0 ? recent : recipes.filter((r) => !r.isComponent && r.title.toLowerCase().includes(q)).slice(0, 30)
+  // Empty query shows nothing (2026-09-10). This used to fall back to the
+  // twelve most recently added recipes under a "Recently added" heading —
+  // a sensible default for the sheet this component used to be, and dead
+  // weight now that it is the first section of the planner. Sebastian's
+  // read: it is not what he came to this box for. The section exists for
+  // "I already know I want X", so until he types there is nothing to show,
+  // and twelve rows of chrome above "Current plan" only pushed the rest of
+  // the page down.
+  const results = q.length === 0 ? [] : recipes.filter((r) => !r.isComponent && r.title.toLowerCase().includes(q)).slice(0, 30)
 
   async function handleAdd(recipe: RecipeSummary) {
     if (addedIds.has(recipe.id) || addingId !== null) return
@@ -89,8 +93,7 @@ export function RecipePickerSheet({ onAdded }: { onAdded: (recipe: RecipeSummary
         className="w-full rounded-full border border-neutral-300 bg-neutral-0 px-4 py-3 text-base text-neutral-800 outline-none focus:border-accent-500 focus:ring-2 focus:ring-accent-200"
       />
       <div className="flex max-h-64 flex-col gap-0.5 overflow-y-auto">
-        {q.length === 0 && recent.length > 0 && <p className="px-2 pt-1 pb-1 text-xs font-bold text-neutral-600">Recently added</p>}
-        {q.length === 0 && recent.length === 0 && <p className="px-2 py-4 text-center text-sm font-semibold text-neutral-600">Start typing to search.</p>}
+        {q.length === 0 && <p className="px-2 py-3 text-center text-sm font-semibold text-neutral-600">Type a recipe you already want.</p>}
         {q.length > 0 && results.length === 0 && <p className="px-2 py-4 text-center text-sm font-semibold text-neutral-700">No matches.</p>}
         {results.map((recipe) => {
           const added = addedIds.has(recipe.id)

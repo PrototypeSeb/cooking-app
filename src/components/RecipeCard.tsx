@@ -3,7 +3,7 @@ import { imageUrl, submitOp, type RecipeSummary } from '../lib/api'
 import { inferSlot, SLOT_SECTION_LABELS } from '../lib/slots'
 import { Link } from '../router'
 import { IconPlus } from './BlendIcons'
-import { RecipeBlob, RecipeTile } from './RecipePlaceholderArt'
+import { recipeAccent, RecipeTile } from './RecipePlaceholderArt'
 
 /**
  * Library cards, rebuilt for Blend (2026-08-18).
@@ -99,7 +99,13 @@ export function RecipeCard({ recipe, onAdded }: { recipe: RecipeSummary; onAdded
           {recipe.title}
         </Link>
         <span className="mt-auto text-[11.5px] font-semibold text-neutral-600">{meta}</span>
-        {!recipe.hasRecipe && <span className="text-[11.5px] font-semibold text-neutral-600 italic">No recipe written yet</span>}
+        {/* "No recipe written yet" used to sit here and on the list row.
+            Removed 2026-09-10: it is true of ~130 of 253 recipes, so in a
+            browse grid it is noise on half the screen rather than a signal,
+            and it is not what you are deciding between while browsing.
+            RecipeDetail still says it plainly (there it answers the
+            question you just asked), and §7.1's honest-empty-state
+            requirement is met there. */}
         <button
           type="button"
           onClick={add}
@@ -118,9 +124,9 @@ export function RecipeCard({ recipe, onAdded }: { recipe: RecipeSummary; onAdded
  * Dense one-row-per-recipe alternative to the card grid (user request
  * alongside the placeholder-art change): a photo-light library is faster to
  * scan as text than as a grid of mostly-identical tiles. Same link target
- * and metadata as `RecipeCard`, laid out horizontally behind a blob avatar
- * that stays a supporting element — the title is what's being scanned here,
- * so unlike the card it's never clamped.
+ * and metadata as `RecipeCard`. The title is what's being scanned here, so
+ * unlike the card it's never clamped — and as of 2026-09-10 it gets the
+ * width the letter blob used to take.
  */
 export function RecipeListRow({ recipe, onAdded }: { recipe: RecipeSummary; onAdded: (message: string) => void }) {
   const { adding, add } = useAddToPool(recipe, onAdded)
@@ -130,9 +136,17 @@ export function RecipeListRow({ recipe, onAdded }: { recipe: RecipeSummary; onAd
     .join(' · ')
 
   return (
-    <li className="flex items-center gap-3 rounded-[24px] bg-neutral-0 py-2 pr-2 pl-3 shadow-sm shadow-neutral-900/8 transition-shadow hover:shadow-md hover:shadow-neutral-900/12 motion-reduce:transition-none">
-      <Link to={`/recipes/${recipe.slug}`} className="flex min-w-0 flex-1 items-center gap-3">
-        <RecipeBlob title={recipe.title} />
+    /* The 44px letter blob that used to lead this row is gone (2026-09-10).
+       Sebastian's read: with titles like "Sheet-Pan Gochujang Salmon with
+       Broccolini", a blob plus its gap was ~56px of the row's width spent
+       on a letter the title already starts with — and the titles were
+       wrapping to three lines because of it. The colour it carried moves to
+       a 4px accent rule on the leading edge: same cuisine-derived hue, same
+       scannability down a list, ~52px cheaper. The add button stays on the
+       right so the tap target does not move. */
+    <li className="flex items-stretch gap-0 overflow-hidden rounded-[24px] bg-neutral-0 shadow-sm shadow-neutral-900/8 transition-shadow hover:shadow-md hover:shadow-neutral-900/12 motion-reduce:transition-none">
+      <span aria-hidden className="w-1 shrink-0" style={{ backgroundColor: recipeAccent(recipe.title) }} />
+      <Link to={`/recipes/${recipe.slug}`} className="flex min-w-0 flex-1 items-center py-2 pl-3">
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
             <span className="text-[14.5px] leading-[1.3] font-bold text-pretty">{recipe.title}</span>
@@ -145,10 +159,7 @@ export function RecipeListRow({ recipe, onAdded }: { recipe: RecipeSummary; onAd
               </span>
             )}
           </span>
-          <span className="text-[11.5px] font-semibold text-neutral-600">
-            {meta}
-            {!recipe.hasRecipe && <span className="italic"> · no recipe written yet</span>}
-          </span>
+          <span className="text-[11.5px] font-semibold text-neutral-600">{meta}</span>
         </span>
       </Link>
       <button
@@ -156,7 +167,7 @@ export function RecipeListRow({ recipe, onAdded }: { recipe: RecipeSummary; onAd
         onClick={add}
         disabled={adding}
         aria-label={`Add ${recipe.title} to plan`}
-        className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-neutral-50 text-accent-800 disabled:opacity-50"
+        className="m-1 flex h-11 w-11 shrink-0 items-center justify-center self-center rounded-full bg-neutral-50 text-accent-800 disabled:opacity-50"
       >
         <IconPlus size={18} strokeWidth={3.2} />
       </button>

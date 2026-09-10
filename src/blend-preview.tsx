@@ -146,7 +146,7 @@ const GROCERY = {
   ],
 }
 
-const pantryItem = (name: string, status: string, store: string, freq: string, probablyOut = false) => ({
+const pantryItem = (name: string, status: string, store: string, freq: string, probablyOut = false, preferredBrand: string | null = null) => ({
   ingredientId: Math.floor(Math.random() * 100000),
   name,
   status,
@@ -156,6 +156,10 @@ const pantryItem = (name: string, status: string, store: string, freq: string, p
   sourcingType: 'Grocery',
   usageFrequency: freq,
   defaultStore: store,
+  // Session 9: the expand panel shows this, and the grocery row shows it
+  // to the shopper. One fixture carries a real value so both paths are
+  // eye-verifiable rather than only reachable when production has data.
+  preferredBrand,
   probablyOut,
 })
 
@@ -168,7 +172,7 @@ const PANTRY = {
       outOfStock: 2,
       probablyOut: 1,
       items: [
-        pantryItem('Bell Pepper, Red (Large)', 'in_stock', 'Food Lion', 'Weekly'),
+        pantryItem('Bell Pepper, Red (Large)', 'in_stock', 'Food Lion', 'Weekly', false, "Nature's Own — organic"),
         pantryItem('Broccolini (not Broccoli Rabe)', 'out_of_stock', 'Food Lion', 'Weekly'),
         pantryItem('Scallions', 'low', 'Food Lion', 'Weekly', true),
         pantryItem('Sweet Potatoes (Garnet)', 'out_of_stock', 'Food Lion', 'Monthly'),

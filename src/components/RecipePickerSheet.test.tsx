@@ -52,34 +52,41 @@ describe('RecipePickerSheet — inline, no modal chrome', () => {
   })
 })
 
-describe('RecipePickerSheet — default list', () => {
-  it('shows the most-recently-added recipes before any query is typed, instead of nothing', async () => {
+describe('RecipePickerSheet — empty query', () => {
+  /**
+   * This used to fall back to the twelve most recently added recipes.
+   * That was right for the modal sheet it once was; as the planner's
+   * first section it was twelve rows of chrome above 'Current plan'
+   * answering a question nobody asked here.
+   */
+  it('shows nothing until a query is typed — this section is for a recipe you already have in mind', async () => {
     vi.spyOn(api, 'fetchRecipes').mockResolvedValue([
       recipe({ id: 1, title: 'Old One', createdAt: '2026-01-01T00:00:00.000Z' }),
       recipe({ id: 2, title: 'New One', createdAt: '2026-06-01T00:00:00.000Z' }),
-      recipe({ id: 3, title: 'A Component', isComponent: true, createdAt: '2026-07-01T00:00:00.000Z' }),
     ])
 
     render(<RecipePickerSheet onAdded={vi.fn()} />)
 
-    expect(await screen.findByText('Recently added')).toBeInTheDocument()
-    expect(screen.getByText('New One')).toBeInTheDocument()
-    expect(screen.getByText('Old One')).toBeInTheDocument()
-    // Components are still excluded from this picker, same as search results.
-    expect(screen.queryByText('A Component')).not.toBeInTheDocument()
+    expect(await screen.findByText('Type a recipe you already want.')).toBeInTheDocument()
+    expect(screen.queryByText('Recently added')).not.toBeInTheDocument()
+    expect(screen.queryByText('New One')).not.toBeInTheDocument()
   })
 
-  it('a real query still overrides the default list', async () => {
-    vi.spyOn(api, 'fetchRecipes').mockResolvedValue([recipe({ id: 1, title: 'Tacos' }), recipe({ id: 2, title: 'Pizza' })])
+  it('typing filters the library by title, and still excludes components', async () => {
+    vi.spyOn(api, 'fetchRecipes').mockResolvedValue([
+      recipe({ id: 1, title: 'Tacos' }),
+      recipe({ id: 2, title: 'Pizza' }),
+      recipe({ id: 3, title: 'Taco Seasoning', isComponent: true }),
+    ])
 
     render(<RecipePickerSheet onAdded={vi.fn()} />)
-    await screen.findByText('Recently added')
+    await screen.findByText('Type a recipe you already want.')
 
     fireEvent.change(screen.getByPlaceholderText('Search recipes to add…'), { target: { value: 'tac' } })
 
     expect(await screen.findByText('Tacos')).toBeInTheDocument()
     expect(screen.queryByText('Pizza')).not.toBeInTheDocument()
-    expect(screen.queryByText('Recently added')).not.toBeInTheDocument()
+    expect(screen.queryByText('Taco Seasoning')).not.toBeInTheDocument()
   })
 })
 
@@ -95,7 +102,8 @@ describe('RecipePickerSheet — multi-add checkboxes', () => {
     const onAdded = vi.fn()
 
     render(<RecipePickerSheet onAdded={onAdded} />)
-    await screen.findByText('Recently added')
+    fireEvent.change(screen.getByPlaceholderText('Search recipes to add…'), { target: { value: 'a' } })
+    await screen.findByText('Tacos')
 
     fireEvent.click(screen.getByRole('checkbox', { name: 'Tacos' }))
 
@@ -114,7 +122,8 @@ describe('RecipePickerSheet — multi-add checkboxes', () => {
     const submitOp = vi.spyOn(api, 'submitOp').mockResolvedValue(true)
 
     render(<RecipePickerSheet onAdded={vi.fn()} />)
-    await screen.findByText('Recently added')
+    fireEvent.change(screen.getByPlaceholderText('Search recipes to add…'), { target: { value: 'a' } })
+    await screen.findByText('Pancakes')
 
     fireEvent.click(screen.getByRole('checkbox', { name: 'Pancakes' }))
     await screen.findAllByText('Added')
@@ -129,7 +138,7 @@ describe('RecipePickerSheet — multi-add checkboxes', () => {
     vi.spyOn(api, 'fetchRecipes').mockResolvedValue([recipe({ id: 1, title: 'Marinade', isComponent: true })])
 
     render(<RecipePickerSheet onAdded={vi.fn()} />)
-    await screen.findByText('Start typing to search.')
+    await screen.findByText('Type a recipe you already want.')
 
     expect(screen.queryByText('Marinade')).not.toBeInTheDocument()
   })
@@ -139,7 +148,8 @@ describe('RecipePickerSheet — multi-add checkboxes', () => {
     vi.spyOn(api, 'submitOp').mockResolvedValue(true)
 
     render(<RecipePickerSheet onAdded={vi.fn()} />)
-    await screen.findByText('Recently added')
+    fireEvent.change(screen.getByPlaceholderText('Search recipes to add…'), { target: { value: 'a' } })
+    await screen.findByText('Tacos')
 
     fireEvent.click(screen.getByRole('checkbox', { name: 'Tacos' }))
     await screen.findByText('Added')
@@ -158,7 +168,8 @@ describe('RecipePickerSheet — multi-add checkboxes', () => {
     const submitOp = vi.spyOn(api, 'submitOp').mockResolvedValue(true)
 
     render(<RecipePickerSheet onAdded={vi.fn()} />)
-    await screen.findByText('Recently added')
+    fireEvent.change(screen.getByPlaceholderText('Search recipes to add…'), { target: { value: 'a' } })
+    await screen.findByText('Tacos')
 
     fireEvent.click(screen.getByRole('checkbox', { name: 'Tacos' }))
     await screen.findByText('Added')
@@ -174,7 +185,8 @@ describe('RecipePickerSheet — multi-add checkboxes', () => {
     const onAdded = vi.fn()
 
     render(<RecipePickerSheet onAdded={onAdded} />)
-    await screen.findByText('Recently added')
+    fireEvent.change(screen.getByPlaceholderText('Search recipes to add…'), { target: { value: 'a' } })
+    await screen.findByText('Tacos')
 
     fireEvent.click(screen.getByRole('checkbox', { name: 'Tacos' }))
 

@@ -406,7 +406,7 @@ export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }
             </span>
             <input
               type="search"
-              placeholder="Search recipes"
+              placeholder="Search"
               value={filters.query}
               onChange={(e) => setFilters({ ...filters, query: e.target.value })}
               aria-label="Search recipes, ingredients, cuisine"
@@ -417,28 +417,24 @@ export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }
           </div>
 
 
-          {/* Count disc, view toggle, and one controls button — the whole
-              header narrowing surface in a single row.
+          {/* Search, view toggle, and one controls button.
 
               This used to be two rows: filter / sort / view here, and a
               count disc plus three group-by chips underneath. On a real
               phone that wrapped onto a third line and ate the space above
-              the list, which is what Sebastian reported. Sort, grouping and
-              filters all moved into `RecipeControlsMenu`; the count disc
-              stayed visible because it is an answer, not a control — "how
-              much survived what I just typed" is the one thing worth
-              reading at a glance, and it changes as you type. */}
-          <span
-            aria-label={`${results.length} recipes shown`}
-            className="flex h-[46px] w-[46px] shrink-0 flex-col items-center justify-center rounded-full bg-sage-700 text-white"
-          >
-            <span aria-hidden className="font-display text-[15px] leading-none font-semibold">
-              {results.length}
-            </span>
-            <span aria-hidden className="mt-0.5 text-[7.5px] leading-none font-extrabold tracking-[0.08em]">
-              SHOWN
-            </span>
-          </span>
+              the list. Sort, grouping and filters all moved into
+              `RecipeControlsMenu`.
+
+              The count disc went with them (2026-09-10). It survived the
+              first pass on the argument that "how much survived what I just
+              typed" is worth reading at a glance — but once the row was
+              down to one line, Sebastian's read was that it was taking
+              space the search box wanted more. He is right: the result
+              count is inferable from the list itself, whereas a search box
+              you can actually read your query in is not. The count still
+              appears on the menu's footer CTA ("Show N recipes"), which is
+              where it matters — at the moment you are deciding whether the
+              filters you just set are too tight. */}
 
           {/* The view toggle stays out of the menu: it is a view, not a
               setting, and it is one tap that changes what you are looking

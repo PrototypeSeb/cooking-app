@@ -63,17 +63,30 @@ async function openCategory() {
 }
 
 describe('Pantry — compact symbol status control', () => {
-  it('exposes a real accessible name ("Have it" / "Running low" / "Out") for every status control, not symbol-only', async () => {
+  it('exposes a real accessible name ("Have it" / "Out") for both status controls, not symbol-only', async () => {
     vi.spyOn(api, 'fetchPantry').mockResolvedValue(makePantry([item({ ingredientId: 1, name: 'Almonds' })]))
 
     render(<Pantry onUnauthorized={vi.fn()} />)
     await openCategory()
 
     expect(screen.getByRole('button', { name: /Have it/ })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Running low/ })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Out/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^Out/ })).toBeInTheDocument()
     // The label carries the ingredient name too, for context.
     expect(screen.getByRole('button', { name: /Have it.*Almonds/ })).toBeInTheDocument()
+  })
+
+  /**
+   * The third state went away on 2026-09-10 — it cost a column of row
+   * width and produced identical grocery lists, since generate.ts only
+   * ever asks whether something is in stock.
+   */
+  it('offers exactly two states — no "Running low" control', async () => {
+    vi.spyOn(api, 'fetchPantry').mockResolvedValue(makePantry([item({ ingredientId: 1, name: 'Almonds' })]))
+
+    render(<Pantry onUnauthorized={vi.fn()} />)
+    await openCategory()
+
+    expect(screen.queryByRole('button', { name: /Running low/ })).not.toBeInTheDocument()
   })
 
   it('tapping a control submits pantry.set_status with the ingredient id and the tapped status', async () => {
@@ -83,22 +96,37 @@ describe('Pantry — compact symbol status control', () => {
     render(<Pantry onUnauthorized={vi.fn()} />)
     await openCategory()
 
-    fireEvent.click(screen.getByRole('button', { name: /Running low/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^Out/ }))
 
     await waitFor(() =>
-      expect(submitOp).toHaveBeenCalledWith('pantry.set_status', { ingredientId: 42, status: 'low' }),
+      expect(submitOp).toHaveBeenCalledWith('pantry.set_status', { ingredientId: 42, status: 'out_of_stock' }),
     )
   })
 
-  it('marks the currently-set status control with aria-pressed=true and the others false', async () => {
+  it('marks the currently-set status control with aria-pressed=true and the other false', async () => {
+    vi.spyOn(api, 'fetchPantry').mockResolvedValue(makePantry([item({ ingredientId: 1, name: 'Almonds', status: 'in_stock' })]))
+
+    render(<Pantry onUnauthorized={vi.fn()} />)
+    await openCategory()
+
+    expect(screen.getByRole('button', { name: /Have it/ })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: /^Out/ })).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  /**
+   * 'low' is still a legal schema value, and an offline write queued
+   * before the binary change could still deliver one. It must render as
+   * something — folded into Out, which is how the grocery list has always
+   * treated it.
+   */
+  it('folds a legacy "low" row into Out rather than showing nothing selected', async () => {
     vi.spyOn(api, 'fetchPantry').mockResolvedValue(makePantry([item({ ingredientId: 1, name: 'Almonds', status: 'low' })]))
 
     render(<Pantry onUnauthorized={vi.fn()} />)
     await openCategory()
 
+    expect(screen.getByRole('button', { name: /^Out/ })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByRole('button', { name: /Have it/ })).toHaveAttribute('aria-pressed', 'false')
-    expect(screen.getByRole('button', { name: /Running low/ })).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByRole('button', { name: /^Out/ })).toHaveAttribute('aria-pressed', 'false')
   })
 
   it('renders a long ingredient name in full in the expanded detail panel', async () => {

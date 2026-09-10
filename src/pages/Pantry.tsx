@@ -41,9 +41,9 @@ import { Toast, useToast } from '../components/Toast'
  *    a settings gear is actually looked for. Nothing else about Settings
  *    changed; the tab bar lights Home while you're in it.
  *
- * The tri-state ●◐○ control and its once-per-category column header
- * survive intact from the Phase 6 fix that introduced them — see
- * STATUS_GLYPHS below for why they exist at all.
+ * The glyph control and its once-per-category column header survive from
+ * the Phase 6 fix that introduced them, but went binary on 2026-09-10 —
+ * see STATUS_ORDER below for both halves of that history.
  */
 
 const STATUS_LABELS: Record<PantryItem['status'], string> = {
@@ -59,7 +59,32 @@ const STATUS_SHORT: Record<PantryItem['status'], string> = {
   out_of_stock: 'OUT',
 }
 
-const STATUS_ORDER: PantryItem['status'][] = ['in_stock', 'low', 'out_of_stock']
+/**
+ * Binary as of 2026-09-10, down from tri-state.
+ *
+ * Sebastian, three weeks in: *"I'm reckoning with the amount of manual work
+ * necessary to maintain the 'Low' status, let alone all three."* That is
+ * §4.3's finding arriving a second time — 308 of 389 ingredients sat stale
+ * in Notion because nobody sustains a manual inventory, and a third state
+ * is a third judgement call per ingredient for a distinction the app never
+ * acted on differently: `isPantryExcluded` in `grocery/generate.ts` only
+ * ever asks "is this `in_stock`", so `low` and `out_of_stock` produced
+ * identical grocery lists. It cost a column of screen width and bought
+ * nothing.
+ *
+ * `low` is NOT removed from the schema or from `PantryItem['status']`. The
+ * CHECK constraint still allows it, a write queued offline before this
+ * shipped could still deliver one, and silently rejecting that would be
+ * worse than rendering it. `displayStatus` folds it into "Out", which is
+ * how the grocery list has always treated it. Production had zero `low`
+ * rows when this shipped, so nothing needed migrating.
+ */
+const STATUS_ORDER: PantryItem['status'][] = ['in_stock', 'out_of_stock']
+
+/** Any non-`in_stock` status reads as "Out" — see STATUS_ORDER's note. */
+function displayStatus(status: PantryItem['status']): PantryItem['status'] {
+  return status === 'in_stock' ? 'in_stock' : 'out_of_stock'
+}
 
 /**
  * Real-use finding (Phase 6): three text pills ("Have it" / "Running low" /
@@ -68,8 +93,11 @@ const STATUS_ORDER: PantryItem['status'][] = ['in_stock', 'low', 'out_of_stock']
  * 389-ingredient library where near-duplicates ("Unsweetened", "Small") are
  * told apart *by* the truncated part of the name. Replaced with a fullness
  * metaphor (filled / half / empty) plus a once-per-category column header
- * so the symbols are decoded once instead of guessed at per row. The status
- * semantics, STATUS_ORDER, and the submitOp payload are all unchanged.
+ * so the symbols are decoded once instead of guessed at per row.
+ *
+ * The half-full glyph is now unreachable from the UI (STATUS_ORDER went
+ * binary) but is kept so an existing or offline-queued `low` row still
+ * renders as something rather than nothing.
  */
 const STATUS_GLYPHS: Record<PantryItem['status'], string> = {
   in_stock: '●',
@@ -101,13 +129,14 @@ function ItemRow({ item, onChanged }: { item: PantryItem; onChanged: () => void 
     if (ok) onChanged()
   }
 
-  // Store + probably-out flag only. Usage frequency used to ride along here
-  // too, but the user does not want "how often we use it" shown on this
-  // screen — dropped along with the expanded-detail line below.
-  const meta = [item.defaultStore, item.probablyOut ? 'probably out' : null]
-    .filter(Boolean)
-    .join(' · ')
-    .toUpperCase()
+  // Just the probably-out flag. Usage frequency went first (the user does
+  // not want "how often we use it" on this screen), and the store followed on
+  // 2026-09-10 — "remove the store subtitle from the main row, it can still
+  // be shown in the menu that appears on tapping the ingredient." Both were
+  // costing a line of height on every row of a 389-ingredient list to answer
+  // a question nobody asks while sweeping stock. The expand panel below has
+  // the store, and now the preferred brand too.
+  const meta = item.probablyOut ? 'PROBABLY OUT' : ''
 
   return (
     <li className={`flex flex-col rounded-[22px] bg-neutral-50 py-2 pr-2 pl-3.5 ${busy ? 'opacity-60' : ''}`}>
@@ -133,7 +162,7 @@ function ItemRow({ item, onChanged }: { item: PantryItem; onChanged: () => void 
               3.73:1 for a glyph, over WCAG's 3:1 graphical floor; inactive
               neutral-700 on neutral-0 is 6.52:1. */}
           {STATUS_ORDER.map((status) => {
-            const active = item.status === status
+            const active = displayStatus(item.status) === status
             return (
               <button
                 key={status}
@@ -163,6 +192,10 @@ function ItemRow({ item, onChanged }: { item: PantryItem; onChanged: () => void 
               are told apart. */}
           <p className="font-bold text-neutral-900">{item.name}</p>
           {item.defaultStore && <p>Usually from {item.defaultStore}</p>}
+          {/* Session 9's `ingredients.preferred_brand`. It reaches the
+              shopper on the grocery row, where it decides which box comes
+              off the shelf; here it is context on the ingredient itself. */}
+          {item.preferredBrand && <p className="text-accent-800">Preferred: {item.preferredBrand}</p>}
           {item.lastPurchasedAt && <p>Last bought {shortDateLabel(item.lastPurchasedAt)}</p>}
           <label className="mt-1 flex items-center gap-2">
             <input type="checkbox" checked={item.manualOverride} onChange={toggleOverride} className="h-4 w-4 accent-accent-700" />
@@ -263,8 +296,61 @@ function StatusColumnHeaders() {
   )
 }
 
-function CategoryBlock({ category, onChanged, onSwept }: { category: PantryCategory; onChanged: () => void; onSwept: (msg: string) => void }) {
-  const [open, setOpen] = useState(false)
+/**
+ * One category, as a tile in a grid (2026-09-10).
+ *
+ * Replaces a full-width collapsible section per category. Sebastian asked
+ * for this after the planner's "Narrow it down" tiles: *"It's so good I
+ * want you to build something similar for the pantry page to access each
+ * category of items."*
+ *
+ * It is a better fit here than the accordion it replaces for a reason the
+ * planner's version does not have: there are **fourteen** categories. As
+ * stacked full-width headers that is most of a phone screen of chrome
+ * before a single ingredient appears, and finding "Spices/Seasoning" means
+ * scrolling past thirteen others. As a 2-up grid the whole taxonomy is
+ * visible at once and any category is one tap from anywhere.
+ *
+ * The tint is `locationTint` — the same function the grocery sections use,
+ * so a colour means the same category in both places rather than being
+ * decorative. It fills the tile at low opacity rather than appearing as a
+ * dot, which is where the "pop of color" comes from; the text sits on
+ * neutral-0 above it so contrast never depends on the tint.
+ */
+function CategoryTile({ category, open, onToggle }: { category: PantryCategory; open: boolean; onToggle: () => void }) {
+  // Binary, matching the rows inside: `low` folds into out. See STATUS_ORDER.
+  const out = category.low + category.outOfStock
+
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-expanded={open}
+      className={`relative flex min-h-[74px] flex-col justify-center gap-1 overflow-hidden rounded-[22px] px-3.5 py-3 text-left transition-shadow ${
+        open ? 'shadow-md shadow-neutral-900/12 ring-2 ring-sage-700' : 'shadow-sm shadow-neutral-900/8'
+      } ${FOCUS_RING}`}
+      style={{ backgroundColor: 'var(--color-neutral-0)' }}
+    >
+      {/* The tint as a wash behind the text rather than on it — an opaque
+          category colour would put 14 different contrast ratios under the
+          same type. `aria-hidden` because the colour repeats what the name
+          already says. */}
+      <span aria-hidden className="absolute inset-0 opacity-[0.16]" style={{ backgroundColor: locationTint(category.name) }} />
+      <span aria-hidden className="absolute inset-y-0 left-0 w-1" style={{ backgroundColor: locationTint(category.name) }} />
+      {/* `[overflow-wrap:anywhere]`: real category names run to 20
+          characters and several ("Spices/Seasoning",
+          "Sweeteners/Leaveners") have no space to break on. In a grid cell
+          that is half a phone wide, an unbreakable name would otherwise
+          paint straight out of its tile. */}
+      <span className="relative text-[14px] leading-[1.2] font-bold [overflow-wrap:anywhere]">{category.name}</span>
+      <span className="relative text-[11px] font-bold text-neutral-700">
+        {category.inStock} have · {out} out
+      </span>
+    </button>
+  )
+}
+
+function CategoryPanel({ category, onChanged, onSwept }: { category: PantryCategory; onChanged: () => void; onSwept: (msg: string) => void }) {
   const [busy, setBusy] = useState(false)
   // "Mark all out" can silently zero out coverage for an entire category
   // (Vegetable alone is 76 items) in one tap — this is a confirm step, not
@@ -287,42 +373,14 @@ function CategoryBlock({ category, onChanged, onSwept }: { category: PantryCateg
   }
 
   return (
-    <section className={`flex flex-col overflow-hidden rounded-[30px] bg-neutral-0 shadow-sm shadow-neutral-900/8 ${busy ? 'opacity-60' : ''}`}>
-      {/* Real-device finding: the name and the counts used to share one flex
-          row (name on the left, counts on the right). Real category names
-          are up to 20 characters and some ("Spices/Seasoning",
-          "Sweeteners/Leaveners", "Legume") have no space to break on — the
-          canvas's own demo categories are all short single words and never
-          exposed this. With no break opportunity, `min-w-0` lets the row
-          shrink until the unbreakable name overflows its box and paints
-          over the counts. Stacking name-then-counts in a column makes the
-          collision structurally impossible instead of merely unlikely at
-          today's vocabulary; `[overflow-wrap:anywhere]` on the name is a
-          second line of defence for a future name with no break point at
-          all. Don't re-flatten this back to one row. */}
-      <button
-        type="button"
-        onClick={() => setOpen((o) => !o)}
-        aria-expanded={open}
-        className={`flex w-full items-center justify-between gap-2.5 px-4 py-4 text-left hover:bg-neutral-50 ${FOCUS_RING}`}
-      >
-        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="flex min-w-0 items-center gap-2.5">
-            <span aria-hidden className="h-[13px] w-[13px] shrink-0 rounded-full" style={{ background: locationTint(category.name) }} />
-            <h2 className="min-w-0 text-[18px] [overflow-wrap:anywhere]">{category.name}</h2>
-          </span>
-          {/* pl-[23px] lines the counts up under the name: 13px dot +
-              10px gap (gap-2.5 in this project's Tailwind scale). */}
-          <span className="pl-[23px] text-[11.5px] font-bold text-neutral-600">
-            {category.inStock} have · {category.low} low · {category.outOfStock} out
-          </span>
-        </span>
-        <span aria-hidden className="shrink-0 text-[17px] text-neutral-700">
-          {open ? '−' : '+'}
-        </span>
-      </button>
-
-      {open && (
+    <section
+      aria-label={category.name}
+      className={`flex flex-col overflow-hidden rounded-[30px] bg-neutral-0 shadow-sm shadow-neutral-900/8 ${busy ? 'opacity-60' : ''}`}
+    >
+      <div className="flex items-center gap-2.5 px-4 pt-4 pb-1">
+        <span aria-hidden className="h-[13px] w-[13px] shrink-0 rounded-full" style={{ background: locationTint(category.name) }} />
+        <h2 className="min-w-0 text-[18px] [overflow-wrap:anywhere]">{category.name}</h2>
+      </div>
         <div className="flex flex-col gap-2 px-3 pb-3.5">
           {confirmingSweepOut ? (
             <div className="flex flex-col gap-2 rounded-[22px] bg-accent-100 p-3.5 text-xs font-semibold text-accent-900">
@@ -383,7 +441,6 @@ function CategoryBlock({ category, onChanged, onSwept }: { category: PantryCateg
             ))}
           </ul>
         </div>
-      )}
     </section>
   )
 }
@@ -393,6 +450,9 @@ export function Pantry({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [offline, setOffline] = useState(false)
   const [error, setError] = useState(false)
   const [markOutOpen, setMarkOutOpen] = useState(false)
+  /** Which category tile is expanded, by name. Null means none — the grid
+   * alone, which is the resting state. */
+  const [openCategory, setOpenCategory] = useState<string | null>(null)
   const { message, flash } = useToast()
 
   const load = useCallback(() => {
@@ -430,6 +490,11 @@ export function Pantry({ onUnauthorized }: { onUnauthorized: () => void }) {
   if (pantry === undefined) {
     return <p className="p-8 text-center text-sm font-semibold text-neutral-600">Loading…</p>
   }
+
+  // Resolved from the freshly-fetched pantry rather than held in state, so
+  // an open category survives the refetch every status change triggers —
+  // holding the category object itself would render a stale copy.
+  const openCategoryData = pantry.categories.find((c) => c.name === openCategory)
 
   const stockedComponents = pantry.components.filter((c) => c.inStock)
   const expiredComponents = pantry.components.filter((c) => c.expired)
@@ -503,9 +568,26 @@ export function Pantry({ onUnauthorized }: { onUnauthorized: () => void }) {
         </section>
       )}
 
-      {pantry.categories.map((category) => (
-        <CategoryBlock key={category.name} category={category} onChanged={load} onSwept={flash} />
-      ))}
+      {/* Fourteen categories as a 2-up grid, with the open one expanding
+          below it — not fourteen stacked full-width headers. One tap from
+          anywhere to any category, and the whole taxonomy visible without
+          scrolling. See CategoryTile's docblock.
+
+          Single-select rather than multi: two open categories put two
+          389-row-scale lists on one screen and the tile grid scrolls out of
+          reach, which is the problem this replaced. */}
+      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4">
+        {pantry.categories.map((category) => (
+          <CategoryTile
+            key={category.name}
+            category={category}
+            open={openCategory === category.name}
+            onToggle={() => setOpenCategory(openCategory === category.name ? null : category.name)}
+          />
+        ))}
+      </div>
+
+      {openCategoryData && <CategoryPanel category={openCategoryData} onChanged={load} onSwept={flash} />}
 
       {markOutOpen && (
         <QuickAdd

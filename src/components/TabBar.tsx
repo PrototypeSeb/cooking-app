@@ -80,7 +80,19 @@ export function TabBar({
           aria-label="New — plan a meal, add an item, mark something out, add a recipe"
           className="flex min-h-11 flex-1 items-center justify-center rounded-[20px] py-2 text-accent-700 focus-visible:ring-2 focus-visible:ring-accent-400 focus-visible:ring-offset-2 focus-visible:outline-none"
         >
-          <IconPlus size={22} />
+          {/* Sized against a whole Tab, not against a Tab's icon. A Tab is
+              22px of glyph + 4px gap + ~13px of label ≈ 39px of content,
+              and the + carries no label of its own — matched at 22px it
+              read as the smallest thing in the row rather than the one that
+              opens every create action in the app. 40px makes it the
+              row's visual anchor while `py-2` on the flex parent keeps its
+              box the same height as its siblings, so the bar does not grow.
+
+              `strokeWidth` drops from the icon set's default 3 to 2.4:
+              stroke weight is absolute, so holding it constant while nearly
+              doubling the glyph would render a noticeably heavier cross
+              than the four icons beside it. */}
+          <IconPlus size={40} strokeWidth={2.4} />
         </button>
 
         {TABS.slice(2).map((tab) => (

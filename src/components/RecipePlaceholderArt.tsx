@@ -95,6 +95,19 @@ export function recipeArtVariant(title: string): ArtVariant & { index: number; r
   return { ...VARIANTS[index], index, radius: BLOB_RADII[index % BLOB_RADII.length] }
 }
 
+/**
+ * The variant's saturated tone, for a decorative accent rule.
+ *
+ * `row` rather than `tile`: two tile tints measure under 3:1 against white
+ * and step down to a text-bearing sibling in `row`, so this is the one of
+ * the two that is always safe to sit on the neutral-0 card ground. Used by
+ * the compact list row's 4px leading edge, which replaced the 44px letter
+ * blob — the colour survived the change, the footprint did not.
+ */
+export function recipeAccent(title: string): string {
+  return recipeArtVariant(title).row
+}
+
 /** Leading letter, skipping any non-alphabetic prefix so `"'Nduja Pasta"`
  * and `"5-Spice Chicken"` still land on a letter rather than punctuation
  * or a digit. Falls back to the raw first character when a title has no
