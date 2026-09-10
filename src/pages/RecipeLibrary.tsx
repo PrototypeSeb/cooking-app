@@ -22,10 +22,9 @@ import {
   IconPlus,
   IconRows,
   IconSearch,
-  IconSort,
 } from '../components/BlendIcons'
 import { RecipeCard, RecipeListRow } from '../components/RecipeCard'
-import { FilterSheet } from '../components/FilterSheet'
+import { RecipeControlsMenu, countActiveControls } from '../components/RecipeControlsMenu'
 import { SkeletonCard, SkeletonRow } from '../components/Skeleton'
 import { Toast, useToast } from '../components/Toast'
 
@@ -34,19 +33,6 @@ const SORT_LABELS: Record<SortOption, string> = {
   leastCooked: 'Least recently cooked',
   mostCooked: 'Most cooked',
   az: 'A–Z',
-}
-
-function countActiveFilters(f: RecipeFilters): number {
-  let n = 0
-  if (f.mealType) n++
-  if (f.cuisine) n++
-  if (f.maxCookTime !== null) n++
-  if (f.attributes.length > 0) n++
-  if (f.equipment.length > 0) n++
-  if (f.hasPhotoOnly) n++
-  if (f.showComponents) n++
-  if (f.origin) n++
-  return n
 }
 
 // This page unmounts on every non-Recipes tab (App.tsx only keeps it
@@ -224,7 +210,7 @@ export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }
   const [viewMode, setViewMode] = useState<ViewMode>(loadStoredViewMode)
   const [groupBy, setGroupBy] = useState<GroupMode | null>(loadStoredGroup)
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({})
-  const [sheetOpen, setSheetOpen] = useState(false)
+  const [menuOpen, setMenuOpen] = useState(false)
   const { message, flash } = useToast()
 
   function loadRecipes() {
@@ -306,7 +292,10 @@ export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }
 
   const headerRef = useRef<HTMLDivElement>(null)
   const { hidden: headerHidden } = useHideOnScroll(headerRef)
-  const activeFilters = countActiveFilters(filters)
+  // Counts sort and grouping alongside filters: collapsing three visible
+  // controls into one button would otherwise hide state. `query` stays
+  // uncounted — the search box is right next to the badge.
+  const activeControls = countActiveControls(filters, sortBy, groupBy !== null)
 
   /** Groups are derived from the ALREADY filtered-and-sorted results, so
    * grouping never reorders within a bucket and never resurrects a recipe
@@ -427,96 +416,21 @@ export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }
             />
           </div>
 
-          {/* Icon-only (design-critique follow-up, 2026-08-17): the view
-              toggle that landed an hour before this shrank the search input
-              to near-nothing, so "Filters" text goes away and the funnel
-              glyph takes its place. The count badge is the only on-screen
-              signal that filters are active now that the word "Filters" is
-              gone, so it survives unchanged. Fixed 46x46 box so the
-              icon-only target clears the 44px tap-target floor. */}
-          <button
-            type="button"
-            onClick={() => setSheetOpen(true)}
-            aria-label={activeFilters > 0 ? `Filters — ${activeFilters} active` : 'Filters'}
-            className={`relative flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-full bg-neutral-0 text-neutral-700 shadow-sm shadow-neutral-900/8 hover:bg-neutral-50 ${FOCUS_RING}`}
-          >
-            <IconFilter size={18} />
-            {activeFilters > 0 && (
-              <span className="absolute -top-0.5 -right-0.5 flex h-[18px] w-[18px] items-center justify-center rounded-full bg-accent-700 text-[10px] font-extrabold text-white">
-                {activeFilters}
-              </span>
-            )}
-          </button>
 
-          {/* Icon-only sort control, same follow-up. The old bug (comment
-              this replaces): a bare `shrink-0` <select> never yields width
-              to its flex siblings — native selects size to their content's
-              intrinsic width, and "Least recently cooked" was wide enough
-              to squeeze the search input to one visible character. That bug
-              can't come back here even though the <select> itself is still
-              a real, fully-functional native control (kept per spec so iOS
-              gets the OS picker, not a hand-rolled menu) — it's absolutely
-              positioned with `inset-0` inside a fixed 46x46 wrapper, so its
-              box comes from the wrapper, never from its own option text.
-              The select sits on top (for hit-testing/the native picker) but
-              is `opacity-0`; the glyph + indicator dot painted underneath
-              show through since there's nothing opaque above them.
-              aria-label carries the live sort value since it's no longer
-              visible ON the control — though Blend does now print it as a
-              line below the row, which is what the dot used to stand in for. */}
-          <div className="relative h-[46px] w-[46px] shrink-0">
-            <div
-              aria-hidden="true"
-              className="pointer-events-none flex h-[46px] w-[46px] items-center justify-center rounded-full bg-neutral-0 text-neutral-700 shadow-sm shadow-neutral-900/8"
-            >
-              <IconSort size={18} />
-            </div>
-            {sortBy !== 'recent' && (
-              <span aria-hidden="true" className="pointer-events-none absolute top-0 right-0 h-[11px] w-[11px] rounded-full bg-accent-700" />
-            )}
-            <select
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as SortOption)}
-              aria-label={`Sort: ${SORT_LABELS[sortBy]}`}
-              className="absolute inset-0 h-[46px] w-[46px] cursor-pointer opacity-0"
-            >
-              {(Object.keys(SORT_LABELS) as SortOption[]).map((opt) => (
-                <option key={opt} value={opt}>
-                  {SORT_LABELS[opt]}
-                </option>
-              ))}
-            </select>
-          </div>
+          {/* Count disc, view toggle, and one controls button — the whole
+              header narrowing surface in a single row.
 
-          {/* Icon-only so it doesn't compete for width with the search
-              input on this already-tight row — the label lives in
-              `aria-label`. One button that flips between the two icons
-              (rather than a two-button segmented control) to keep the
-              footprint as small as the Filters button next to it. */}
-          <button
-            type="button"
-            onClick={() => setViewMode(viewMode === 'grid' ? 'list' : 'grid')}
-            aria-label={viewMode === 'grid' ? 'Switch to list view' : 'Switch to grid view'}
-            className={`flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-full bg-neutral-0 text-neutral-700 shadow-sm shadow-neutral-900/8 hover:bg-neutral-50 ${FOCUS_RING}`}
-          >
-            {viewMode === 'grid' ? <IconRows size={18} /> : <IconGrid size={18} />}
-          </button>
-        </div>
-
-        {/* A live "shown" count + grouping chips.
-            The count replaces the old "232 dishes you two actually cook"
-            subtitle, which stated a constant while the thing a user
-            actually wants to know — how much survived the filters they
-            just set — was nowhere on screen. It sits in a sage disc rather
-            than a text line because it changes as you type and needs to be
-            findable in peripheral vision. It leads the row, ahead of the
-            chips that change it, because it's the answer to "how much
-            survived" — that reads before the controls you'd tweak next,
-            not after them. */}
-        <div className="flex items-center gap-2">
+              This used to be two rows: filter / sort / view here, and a
+              count disc plus three group-by chips underneath. On a real
+              phone that wrapped onto a third line and ate the space above
+              the list, which is what Sebastian reported. Sort, grouping and
+              filters all moved into `RecipeControlsMenu`; the count disc
+              stayed visible because it is an answer, not a control — "how
+              much survived what I just typed" is the one thing worth
+              reading at a glance, and it changes as you type. */}
           <span
             aria-label={`${results.length} recipes shown`}
-            className="flex h-[42px] w-[42px] shrink-0 flex-col items-center justify-center rounded-full bg-sage-700 text-white"
+            className="flex h-[46px] w-[46px] shrink-0 flex-col items-center justify-center rounded-full bg-sage-700 text-white"
           >
             <span aria-hidden className="font-display text-[15px] leading-none font-semibold">
               {results.length}
@@ -525,35 +439,33 @@ export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }
               SHOWN
             </span>
           </span>
-          {/* Icon-only chips, not labeled ones — "Cuisine" / "Meal Type" /
-              "Cook Time" wrapped onto two rows on a real phone, eating
-              vertical space above the list. The three questions are
-              recognizable as a flag / fork-and-knife / clock at a glance,
-              and each keeps its name in `aria-label` for anyone who can't
-              see the glyph. */}
-          <div className="flex min-w-0 flex-1 items-center gap-1.5">
-            {GROUP_MODES.map((m) => {
-              const Icon = m.icon
-              return (
-                <button
-                  key={m.key}
-                  type="button"
-                  aria-pressed={groupBy === m.key}
-                  aria-label={`Group by ${m.label}`}
-                  // Tapping the active chip ungroups — the chips are a
-                  // three-way choice plus off, not a mandatory mode.
-                  onClick={() => setGroupBy(groupBy === m.key ? null : m.key)}
-                  className={`inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full ${
-                    groupBy === m.key
-                      ? 'bg-sage-700 text-white hover:bg-sage-800'
-                      : 'bg-neutral-0 text-neutral-700 shadow-sm shadow-neutral-900/8 hover:bg-neutral-50'
-                  } ${FOCUS_RING}`}
-                >
-                  <Icon size={18} />
-                </button>
-              )
-            })}
-          </div>
+
+          {/* The view toggle stays out of the menu: it is a view, not a
+              setting, and it is one tap that changes what you are looking
+              at immediately. Burying it behind a dialog would cost two taps
+              for something people flip constantly. */}
+          <button
+            type="button"
+            onClick={() => setViewMode(viewMode === 'grid' ? 'list' : 'grid')}
+            aria-label={viewMode === 'grid' ? 'Switch to list view' : 'Switch to grid view'}
+            className={`flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-full bg-neutral-0 text-neutral-700 shadow-sm shadow-neutral-900/8 hover:bg-neutral-50 ${FOCUS_RING}`}
+          >
+            {viewMode === 'grid' ? <IconRows size={18} /> : <IconGrid size={18} />}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setMenuOpen(true)}
+            aria-label={activeControls > 0 ? `Sort, group and filter — ${activeControls} active` : 'Sort, group and filter'}
+            className={`relative flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-full bg-neutral-0 text-neutral-700 shadow-sm shadow-neutral-900/8 hover:bg-neutral-50 ${FOCUS_RING}`}
+          >
+            <IconFilter size={18} />
+            {activeControls > 0 && (
+              <span className="absolute -top-0.5 -right-0.5 flex h-[18px] w-[18px] items-center justify-center rounded-full bg-accent-700 text-[10px] font-extrabold text-white">
+                {activeControls}
+              </span>
+            )}
+          </button>
         </div>
       </div>
 
@@ -644,12 +556,22 @@ export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }
           )
         })}
 
-      <FilterSheet
-        open={sheetOpen}
-        onClose={() => setSheetOpen(false)}
+      <RecipeControlsMenu
+        open={menuOpen}
+        onClose={() => setMenuOpen(false)}
         filters={filters}
-        onChange={setFilters}
-        onReset={() => setFilters(DEFAULT_FILTERS)}
+        onFiltersChange={setFilters}
+        sortBy={sortBy}
+        onSortChange={setSortBy}
+        sortLabels={SORT_LABELS}
+        groupBy={groupBy}
+        onGroupChange={setGroupBy}
+        groupModes={GROUP_MODES}
+        onReset={() => {
+          setFilters(DEFAULT_FILTERS)
+          setSortBy('recent')
+          setGroupBy(null)
+        }}
         resultCount={results.length}
         {...filterOptions}
       />
