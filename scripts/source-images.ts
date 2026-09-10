@@ -96,18 +96,6 @@ function sqlLiteral(value: string | number | null): string {
   return `'${value.replace(/'/g, "''")}'`
 }
 
-async function mapWithConcurrency<T, R>(items: T[], limit: number, worker: (item: T) => Promise<R>): Promise<R[]> {
-  const results: R[] = new Array(items.length)
-  let next = 0
-  async function runNext(): Promise<void> {
-    const i = next++
-    if (i >= items.length) return
-    results[i] = await worker(items[i])
-    await runNext()
-  }
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, runNext))
-  return results
-}
 
 // ── pure helpers (tested in source-images.test.ts) ─────────────────────
 
