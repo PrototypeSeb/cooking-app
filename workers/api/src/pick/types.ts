@@ -10,7 +10,7 @@
  */
 import type { RuleIngredient } from '../grocery/rules'
 
-export type Slot = 'breakfast' | 'lunch' | 'dinner' | 'batch_prep'
+export type Slot = 'breakfast' | 'lunch' | 'dinner' | 'batch_prep' | 'snack'
 
 export type EffortTier = 'low' | 'medium' | 'project'
 
@@ -42,6 +42,21 @@ export interface PickInputs {
   dinners: number
   lunches: number
   batchPrep: number
+  /**
+   * Session 9's two new buckets.
+   *
+   * `breakfasts` departs from §6.4.1, which said breakfasts are never asked
+   * about because the household runs a standing rotation. The rotation is
+   * still auto-filled and still shown first — but §6.4.1's own worry was
+   * that a rotation nobody revisits calcifies, and one nudge a week was a
+   * thin answer to that. Suggestions now sit under the rotation. Default 0,
+   * so nothing changes for a caller that doesn't ask.
+   *
+   * `snacks` fills the Snacks & Extras section, which is also the first
+   * slot Side and Dessert recipes can ever be proposed for.
+   */
+  breakfasts: number
+  snacks: number
   /** Multi-select chips. Empty = no cuisine preference at all, NOT "exclude everything". */
   cuisines: string[]
   /** §6.4 input 3 — a composition target for the shortlist, not a per-recipe preference. */
@@ -62,6 +77,8 @@ export const DEFAULT_INPUTS: PickInputs = {
   dinners: 4,
   lunches: 2,
   batchPrep: 1,
+  breakfasts: 0,
+  snacks: 0,
   cuisines: [],
   effortMix: null,
   useUp: [],

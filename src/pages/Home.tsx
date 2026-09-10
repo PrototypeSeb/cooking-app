@@ -67,6 +67,7 @@ const SLOT_LABELS: Record<Slot, string> = {
   breakfast: 'Breakfast',
   lunch: 'Lunch',
   dinner: 'Dinner',
+  snack: 'Snack',
   batch_prep: 'Batch prep',
 }
 

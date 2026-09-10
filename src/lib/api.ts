@@ -281,7 +281,7 @@ export function imageUrl(heroImageKey: string, variant: 'thumb' | 'card' | 'full
 
 // ── Phase 2A: plan, grocery list, ops ──────────────────────────────────
 
-export type Slot = 'breakfast' | 'lunch' | 'dinner' | 'batch_prep'
+export type Slot = 'breakfast' | 'lunch' | 'dinner' | 'batch_prep' | 'snack'
 export type EntryStatus = 'planned' | 'cooked' | 'skipped'
 
 export interface PlanEntry {
@@ -554,6 +554,11 @@ export interface IngredientDetail {
   isSpecialtyStore: boolean
   groceryLocation: string[]
   usageFrequency: string | null
+  // Session 9: the ingredient editor writes these three, so the detail read
+  // has to return them or an edit round-trip would silently blank them.
+  sourcingType: string | null
+  preferredBrand: string | null
+  aliases: string[]
   cookingRoles: string[]
   containsAllergens: string[]
   pantry: { status: PantryStatus | null; lastPurchasedAt: string | null }
@@ -686,9 +691,113 @@ export type OpType =
   | 'ingredient.set_never_purchase'
   | 'ingredient.update'
   | 'ingredient.merge'
+  // Session 9 (three weeks of daily use). The app could read its data
+  // beautifully and barely author it — these five close that gap.
+  //
+  // `component.set_stock` exists because `pantry.set_status` structurally
+  // cannot serve the Fridge & Freezer strip: that strip lists component
+  // *recipes*, whose stock lives in `component_stock.in_stock` keyed by
+  // recipe_id, while pantry.set_status keys on `pantry_state.ingredient_id`.
+  // Until now the only writer of component_stock was `plan.set_status` with
+  // status 'cooked', so a component could be made but never marked used up.
+  | 'component.set_stock'
+  // `ingredient.create` is the first standalone way to add an ingredient.
+  // Before this the only INSERT INTO ingredients in the app was a side
+  // effect of recipe.create / recipe.replace_ingredients — and that one
+  // does not write a `pantry_state` row, so anything it created was
+  // invisible to the Pantry screen forever (getPantry inner-joins the two).
+  // Every one of these ops writes both rows. Do not add a sixth that
+  // doesn't.
+  | 'ingredient.create'
+  // The cleanup queue could only ever point junk text at an ingredient that
+  // already existed. These two handle the rest of the backlog: text naming
+  // something genuinely new, and text naming *two* things at once ("White
+  // vinegar and Thai chile flakes").
+  | 'ingredient.create_from_text'
+  | 'ingredient.split_text'
 
 export async function submitOp(type: OpType, payload: Record<string, unknown>): Promise<boolean> {
   return enqueueOp(type, payload)
+}
+
+// ── Session 9 op payloads ───────────────────────────────────────────────
+//
+// `submitOp` takes `Record<string, unknown>`, so nothing forces a caller to
+// match the server's expectations. These interfaces are the contract in
+// one place, written down before the screens that send them, because four
+// of the five ops below are sent from a screen and read by a handler that
+// were built in parallel. Use them as the argument type at the call site
+// (`submitOp('ingredient.create', payload satisfies IngredientCreatePayload)`)
+// rather than trusting the object literal.
+
+/**
+ * Fridge & Freezer. `inStock: false` clears `made_at`/`expires_at`;
+ * `inStock: true` stamps them from the component recipe's `keeps_days`,
+ * which is why the server derives the dates rather than taking them here.
+ */
+export interface ComponentSetStockPayload {
+  recipeId: number
+  inStock: boolean
+}
+
+/**
+ * The writable half of an ingredient. Shared by `ingredient.create` and the
+ * widened `ingredient.update` — every field optional on update (absent means
+ * "leave it alone", which is why they are optional rather than nullable),
+ * `name` required on create.
+ *
+ * `defaultStore` must be one of the six schema-enum values or null; the
+ * server re-validates rather than trusting the client.
+ */
+export interface IngredientFields {
+  name?: string
+  ingredientType?: string | null
+  defaultStore?: string | null
+  groceryLocation?: string[]
+  aliases?: string[]
+  preferredBrand?: string | null
+  usageFrequency?: string | null
+  sourcingType?: string | null
+  defaultUnit?: string | null
+  containsAllergens?: string[]
+}
+
+export interface IngredientCreatePayload extends IngredientFields {
+  name: string
+  /** Initial pantry status for the row this op also creates. */
+  status?: PantryStatus
+}
+
+export interface IngredientUpdatePayload extends IngredientFields {
+  ingredientId: number
+}
+
+/**
+ * Cleanup queue: this junk text names an ingredient that does not exist
+ * yet. Creates it (ingredients + pantry_state), repoints every
+ * `recipe_ingredients` row carrying the text, and records a rule so the
+ * text never comes back through the queue.
+ */
+export interface IngredientCreateFromTextPayload extends IngredientFields {
+  normalizedText: string
+  sampleText: string
+  name: string
+}
+
+/**
+ * Cleanup queue: this junk text names two or more ingredients. Each target
+ * is either an existing id or a new ingredient to create. The first target
+ * takes over the original `recipe_ingredients` row; every other target gets
+ * a sibling row on the same recipe, carrying the same amount/unit — a split
+ * cannot invent quantities, so it copies rather than divides, and the
+ * result is honest about being unquantified where the original was.
+ */
+export type SplitTarget = { ingredientId: number } | ({ name: string } & IngredientFields)
+
+export interface IngredientSplitTextPayload {
+  normalizedText: string
+  sampleText: string
+  targets: SplitTarget[]
 }
 
 // ── Phase 3: guided pick (§6.4) and pantry (§6.6) ───────────────────────
@@ -702,7 +811,18 @@ export async function submitOp(type: OpType, payload: Record<string, unknown>): 
 // WRITES still queue offline like everything else (see queue.ts).
 
 export type EffortTier = 'low' | 'medium' | 'project'
-export type PickSlot = 'dinner' | 'lunch' | 'batch_prep'
+
+/**
+ * Every slot the recommender can fill. Session 9 added `breakfast` and
+ * `snack`, so this is now the full `Slot` union rather than a subset of it.
+ *
+ * `breakfast` is a deliberate departure from §6.4.1's "breakfasts are not
+ * asked about". The standing rotation is still auto-filled and still shown
+ * — but a rotation that is never topped up is exactly the calcification
+ * §6.4.1 worried about, and the planner now offers suggestions underneath
+ * it instead of only the single weekly nudge.
+ */
+export type PickSlot = Slot
 
 export interface PickCard {
   slot: PickSlot
@@ -740,6 +860,10 @@ export interface PickRequest {
   dinners?: number
   lunches?: number
   batchPrep?: number
+  /** Suggestions *underneath* the standing rotation, not instead of it. */
+  breakfasts?: number
+  /** Snack-, dessert- and side-shaped recipes for the Snacks & Extras section. */
+  snacks?: number
   cuisines?: string[]
   effortMix?: { low: number; project: number } | null
   useUp?: number[]
@@ -768,6 +892,31 @@ export async function fetchPickOptions(): Promise<PickOptions> {
   return res.json()
 }
 
+/**
+ * A snack you buy rather than cook — an `ingredients` row with
+ * `ingredient_type = 'Snack'`.
+ *
+ * The planner's Snacks & Extras section offers these alongside snack
+ * recipes, and the two do different things when tapped: a recipe becomes a
+ * `plan.add_entry`, a pantry snack becomes a `grocery.add_manual`. A bag of
+ * chips is a shopping-list item, not a meal that gets cooked — planning it
+ * into a slot would make Home's pool read like the household is sitting
+ * down to a dinner of Takis.
+ */
+export interface SnackIngredient {
+  ingredientId: number
+  name: string
+  preferredBrand: string | null
+  defaultStore: string | null
+  status: PantryStatus | null
+}
+
+export async function fetchSnackIngredients(): Promise<SnackIngredient[]> {
+  const res = await apiFetch('/api/ingredients/snacks', undefined, SLOW_READ_TIMEOUT_MS)
+  if (!res.ok) throw new Error('Failed to load snacks')
+  return res.json()
+}
+
 export async function requestPick(request: PickRequest): Promise<PickResult> {
   const res = await apiFetch(
     '/api/pick',
@@ -788,6 +937,7 @@ export interface PantryItem {
   sourcingType: string | null
   usageFrequency: string | null
   defaultStore: string | null
+  preferredBrand: string | null
   probablyOut: boolean
 }
 

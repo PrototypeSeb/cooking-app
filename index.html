@@ -38,7 +38,16 @@
     <link rel="preload" as="font" type="font/woff2" href="/fonts/author-600.woff2" crossorigin />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <!--
+      Both spellings, deliberately. `apple-mobile-web-app-capable` is the
+      deprecated tag iOS has honored since 2011; `mobile-web-app-capable` is
+      the standardized name recent iOS prefers. Keeping only the Apple-
+      prefixed one leaves standalone mode resting on a deprecated signal
+      plus the manifest — and the manifest is a network fetch, so it is the
+      link in the chain most likely to be missing at install time.
+    -->
     <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <title>Cooking App</title>
   </head>

@@ -33,7 +33,16 @@ export default defineConfig({
         // images ever enter the cache, and only for planned recipes, via
         // src/lib/offline/images.ts at runtime. Nothing under /images/ or
         // /api/ belongs in the build-time precache manifest.
-        globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
+        //
+        // `json` is here for exactly one file: `manifest.json`. Without it
+        // the web app manifest is the only asset in the app with no cached
+        // fallback, and `not_found_handling: "single-page-application"`
+        // (wrangler.jsonc) makes its failure mode invisible — a miss returns
+        // index.html with a **200 and `text/html`**, which Safari silently
+        // discards as an unparseable manifest rather than reporting a 404.
+        // A manifest that fails to parse is a PWA that falls out of
+        // standalone mode, which is exactly the regression this fixes.
+        globPatterns: ['**/*.{js,css,html,svg,png,woff2,json}'],
       },
       devOptions: {
         // Lets the Browser-pane verification pass exercise the real SW

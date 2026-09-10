@@ -2,11 +2,14 @@
   "name": "Cooking App",
   "short_name": "Cooking",
   "description": "Household meal planning, guided recipe pick, and offline-capable grocery lists.",
-  "start_url": "/",
-  "scope": "/",
+
+  "id": "https://cooking.sebastianmoronta.com/",
+  "start_url": "https://cooking.sebastianmoronta.com/",
+  "scope": "https://cooking.sebastianmoronta.com/",
+
   "display": "standalone",
-  "background_color": "#1a1a1a",
-  "theme_color": "#1a1a1a",
+  "background_color": "#f3f2f2",
+  "theme_color": "#f3f2f2",
   "orientation": "portrait-primary",
   "icons": [
     {

@@ -59,8 +59,8 @@ import { Link, navigate } from '../router'
  * whole library, which §8.4 explicitly excludes from the offline cache.
  */
 
-const SLOT_LABELS: Record<PickSlot, string> = { dinner: 'Dinners', lunch: 'Lunches', batch_prep: 'Batch prep' }
-const SLOT_CHIP_LABELS: Record<PickSlot, string> = { dinner: 'Dinner', lunch: 'Lunch', batch_prep: 'Batch prep' }
+const SLOT_LABELS: Record<PickSlot, string> = { dinner: 'Dinners', lunch: 'Lunches', breakfast: 'Breakfasts', snack: 'Snacks & Extras', batch_prep: 'Batch prep' }
+const SLOT_CHIP_LABELS: Record<PickSlot, string> = { dinner: 'Dinner', lunch: 'Lunch', breakfast: 'Breakfast', snack: 'Snack', batch_prep: 'Batch prep' }
 const PICK_SLOTS: PickSlot[] = ['dinner', 'lunch', 'batch_prep']
 
 const REASON_LABELS: Record<string, string> = {
@@ -411,7 +411,7 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
       if (selected.length === 0) return { dinners: 4, lunches: 2, batchPrep: 1 }
       const per = Math.floor(BOARD_SIZE / selected.length)
       const remainder = BOARD_SIZE % selected.length
-      const counts: Record<PickSlot, number> = { dinner: 0, lunch: 0, batch_prep: 0 }
+      const counts: Record<PickSlot, number> = { dinner: 0, lunch: 0, breakfast: 0, snack: 0, batch_prep: 0 }
       selected.forEach((slot, i) => {
         counts[slot] = per + (i < remainder ? 1 : 0)
       })

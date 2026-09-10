@@ -15,6 +15,7 @@ function item(overrides: Partial<PantryItem> = {}): PantryItem {
     sourcingType: null,
     usageFrequency: null,
     defaultStore: null,
+    preferredBrand: null,
     probablyOut: false,
     ...overrides,
   }

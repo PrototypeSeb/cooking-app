@@ -42,11 +42,12 @@ import { Toast, useToast } from '../components/Toast'
  * is the moment you want it, and that moment happens on this screen.
  */
 
-const SLOT_ORDER: Slot[] = ['dinner', 'lunch', 'breakfast', 'batch_prep']
+const SLOT_ORDER: Slot[] = ['dinner', 'lunch', 'breakfast', 'snack', 'batch_prep']
 const SLOT_SECTION_LABELS: Record<Slot, string> = {
   dinner: 'Dinners',
   lunch: 'Lunches',
   breakfast: 'Breakfasts',
+  snack: 'Snacks & Extras',
   batch_prep: 'Batch prep',
 }
 
