@@ -77,12 +77,24 @@ describe('buildRecipeCreateStatements — the slug-subquery design', () => {
     )
     const kinds = statements.map((s) => {
       if (s.sql.startsWith('INSERT INTO ingredients')) return 'ingredient'
+      if (s.sql.startsWith('INSERT INTO pantry_state')) return 'pantry_state'
       if (s.sql.startsWith('INSERT INTO recipes')) return 'recipe'
       if (s.sql.startsWith('INSERT INTO recipe_ingredients')) return 'recipe_ingredient'
       if (s.sql.startsWith('INSERT INTO recipe_steps')) return 'recipe_step'
       return 'other'
     })
-    expect(kinds).toEqual(['ingredient', 'recipe', 'recipe_ingredient', 'recipe_step'])
+    // pantry_state right after its ingredient — see this file's header on
+    // why a new ingredient needs a pantry_state row too.
+    expect(kinds).toEqual(['ingredient', 'pantry_state', 'recipe', 'recipe_ingredient', 'recipe_step'])
+  })
+
+  it('also inserts a pantry_state row for every newIngredient, resolved via the same name subquery', () => {
+    const { db, statements } = fakeDb()
+    buildRecipeCreateStatements(db, basePayload({ newIngredients: [{ name: 'Gochujang' }] }))
+    const pantryInsert = statements.find((s) => s.sql.startsWith('INSERT INTO pantry_state'))!
+    expect(pantryInsert.sql).toContain('(SELECT id FROM ingredients WHERE name = ?)')
+    expect(pantryInsert.sql).toContain('ON CONFLICT(ingredient_id) DO NOTHING')
+    expect(pantryInsert.params).toEqual(['Gochujang'])
   })
 
   it('emits ON CONFLICT DO NOTHING for new ingredients so a replayed op or a name someone else added does not fail the batch', () => {
@@ -396,6 +408,15 @@ describe('buildRecipeReplaceIngredientsStatements', () => {
     const deleteIndex = statements.findIndex((s) => s.sql.startsWith('DELETE FROM recipe_ingredients'))
     expect(newIngIndex).toBeGreaterThanOrEqual(0)
     expect(newIngIndex).toBeLessThan(deleteIndex)
+  })
+
+  it('also inserts a pantry_state row for every newIngredient here too', () => {
+    const { db, statements } = fakeDb()
+    buildRecipeReplaceIngredientsStatements(db, payload({ newIngredients: [{ name: 'Gochujang' }] }))
+    const pantryInsert = statements.find((s) => s.sql.startsWith('INSERT INTO pantry_state'))!
+    expect(pantryInsert).toBeDefined()
+    expect(pantryInsert.sql).toContain('(SELECT id FROM ingredients WHERE name = ?)')
+    expect(pantryInsert.params).toEqual(['Gochujang'])
   })
 
   it('rejects a line with no link and no text, naming which line — same guarantee as recipe.create', () => {

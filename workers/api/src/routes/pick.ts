@@ -225,6 +225,10 @@ export async function postPick(db: D1Database, body: PickRequestBody, now = new 
     dinners: clamp(body.dinners ?? DEFAULT_INPUTS.dinners, 0, 14),
     lunches: clamp(body.lunches ?? DEFAULT_INPUTS.lunches, 0, 14),
     batchPrep: clamp(body.batchPrep ?? DEFAULT_INPUTS.batchPrep, 0, 7),
+    // Session 9: breakfast SUGGESTIONS and snacks, both new wizard inputs —
+    // same clamp-rather-than-reject reasoning as the three above.
+    breakfasts: clamp(body.breakfasts ?? DEFAULT_INPUTS.breakfasts, 0, 14),
+    snacks: clamp(body.snacks ?? DEFAULT_INPUTS.snacks, 0, 14),
     // Explicit rather than left to the spread above: a body that carries
     // the key with an `undefined` value would otherwise overwrite the
     // default with `undefined`, and every downstream check is `!== null`.
@@ -239,14 +243,29 @@ export async function postPick(db: D1Database, body: PickRequestBody, now = new 
     inputs,
     alreadyPlanned: ctx.alreadyPlanned,
     locked: body.locked ?? [],
-    exclude: body.exclude ?? [],
+    // Session 9: the standing breakfast rotation (below) is excluded from
+    // the general shortlist too, so a breakfast SUGGESTION card never shows
+    // the same dish the rotation strip already shows — "the section never
+    // shows the same dish twice." Safe to fold into the one shared
+    // `exclude` list rather than scoping it to the breakfast slot alone:
+    // a rotation entry's mealType is always 'Breakfast', which
+    // `pick/constraints.ts`'s SLOT_MEAL_TYPES already makes ineligible for
+    // every other slot, so this can never accidentally exclude a dinner/
+    // lunch/batch_prep/snack candidate.
+    exclude: [...(body.exclude ?? []), ...ctx.rotation.map((r) => r.recipeId)],
     seed,
     now,
     surprise: body.surprise === true,
   })
 
-  // §6.4.1: breakfasts are never asked about — they auto-fill from the
-  // standing rotation alongside whatever the wizard was asked for.
+  // §6.4.1: the standing rotation auto-fills regardless of what the wizard
+  // asked for — `breakfasts` in the response below is this array, NOT the
+  // shortlist's breakfast-slot cards. Session 9 added breakfast
+  // SUGGESTIONS underneath it (`inputs.breakfasts`, via the shortlist
+  // above) without replacing this: the rotation is "no questions asked",
+  // the suggestions are the wizard's answer to §6.4.1's own worry that a
+  // rotation nobody revisits calcifies. Both are returned; see
+  // `PickResult`'s docblock in `src/lib/api.ts`.
   const breakfastIds = autoFillBreakfasts(ctx.rotation, ctx.rotation.length === 0 ? 0 : Math.min(ctx.rotation.length, 7))
   const byId = new Map(ctx.candidates.map((c) => [c.recipeId, c]))
   const breakfasts = breakfastIds
@@ -328,6 +347,6 @@ export async function getPickOptions(db: D1Database): Promise<Response> {
     cuisines: cuisines.results.map((c) => ({ name: c.cuisine, count: c.n })),
     equipment: [...equipmentCounts.entries()].sort((a, b) => b[1] - a[1]).map(([name, count]) => ({ name, count })),
     effortCounts,
-    slots: ['dinner', 'lunch', 'batch_prep'] satisfies Slot[],
+    slots: ['dinner', 'lunch', 'batch_prep', 'breakfast', 'snack'] satisfies Slot[],
   })
 }

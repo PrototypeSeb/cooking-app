@@ -45,8 +45,14 @@
  */
 import { normalizeForMatch } from '../shared/units'
 
-/** D1 caps bound parameters per statement; same chunk size as `routes/grocery.ts`'s `BATCH_CHUNK`. */
-const CHUNK_SIZE = 40
+/**
+ * D1 caps bound parameters per statement; same chunk size as
+ * `routes/grocery.ts`'s `BATCH_CHUNK`. Exported (with `chunk` below) so
+ * `ingredients/authoring.ts`'s `ingredient.create_from_text` / `ingredient.
+ * split_text` builders — which repoint `recipe_ingredients` rows the same
+ * way `buildLinkTextStatements` does — reuse this instead of a second copy.
+ */
+export const CHUNK_SIZE = 40
 
 /**
  * Auto-linking a sub-4-character alias is guesswork ("oil", "egg", "ice") —
@@ -58,7 +64,7 @@ const CHUNK_SIZE = 40
  */
 const MIN_CONFIDENT_ALIAS_LENGTH = 4
 
-function chunk<T>(items: T[], size: number): T[][] {
+export function chunk<T>(items: T[], size: number): T[][] {
   const out: T[][] = []
   for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size))
   return out
@@ -185,20 +191,36 @@ export async function buildLinkTextStatements(
 }
 
 interface TextRuleRow {
+  action: string
   ingredient_id: number | null
+  ingredient_ids: string
   sample_text: string
   linked_row_ids: string
 }
 
 /**
- * Reverses exactly what `buildLinkTextStatements` did: unlinks only the
- * `recipe_ingredients.id`s recorded in `linked_row_ids` — never a fresh text
- * match. That's the point of recording them in the first place (see this
- * file's header, and `import/create-recipe.ts`'s `resolveDisplayText`): a
- * row can carry both a real `ingredient_id` AND a `display_text` that
- * happens to equal this rule's text (a name-linked line writes
- * `display_text` too), and a text-keyed unlink would wrongly sever a link
- * that was never part of this rule at all.
+ * Reverses exactly what `buildLinkTextStatements` (action='link', including
+ * `ingredients/authoring.ts`'s `ingredient.create_from_text`, which writes
+ * the identical row shape) or `buildSplitTextStatements` (action='split',
+ * `ingredients/authoring.ts`) did — never a fresh text match. That's the
+ * point of recording `linked_row_ids` in the first place (see this file's
+ * header, and `import/create-recipe.ts`'s `resolveDisplayText`): a row can
+ * carry both a real `ingredient_id` AND a `display_text` that happens to
+ * equal this rule's text (a name-linked line writes `display_text` too),
+ * and a text-keyed unlink would wrongly sever a link that was never part of
+ * this rule at all.
+ *
+ * ## The 'split' branch
+ *
+ * A split's `linked_row_ids` is always `[...originals, ...siblings]`, and
+ * `buildSplitTextStatements` guarantees every original got EXACTLY
+ * `ingredient_ids.length - 1` siblings — so `linked_row_ids.length /
+ * ingredient_ids.length` recovers how many of the leading entries are
+ * originals (restore to `ingredient_id = NULL`) versus trailing siblings
+ * (rows the split itself created — delete them outright, not null them,
+ * or they'd survive as phantom zero-info rows). No extra column needed;
+ * see `buildSplitTextStatements`'s own header for why this arithmetic is
+ * exact rather than a heuristic.
  */
 export async function buildUnlinkTextStatements(
   db: D1Database,
@@ -206,13 +228,34 @@ export async function buildUnlinkTextStatements(
   clientTs: string,
 ): Promise<D1PreparedStatement[]> {
   const rule = await db
-    .prepare(`SELECT ingredient_id, sample_text, linked_row_ids FROM ingredient_text_rules WHERE normalized_text = ?;`)
+    .prepare(`SELECT action, ingredient_id, ingredient_ids, sample_text, linked_row_ids FROM ingredient_text_rules WHERE normalized_text = ?;`)
     .bind(payload.normalizedText)
     .first<TextRuleRow>()
   if (!rule) return []
 
   const statements: D1PreparedStatement[] = []
   const linkedRowIds = JSON.parse(rule.linked_row_ids) as number[]
+
+  if (rule.action === 'split') {
+    const targetIds = JSON.parse(rule.ingredient_ids) as number[]
+    const originalsCount = targetIds.length > 0 ? linkedRowIds.length / targetIds.length : linkedRowIds.length
+    const originals = linkedRowIds.slice(0, originalsCount)
+    const siblings = linkedRowIds.slice(originalsCount)
+
+    for (const idsChunk of chunk(originals, CHUNK_SIZE)) {
+      statements.push(
+        db
+          .prepare(`UPDATE recipe_ingredients SET ingredient_id = NULL WHERE id IN (${idsChunk.map(() => '?').join(', ')});`)
+          .bind(...idsChunk),
+      )
+    }
+    for (const idsChunk of chunk(siblings, CHUNK_SIZE)) {
+      statements.push(db.prepare(`DELETE FROM recipe_ingredients WHERE id IN (${idsChunk.map(() => '?').join(', ')});`).bind(...idsChunk))
+    }
+
+    statements.push(db.prepare(`DELETE FROM ingredient_text_rules WHERE normalized_text = ?;`).bind(payload.normalizedText))
+    return statements
+  }
 
   for (const idsChunk of chunk(linkedRowIds, CHUNK_SIZE)) {
     statements.push(

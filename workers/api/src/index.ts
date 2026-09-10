@@ -16,7 +16,7 @@ import { runNightlyBackup } from './backup'
 import { buildSessionCookie, isHttpsRequest, issueSessionToken, verifyPasscode, verifySessionCookie } from './auth'
 import { getImage } from './routes/images'
 import { getRecipeDetail, listRecipes } from './routes/recipes'
-import { getAllIngredients, getIngredientDetail, getPlan, searchIngredients } from './routes/plans'
+import { getAllIngredients, getIngredientDetail, getPlan, getSnackIngredients, searchIngredients } from './routes/plans'
 import { getUnmatchedIngredientText } from './routes/cleanup'
 import { getGroceryList, rebuildGroceryList } from './routes/grocery'
 import { getPickOptions, postPick } from './routes/pick'
@@ -148,6 +148,18 @@ export default {
 
       if (pathname === '/api/ingredients' && request.method === 'GET') {
         return searchIngredients(env.DB, url.searchParams.get('q') ?? '')
+      }
+
+      // Session 9's Snacks & Extras section. Registered here, before the
+      // numeric-only `/api/ingredients/:id` regex below, for the same
+      // reason `/api/ingredients/all` is — a non-numeric exact-string match
+      // checked early, even though the regex's `\d+` would never actually
+      // match the literal "snacks" either way. Belt and suspenders: the
+      // ordering convention this file uses for every `/api/ingredients/*`
+      // route should stay legible on its own, not rely on a reader noticing
+      // the regex happens to be safe here.
+      if (pathname === '/api/ingredients/snacks' && request.method === 'GET') {
+        return getSnackIngredients(env.DB)
       }
 
       // §6.9's ingredient detail popup. Registered AFTER the `/all` and bare

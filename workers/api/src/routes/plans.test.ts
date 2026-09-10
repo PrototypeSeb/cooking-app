@@ -7,11 +7,13 @@
  * (getRecipeDetail, getPick, getPantry have no direct unit tests either;
  * see docs/PROGRESS.md's "Verified live" sections). These tests cover what
  * IS provable without a real database: the response shape, the
- * hide-the-machinery contract (sourcing_type/manual_override never appear
- * — §6.6), 404s, and the empty-substitutes short-circuit.
+ * hide-the-machinery contract (`manual_override` never appears — §6.6;
+ * `sourcing_type` is a DIFFERENT case, deliberately exposed as of Session 9
+ * so the ingredient editor's round-trip doesn't silently blank it), 404s,
+ * and the empty-substitutes short-circuit.
  */
 import { describe, expect, it } from 'vitest'
-import { getIngredientDetail } from './plans'
+import { getIngredientDetail, getSnackIngredients } from './plans'
 
 interface FakeDbOptions {
   ingredientRow: Record<string, unknown> | null
@@ -49,14 +51,20 @@ const baseRow = {
   substitutes: '[]',
   pantry_status: 'in_stock',
   last_purchased_at: '2026-07-20T00:00:00.000Z',
-  // Phase 8 (migration 0008). Unlike sourcing_type/manual_override, this one
-  // is deliberately exposed — the ingredient popup owns its toggle. See
+  // Phase 8 (migration 0008). Unlike manual_override, this one is
+  // deliberately exposed — the ingredient popup owns its toggle. See
   // getIngredientDetail's docblock for why that distinction holds.
   never_purchase: 0,
+  // Session 9: the ingredient editor writes these three (ops.ts's widened
+  // ingredient.update), so this read has to return them too — see
+  // IngredientDetail's docblock in src/lib/api.ts.
+  sourcing_type: 'By Exception',
+  preferred_brand: null,
+  aliases: '["Root Ginger"]',
 }
 
 describe('getIngredientDetail', () => {
-  it('shapes the response with plain field names and never leaks sourcing_type or manual_override', async () => {
+  it('shapes the response with plain field names — sourcingType/preferredBrand/aliases included, manual_override never leaked', async () => {
     const db = fakeDb({ ingredientRow: baseRow })
 
     const res = await getIngredientDetail(db, '5')
@@ -71,6 +79,9 @@ describe('getIngredientDetail', () => {
       isSpecialtyStore: false,
       groceryLocation: ['Produce'],
       usageFrequency: 'Weekly',
+      sourcingType: 'By Exception',
+      preferredBrand: null,
+      aliases: ['Root Ginger'],
       cookingRoles: ['Wet Flavoring'],
       containsAllergens: [],
       neverPurchase: false,
@@ -78,7 +89,7 @@ describe('getIngredientDetail', () => {
       substitutes: [],
       usedIn: { count: 0, recipes: [] },
     })
-    expect(JSON.stringify(body)).not.toMatch(/sourcing_type|sourcingType|manual_override|manualOverride/)
+    expect(JSON.stringify(body)).not.toMatch(/manual_override|manualOverride/)
   })
 
   it('resolves substitute ids to names and pantry status', async () => {
@@ -156,5 +167,23 @@ describe('getIngredientDetail', () => {
     const res = await getIngredientDetail(db, 'all')
     expect(res.status).toBe(404)
     expect(queried).toBe(false)
+  })
+})
+
+describe('getSnackIngredients', () => {
+  it('shapes each row and passes through preferredBrand/defaultStore/status', async () => {
+    const rows = [
+      { id: 1, name: 'Takis', preferred_brand: 'Fuego', default_store: 'Food Lion', status: 'out_of_stock' },
+      { id: 2, name: 'Hummus', preferred_brand: null, default_store: null, status: null },
+    ]
+    const db = {
+      prepare: (_sql: string) => ({ all: async <T>() => ({ results: rows as unknown as T[] }) }),
+    } as unknown as D1Database
+
+    const body = (await (await getSnackIngredients(db)).json()) as unknown[]
+    expect(body).toEqual([
+      { ingredientId: 1, name: 'Takis', preferredBrand: 'Fuego', defaultStore: 'Food Lion', status: 'out_of_stock' },
+      { ingredientId: 2, name: 'Hummus', preferredBrand: null, defaultStore: null, status: null },
+    ])
   })
 })

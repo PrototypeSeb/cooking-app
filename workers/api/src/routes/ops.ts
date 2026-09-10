@@ -57,6 +57,20 @@ import {
   type NeverPurchaseTextPayload,
 } from '../ingredients/text-rules'
 import { buildIngredientMergeStatements, type IngredientMergePayload } from '../ingredients/merge'
+import {
+  buildCreateIngredientStatements,
+  buildCreateFromTextStatements,
+  buildSplitTextStatements,
+  assertValidStore,
+  assertValidUsageFrequency,
+  assertValidSourcingType,
+  assertValidAllergenTokens,
+  assertValidStringArray,
+  type IngredientCreatePayload,
+  type IngredientCreateFromTextPayload,
+  type IngredientSplitTextPayload,
+  type IngredientFieldsInput,
+} from '../ingredients/authoring'
 
 export interface OpRequest {
   opId: string
@@ -349,6 +363,83 @@ const pantryBulkSetStatus: Handler = async (db, payload, clientTs) => {
   ]
 }
 
+// ── component.* (Session 9 — Fridge & Freezer authoring) ───────────────
+
+/**
+ * §6.1's Fridge & Freezer strip lists component *recipes*, whose stock
+ * lives in `component_stock.in_stock` keyed by `recipe_id` — structurally
+ * different from `pantry_state`, which keys on `ingredient_id`.
+ * `pantry.set_status` cannot serve this strip at all. Until this op, the
+ * ONLY writer of `component_stock.in_stock` was `planSetStatus` above with
+ * `status: 'cooked'` — so a component could be MADE (via cooking a
+ * batch-prep entry) but never marked USED UP. This is the other half.
+ *
+ * ## Upsert, not UPDATE — component_stock rows are not guaranteed to exist
+ *
+ * `scripts/transform.ts` pre-seeds one `component_stock` row per component
+ * recipe at import time, which is why `planSetStatus` above can get away
+ * with a plain UPDATE. But `import/create-recipe.ts`'s `recipe.create` /
+ * `recipe.clone` never write a `component_stock` row even when the new
+ * recipe is flagged `is_component = 1` — verified by reading that file
+ * before writing this handler, per this task's own instruction to check
+ * rather than assume. A recipe authored or cloned in-app as a component
+ * would have NO row for this to UPDATE. `INSERT ... ON CONFLICT(recipe_id)
+ * DO UPDATE` covers both cases in one statement. Migration 0001's
+ * `trg_component_stock_require_component_insert` (BEFORE INSERT) is
+ * *believed* to still fire on the upsert path even when it resolves to the
+ * UPDATE branch — SQLite's own docs describe BEFORE INSERT/INSTEAD OF
+ * triggers as firing for every row an upsert processes regardless of
+ * whether it lands as an insert or a conflict-resolved update — but that
+ * has NOT been verified against D1's own SQLite build here, so it is not
+ * treated as the real guard. The explicit `is_component` check below is
+ * the actual enforcement: it runs first, in plain JS, and throws a readable
+ * error before the upsert SQL is even built, so correctness never depends
+ * on the trigger firing on this particular path. Same reasoning
+ * `ingredientUpdate`'s `defaultStore` check gives for `ALLOWED_STORES`.
+ *
+ * ## No LWW guard — deliberate, matching the existing writer
+ *
+ * `component_stock` has no `updated_at` column (unlike `pantry_state`,
+ * which gained one in migration 0004(a) specifically because its writes
+ * are reachable mid-offline-shopping-trip). The ONLY pre-existing writer,
+ * `planSetStatus` above, already writes it unguarded — there was never a
+ * guard here to preserve. Guarding on `made_at` was considered and
+ * rejected: `made_at` is DATA ("when this batch was made"), not a
+ * write-ordering column, and reusing it as one breaks the moment a
+ * component is marked out of stock — `made_at` goes to NULL on that
+ * transition, so a guard comparing against it couldn't even be expressed
+ * consistently across both directions. This follows `ingredients/merge.ts`'s
+ * precedent for the same class of decision: a table with no real
+ * "previous value" to guard against takes the op's arrival order as
+ * authoritative (last write wins), same as `rotation.reorder`.
+ */
+const componentSetStock: Handler = async (db, payload, clientTs) => {
+  const { recipeId, inStock } = payload as { recipeId: number; inStock: boolean }
+  if (!Number.isFinite(recipeId)) throw new Error('recipeId is required')
+
+  const recipe = await db
+    .prepare(`SELECT is_component, keeps_days FROM recipes WHERE id = ?;`)
+    .bind(recipeId)
+    .first<{ is_component: number; keeps_days: number | null }>()
+  if (!recipe) throw new Error(`Recipe ${recipeId} not found`)
+  if (recipe.is_component !== 1) throw new Error(`Recipe ${recipeId} is not a component — component.set_stock only applies to is_component recipes.`)
+
+  const madeAt = inStock ? clientTs : null
+
+  return [
+    db
+      .prepare(
+        `INSERT INTO component_stock (recipe_id, in_stock, made_at, expires_at)
+         VALUES (?, ?, ?, CASE WHEN ? = 1 AND ? IS NOT NULL THEN date(?, '+' || ? || ' days') ELSE NULL END)
+         ON CONFLICT(recipe_id) DO UPDATE SET
+           in_stock = excluded.in_stock,
+           made_at = excluded.made_at,
+           expires_at = excluded.expires_at;`,
+      )
+      .bind(recipeId, inStock ? 1 : 0, madeAt, inStock ? 1 : 0, recipe.keeps_days, clientTs, recipe.keeps_days),
+  ]
+}
+
 // ── breakfast.* / rotation.* (§6.4.1) ───────────────────────────────────
 
 /**
@@ -603,52 +694,114 @@ const ingredientSetNeverPurchase: Handler = async (db, payload, clientTs) => {
   ]
 }
 
-/** Exhaustive per migration 0001's `default_store` CHECK — see that constraint before touching this list. */
-const ALLOWED_STORES = ['Food Lion', 'GMart', 'Aldi', 'Compare Foods', "Sam's Club", 'Online'] as const
-
 /**
- * §6.9's ingredient detail popup, the store/aisle edit fields. Both are
- * plain preference edits — never gated on LWW conflict-worthiness beyond the
+ * §6.9's ingredient detail popup, widened in Session 9 from just
+ * `{defaultStore, groceryLocation}` to every field in `IngredientFields`
+ * (`src/lib/api.ts`) — the same set `ingredient.create` writes on creation.
+ * Plain preference edits, never gated on LWW conflict-worthiness beyond the
  * usual `updated_at` guard.
  *
- * `defaultStore` is validated here, against the schema's exact enumerated
- * set, rather than let a typo hit the column's CHECK constraint: the same
- * failure mode `import/create-recipe.ts`'s `resolveDisplayText` docblock
- * describes for `recipe_ingredients` — a CHECK violation rolls back the
- * WHOLE batch (this op's own sync_ops sentinel included) and surfaces as an
- * opaque SQL error instead of a message that names the bad field. Rejecting
- * it here turns that into a clear, catchable Error instead.
+ * ## Absent vs. explicit null — the two cases this SQL must tell apart
  *
- * `groceryLocation` is validated as an array of strings before being stored
- * as JSON text — the column only enforces `json_valid`, which a bare string
- * or a number would still satisfy while silently breaking every downstream
- * `JSON.parse(...) as string[]` reader (grocery/routing.ts's `resolveAisle`
- * among them).
+ * Every OTHER widened handler in this file (`recipe.update`,
+ * `buildRecipeUpdateStatements`) uses `COALESCE(?, column)`, which cannot
+ * distinguish "the payload omitted this key" from "the payload explicitly
+ * sent `null`" — both arrive at the bound parameter as SQL NULL, and
+ * `COALESCE(NULL, column)` always means "leave alone" either way. That is
+ * fine for `recipe.update` (nothing there needs to explicitly re-null a
+ * field), but this op's own spec requires the two cases be genuinely
+ * different: an absent key must leave the column untouched, an explicit
+ * `null` must clear it. So this handler does NOT use COALESCE — it builds
+ * the SET clause from only the keys `hasOwnProperty` finds actually present
+ * on the payload, omitting the column entirely when the key is absent
+ * (rather than binding NULL and relying on SQL to no-op it). See
+ * `ingredientUpdate.test.ts`-style cases in `ops.test.ts` for both
+ * directions asserted against the fake's actual table state.
+ *
+ * `aliases`/`groceryLocation`/`containsAllergens` are `NOT NULL DEFAULT
+ * '[]'` columns (migration 0001) — the client contract types them as plain
+ * `string[]`, never `string[] | null`, so "explicit null" isn't a real case
+ * for these three; `assertValidStringArray` rejects a present-but-non-array
+ * value (including a literal `null`) rather than silently coercing it,
+ * which is the same "fail loud on a bad field" reasoning `defaultStore`
+ * below already used before this widening.
+ *
+ * `defaultStore`/`usageFrequency`/`sourcingType` are validated against their
+ * schema CHECK enums here for the same reason the pre-widening version of
+ * this handler already gave: a CHECK violation rolls back the WHOLE batch
+ * (this op's own sync_ops sentinel included) and surfaces as an opaque SQL
+ * error instead of a message naming the bad field.
+ *
+ * A rename (`name`) onto an existing name hits `ingredients.name`'s UNIQUE
+ * constraint with no `ON CONFLICT` clause here — it throws, the whole batch
+ * (transactional) rolls back, and `applyOps` reports the op as unapplied
+ * with the SQL error message. Nothing is partially written.
  *
  * Not written here, and not missing: `is_specialty` is a GENERATED VIRTUAL
  * column (migration 0001) derived from `default_store` — `IN ('GMart',
  * 'Compare Foods')`. Editing the store alone automatically moves the
  * ingredient in and out of "specialty trip" grouping with no extra write.
- * Worth saying explicitly, because a diff that touches `default_store` but
- * never touches `is_specialty` looks like a missed update otherwise.
  */
+const INGREDIENT_UPDATABLE_FIELDS: Array<{ key: keyof IngredientFieldsInput; column: string; json?: boolean }> = [
+  { key: 'name', column: 'name' },
+  { key: 'ingredientType', column: 'ingredient_type' },
+  { key: 'defaultStore', column: 'default_store' },
+  { key: 'groceryLocation', column: 'grocery_location', json: true },
+  { key: 'aliases', column: 'aliases', json: true },
+  { key: 'preferredBrand', column: 'preferred_brand' },
+  { key: 'usageFrequency', column: 'usage_frequency' },
+  { key: 'sourcingType', column: 'sourcing_type' },
+  { key: 'defaultUnit', column: 'default_unit' },
+  { key: 'containsAllergens', column: 'contains_allergens', json: true },
+]
+
 const ingredientUpdate: Handler = async (db, payload, clientTs) => {
-  const { ingredientId, defaultStore = null, groceryLocation } = payload as {
-    ingredientId: number; defaultStore?: string | null; groceryLocation: unknown
+  const { ingredientId, ...fields } = payload as { ingredientId: number } & IngredientFieldsInput
+  if (!Number.isFinite(ingredientId)) throw new Error('ingredientId is required')
+
+  assertValidStore(fields.defaultStore)
+  assertValidUsageFrequency(fields.usageFrequency)
+  assertValidSourcingType(fields.sourcingType)
+  assertValidAllergenTokens(fields.containsAllergens)
+  assertValidStringArray(fields.groceryLocation, 'groceryLocation')
+  assertValidStringArray(fields.aliases, 'aliases')
+  assertValidStringArray(fields.containsAllergens, 'containsAllergens')
+  // `name` is `string` (never `string | null`) in the client contract, so a
+  // compliant caller never sends `name: null` — but the payload arrives as
+  // untyped `Record<string, unknown>`, so guard the type before `.trim()`
+  // rather than let a malformed value throw an opaque TypeError.
+  if (fields.name !== undefined && (typeof fields.name !== 'string' || fields.name.trim().length === 0)) {
+    throw new Error('name must be a non-blank string')
   }
 
-  if (defaultStore !== null && !ALLOWED_STORES.includes(defaultStore as (typeof ALLOWED_STORES)[number])) {
-    throw new Error(`Invalid defaultStore "${defaultStore}" — must be one of ${ALLOWED_STORES.join(', ')}, or null.`)
-  }
-  if (!Array.isArray(groceryLocation) || groceryLocation.some((loc) => typeof loc !== 'string')) {
-    throw new Error('groceryLocation must be an array of strings.')
-  }
+  const present = INGREDIENT_UPDATABLE_FIELDS.filter((f) => Object.prototype.hasOwnProperty.call(payload, f.key))
+  const setClauses = present.map((f) => `${f.column} = ?`)
+  const params = present.map((f) => {
+    const raw = (fields as Record<string, unknown>)[f.key]
+    return f.json ? JSON.stringify(raw ?? []) : (raw ?? null)
+  })
 
   return [
     db
-      .prepare(`UPDATE ingredients SET default_store = ?, grocery_location = ?, updated_at = ? WHERE id = ? AND updated_at <= ?;`)
-      .bind(defaultStore, JSON.stringify(groceryLocation), clientTs, ingredientId, clientTs),
+      .prepare(`UPDATE ingredients SET ${[...setClauses, 'updated_at = ?'].join(', ')} WHERE id = ? AND updated_at <= ?;`)
+      .bind(...params, clientTs, ingredientId, clientTs),
   ]
+}
+
+// ── ingredient.create / ingredient.create_from_text / ingredient.split_text
+// (Session 9 authoring — delegate to ingredients/authoring.ts, same
+// unwrap-and-hand-off shape as recipeCreate/recipeClone above.) ──────────
+
+const ingredientCreate: Handler = async (db, payload, clientTs) => {
+  return buildCreateIngredientStatements(db, payload as unknown as IngredientCreatePayload, clientTs)
+}
+
+const ingredientCreateFromText: Handler = async (db, payload, clientTs) => {
+  return buildCreateFromTextStatements(db, payload as unknown as IngredientCreateFromTextPayload, clientTs)
+}
+
+const ingredientSplitText: Handler = async (db, payload, clientTs) => {
+  return buildSplitTextStatements(db, payload as unknown as IngredientSplitTextPayload, clientTs)
 }
 
 // ── dispatch ────────────────────────────────────────────────────────────
@@ -683,6 +836,10 @@ const HANDLERS: Record<string, Handler> = {
   'ingredient.merge': ingredientMerge,
   'ingredient.set_never_purchase': ingredientSetNeverPurchase,
   'ingredient.update': ingredientUpdate,
+  'component.set_stock': componentSetStock,
+  'ingredient.create': ingredientCreate,
+  'ingredient.create_from_text': ingredientCreateFromText,
+  'ingredient.split_text': ingredientSplitText,
 }
 
 function isDuplicateOpError(err: unknown): boolean {

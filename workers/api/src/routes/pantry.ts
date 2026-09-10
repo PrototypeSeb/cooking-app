@@ -65,6 +65,11 @@ interface PantryRow {
   sourcing_type: string | null
   usage_frequency: string | null
   default_store: string | null
+  // Session 9: "when we add Lay's to the list we want to know to get the
+  // Barbecue" — surfaced here so it's reachable from the same popup as the
+  // other per-ingredient settings, matching `PantryItem`'s shape in
+  // src/lib/api.ts.
+  preferred_brand: string | null
 }
 
 const UNCATEGORIZED = 'Other'
@@ -85,7 +90,7 @@ export async function getPantry(db: D1Database, now = new Date()): Promise<Respo
         // below — that's correct, not a side effect to work around: a
         // hidden row must not be counted toward "12 out of stock" either.
         `SELECT p.ingredient_id, i.name, i.ingredient_type, p.status, p.last_purchased_at, p.last_audited_at,
-                p.manual_override, i.sourcing_type, i.usage_frequency, i.default_store
+                p.manual_override, i.sourcing_type, i.usage_frequency, i.default_store, i.preferred_brand
            FROM pantry_state p JOIN ingredients i ON i.id = p.ingredient_id
           WHERE i.never_purchase = 0
           ORDER BY i.ingredient_type, i.name;`,
@@ -148,6 +153,7 @@ export async function getPantry(db: D1Database, now = new Date()): Promise<Respo
         sourcingType: i.sourcing_type,
         usageFrequency: i.usage_frequency,
         defaultStore: i.default_store,
+        preferredBrand: i.preferred_brand,
         probablyOut: overdueIds.has(i.ingredient_id),
       })),
     }))

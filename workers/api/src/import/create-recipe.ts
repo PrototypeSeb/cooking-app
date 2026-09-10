@@ -60,6 +60,30 @@ function assertValidStation(station: string | null | undefined): void {
   }
 }
 
+/**
+ * `getPantry` (`routes/pantry.ts`) INNER JOINs `pantry_state` to
+ * `ingredients` — an ingredient with no `pantry_state` row is permanently
+ * invisible on the Pantry screen. Both `INSERT INTO ingredients` sites
+ * below used to skip this (found and fixed in Session 9 — see
+ * `ingredients/authoring.ts`'s header, which is the canonical explanation
+ * and where every OTHER ingredient-creation path in the app now lives).
+ * `updated_at` is hardcoded to epoch for the same reason that file gives:
+ * this row has never been explicitly audited/purchased by anyone, so it
+ * must lose every future LWW comparison rather than win one against an op
+ * already queued — and neither `buildRecipeCreateStatements` nor
+ * `buildRecipeReplaceIngredientsStatements` has a `clientTs` in scope to
+ * thread through even if a real timestamp were wanted here.
+ */
+function pantryStateInsertStatement(db: D1Database, name: string): D1PreparedStatement {
+  return db
+    .prepare(
+      `INSERT INTO pantry_state (ingredient_id, status, updated_at)
+       VALUES ((SELECT id FROM ingredients WHERE name = ?), 'out_of_stock', '1970-01-01T00:00:00.000Z')
+       ON CONFLICT(ingredient_id) DO NOTHING;`,
+    )
+    .bind(name)
+}
+
 function assertValidAllergens(tokens: string[] | undefined): void {
   if (!tokens) return
   for (const t of tokens) {
@@ -221,6 +245,7 @@ export function buildRecipeCreateStatements(db: D1Database, payload: RecipeCreat
           '[]',
         ),
     )
+    statements.push(pantryStateInsertStatement(db, ing.name))
   }
 
   // 2. The recipe itself. `recipe_verified` is hardcoded to 0 — never taken
@@ -498,6 +523,7 @@ export function buildRecipeReplaceIngredientsStatements(db: D1Database, payload:
           '[]',
         ),
     )
+    statements.push(pantryStateInsertStatement(db, ing.name))
   }
 
   // 2. Replace the whole list.

@@ -56,8 +56,8 @@ describe('D6 — no peanuts, ever', () => {
     expect(rejectionReason(peanutty, ctx({ rules: [PEANUT_BAN] }))).toBe('never_recommend')
   })
 
-  it('rejects it in every slot, not just dinner', () => {
-    for (const slot of ['breakfast', 'lunch', 'dinner', 'batch_prep'] as const) {
+  it('rejects it in every slot, not just dinner — snack included', () => {
+    for (const slot of ['breakfast', 'lunch', 'dinner', 'batch_prep', 'snack'] as const) {
       expect(rejectionReason(peanutty, ctx({ rules: [PEANUT_BAN], slot }))).toBe('never_recommend')
     }
   })
@@ -199,17 +199,26 @@ describe('slot eligibility', () => {
     expect(isSlotEligible(candidate({ mealType: 'Main' }), 'batch_prep')).toBe(false)
   })
 
-  it('never recommends Sides or Desserts as meals', () => {
+  it('never recommends Sides or Desserts as meals — but they ARE recommendable for snack', () => {
     for (const mealType of ['Side', 'Dessert']) {
       const c = candidate({ mealType })
       expect(isSlotEligible(c, 'dinner')).toBe(false)
       expect(isSlotEligible(c, 'lunch')).toBe(false)
+      expect(isSlotEligible(c, 'snack')).toBe(true)
     }
+  })
+
+  it('routes a real Snack meal_type to the snack slot and nowhere else', () => {
+    const snack = candidate({ mealType: 'Snack' })
+    expect(isSlotEligible(snack, 'snack')).toBe(true)
+    expect(isSlotEligible(snack, 'dinner')).toBe(false)
+    expect(isSlotEligible(snack, 'lunch')).toBe(false)
+    expect(isSlotEligible(snack, 'breakfast')).toBe(false)
   })
 
   it('never recommends the one null-meal_type row', () => {
     const unslottable = candidate({ mealType: null })
-    for (const slot of ['breakfast', 'lunch', 'dinner'] as const) {
+    for (const slot of ['breakfast', 'lunch', 'dinner', 'snack'] as const) {
       expect(isSlotEligible(unslottable, slot)).toBe(false)
     }
   })

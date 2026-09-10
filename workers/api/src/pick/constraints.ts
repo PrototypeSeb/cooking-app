@@ -34,14 +34,23 @@ import type { Candidate, Slot } from './types'
  * recommended for Thursday dinner." Both are honored; they govern
  * different actors.
  *
- * Side and Dessert are recommendable for no slot: they are accompaniments,
- * not meals, and "your four dinners this week: Garlic Bread" is a bug. They
- * remain manually addable from the library like anything else.
+ * Side and Dessert USED TO be recommendable for no slot at all — "they are
+ * accompaniments, not meals, and 'your four dinners this week: Garlic
+ * Bread' is a bug" (the original reasoning, still true for dinner/lunch).
+ * Session 9 added migration 0009's `Snack` meal type and a real `snack`
+ * slot (the planner's Snacks & Extras section), and Side/Dessert genuinely
+ * ARE snack-shaped in a way they are not dinner-shaped — a leftover slice
+ * of pie or a bowl of hummus-and-crackers is exactly what that section is
+ * for. So they are recommendable for exactly one slot now, not zero:
+ * `snack`. They remain manually addable to any slot from the library
+ * regardless, same as always — this table only ever governs what the
+ * MACHINE proposes.
  */
 const SLOT_MEAL_TYPES: Record<Exclude<Slot, 'batch_prep'>, readonly string[]> = {
   breakfast: ['Breakfast'],
   lunch: ['Sandwich/Wrap', 'Pasta/Noodle', 'Soup', 'Salad', 'Bowl', 'Pizza', 'Main'],
   dinner: ['Sandwich/Wrap', 'Pasta/Noodle', 'Soup', 'Salad', 'Bowl', 'Pizza', 'Main'],
+  snack: ['Snack', 'Dessert', 'Side'],
 }
 
 export function isSlotEligible(candidate: Candidate, slot: Slot): boolean {

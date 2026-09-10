@@ -216,6 +216,43 @@ export async function getAllIngredients(db: D1Database): Promise<Response> {
   )
 }
 
+interface SnackIngredientRow {
+  id: number
+  name: string
+  preferred_brand: string | null
+  default_store: string | null
+  status: string | null
+}
+
+/**
+ * GET /api/ingredients/snacks — Session 9's Snacks & Extras section, the
+ * "buy it, don't cook it" half (a bag of chips is a `grocery.add_manual`
+ * when tapped, never a `plan.add_entry` — see `SnackIngredient`'s own
+ * docblock in `src/lib/api.ts`). `never_purchase = 1` excludes the same way
+ * `getPantry` already does — a standing "we don't buy this" flag has no
+ * business surfacing as something to add to the list.
+ */
+export async function getSnackIngredients(db: D1Database): Promise<Response> {
+  const { results } = await db
+    .prepare(
+      `SELECT i.id, i.name, i.preferred_brand, i.default_store, p.status
+         FROM ingredients i
+         LEFT JOIN pantry_state p ON p.ingredient_id = i.id
+        WHERE i.ingredient_type = 'Snack' AND i.never_purchase = 0
+        ORDER BY i.name;`,
+    )
+    .all<SnackIngredientRow>()
+  return Response.json(
+    results.map((r) => ({
+      ingredientId: r.id,
+      name: r.name,
+      preferredBrand: r.preferred_brand,
+      defaultStore: r.default_store,
+      status: r.status,
+    })),
+  )
+}
+
 interface IngredientDetailRow {
   id: number
   name: string
@@ -230,6 +267,13 @@ interface IngredientDetailRow {
   pantry_status: string | null
   last_purchased_at: string | null
   never_purchase: number
+  // Session 9: the ingredient editor (routes/ops.ts's widened
+  // `ingredient.update`) writes these three, so this read has to return
+  // them or an edit round-trip would silently blank them the next time the
+  // popup reopens — see IngredientDetail's own docblock in src/lib/api.ts.
+  sourcing_type: string | null
+  preferred_brand: string | null
+  aliases: string
 }
 
 interface SubstituteRow {
@@ -274,6 +318,7 @@ export async function getIngredientDetail(db: D1Database, idParam: string): Prom
     .prepare(
       `SELECT i.id, i.name, i.ingredient_type, i.grocery_location, i.default_store, i.is_specialty,
               i.cooking_roles, i.usage_frequency, i.contains_allergens, i.substitutes, i.never_purchase,
+              i.sourcing_type, i.preferred_brand, i.aliases,
               p.status AS pantry_status, p.last_purchased_at
          FROM ingredients i
          LEFT JOIN pantry_state p ON p.ingredient_id = i.id
@@ -319,6 +364,9 @@ export async function getIngredientDetail(db: D1Database, idParam: string): Prom
     isSpecialtyStore: ingredient.is_specialty === 1,
     groceryLocation: parseJsonArray(ingredient.grocery_location),
     usageFrequency: ingredient.usage_frequency,
+    sourcingType: ingredient.sourcing_type,
+    preferredBrand: ingredient.preferred_brand,
+    aliases: parseJsonArray(ingredient.aliases),
     cookingRoles: parseJsonArray(ingredient.cooking_roles),
     containsAllergens: parseJsonArray(ingredient.contains_allergens),
     neverPurchase: ingredient.never_purchase === 1,
