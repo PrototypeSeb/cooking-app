@@ -4555,39 +4555,186 @@ rows with distinct actions; and the Fridge & Freezer row has **one link and
 two 44px buttons with zero nested-button-in-anchor** — the specific invalid
 nesting that made controls unreachable on mobile before.
 
-### Stubbed / not done
+### Ship
 
-- **The remote migration and the deploy did not happen.** Both
-  `npm run db:migrate:remote` and the worktree cleanup were refused by the
-  permission classifier. A verified export of production sits in the
-  session scratchpad at `backup/pre-0009-remote.sql` (233 recipes / 2171
-  recipe_ingredients / 393 ingredients — matching live exactly). **The next
-  session must run the migration, load the snacks, and deploy.**
-- **Images: sourced, not applied.** 147 recipes have no image; only **2** of
-  them have a `source_url`, so the og:image path was never going to carry
-  this. CC search found candidates for **84 of 147 (57%)** — 204 from
-  Wikimedia Commons, 85 from Openverse, 1 og:image.
-  `data/images-sourced/review.html` is a built contact sheet awaiting a
-  human pass. §9.5's quality gate is explicitly a human call ("a generic
-  bowl of pasta standing in for Cacio e Pepe is worse than an honest
-  placeholder"), so nothing auto-approves. The candidate files are 855MB
-  and gitignored.
-- **The equipment filter quietly disappeared from Pick.** It had no tile
-  among the six he named. It still exists server-side as a scoring bonus
-  and is simply never sent from this screen now. A real scope reduction,
-  flagged rather than defaulted — it needs a decision.
-- **The Claude Design pass on the rebuilt Pick screen** has not run. That
-  was always sequenced after the backend, so the design work tweaks
-  something real. Fetch the file live via `DesignSync`; the zip in `docs/`
-  is a stale snapshot.
-- The four stale worktrees are still present. All are behind `main`; the
-  one dirty one held a server-side grocery sort superseded by
-  `clusterByName`'s client-side re-group. Nothing to salvage.
+**Live in production.** Four deploys over the session, final version
+`cd811778`, all against `main`:
+
+| Version | Carried |
+|---|---|
+| `6393a3a0` | Everything above — manifest, snacks, ingredient authoring, planner |
+| `935b5805` | The `run_worker_first` fix (see below) |
+| `05c74a37` | App icons |
+| `cd811778` | The follow-up UI pass (see "Second pass") |
+
+Migration 0009 applied to remote D1 and verified after the fact: **every
+one of the twelve rebuilt tables' row counts matches the pre-migration
+export exactly** (recipes 233, recipe_ingredients 2171, ingredients 393,
+images 86, grocery_item_sources 289, recipe_steps 279, recipe_components
+45, meal_plan_entries 34, component_stock 39, ingredient_text_rules 136,
+breakfast_rotation 2, breakfast_suggestions 1), `foreign_key_check` clean,
+four triggers restored, 23 indexes, and all three new enum values present
+in the live CHECK constraints.
+
+Snacks loaded to production: 79 ingredients, 79 `pantry_state` rows, 20
+recipes, 88 recipe_ingredients, 58 steps, **zero unmatched rows**, zero
+ingredients with `preferred_brand` set, zero containing peanut. Re-running
+the loader reports `0 new, 79 already present` — idempotency proven against
+live data, not just local.
+
+> **⚠️ `run_worker_first` — the canonical redirect did nothing until it was
+> set, and only post-deploy verification could have caught that.**
+>
+> D-29's workers.dev → canonical 301 was correct code that was never
+> invoked. Cloudflare's static-asset layer answers any request matching an
+> asset **before** the Worker's fetch handler runs, and with
+> `not_found_handling: "single-page-application"` every client route is a
+> matching asset too. So `canonicalRedirect` only ever saw `/api/*` and
+> `/images/*` — precisely the paths it skips on purpose. The unit tests
+> passed throughout: they test the function, and the function was fine.
+>
+> Fixed with a `run_worker_first` rule list in `wrangler.jsonc` (documents
+> and the manifest to the Worker; hashed assets, fonts and icons stay on
+> the asset layer, because §8.4a makes weak-network the bar and a Worker
+> hop in front of every asset works against it). Verified live afterwards:
+> navigations and `/manifest.json` 301 with the path preserved, `/api/ops`
+> returns 401 with no redirect, and hashed assets and icons return 200 with
+> no redirect.
+
+> **⚠️ Cloudflare's D1 API threw `7403 "account is not valid or is not
+> authorized"` three separate times tonight**, on the migration, on the
+> snack load, and on an image-pipeline query. Every one succeeded on retry
+> with nothing changed. Verified it was not the account: same OAuth
+> identity, `d1 (write)` scope present, no `CLOUDFLARE_*` env vars in
+> either shell, and `d1 migrations list --remote` — the same code path
+> `apply` uses — worked from this machine while the user's `apply` was
+> failing. **Treat a 7403 as transient and retry before diagnosing.** All
+> three write paths are atomic or idempotent, so a retry is safe: the
+> migration is one transaction that rolls back whole (proven twice), and
+> the snack loader skips what already exists.
+
+### Second pass, same session (deploy `cd811778`)
+
+Six follow-up notes after Sebastian used the first deploy, all of them
+about space spent on something other than content:
+
+- **Recipes' count disc is gone**, search takes its width, placeholder is
+  just "Search". The disc survived the first pass on the argument that "how
+  much survived what I just typed" is worth a glance; once the header was
+  one row, a readable search box wanted that space more. The count still
+  appears on the controls menu's "Show N recipes", where it decides
+  something.
+- **"No recipe written yet" is off both library views.** True of roughly
+  half the library, so as a browse-grid label it is noise, not signal.
+  Recipe Detail still says it — that is where the question is being asked,
+  and §7.1's honest-empty-state requirement is met there.
+- **The compact row's 44px letter blob is gone**, replaced by a 4px accent
+  rule on the leading edge carrying the same `recipeArtVariant` colour
+  (`recipeAccent`). ~52px back for the title, which was wrapping to three
+  lines on names like "Sheet-Pan Gochujang Salmon with Broccolini". The add
+  button deliberately stays on the right — moving it to the vacated left
+  slot would put it where a left thumb lands while scrolling, and would
+  break consistency with the grid card.
+- **The planner's search shows nothing until you type.** Its twelve
+  "Recently added" rows made sense for the modal sheet the component used
+  to be; as the planner's first section they were chrome above "Current
+  plan".
+- **Pantry status is binary.** *"I'm reckoning with the amount of manual
+  work necessary to maintain the Low status, let alone all three."* §4.3
+  arriving a second time. `low` never produced a different grocery list —
+  `isPantryExcluded` only asks whether something is `in_stock` — so it cost
+  a column of row width and bought nothing. **`low` stays legal in the
+  schema and folds into "Out" on display**, because a write queued offline
+  before this shipped could still deliver one; production had zero such
+  rows. The store subtitle also left the row for the expand panel, joining
+  `preferred_brand`.
+- **Pantry categories are a tinted 2-up tile grid**, after the planner's
+  "Narrow it down" tiles. Better here than the accordion it replaced for a
+  reason the planner's version does not have: there are **fourteen**
+  categories, which as stacked full-width headers is most of a phone screen
+  before a single ingredient appears. Tints come from `locationTint`, so a
+  colour means the same category here as on the grocery list, and sit as a
+  wash *behind* the text so contrast never depends on the tint.
+- **The nav + is 40px**, sized against a whole tab (22px glyph + 4px gap +
+  ~13px label) rather than against a tab's icon, since it carries no label
+  of its own. Stroke drops to 2.4 — stroke weight is absolute, so nearly
+  doubling the glyph at the icon set's default 3 would out-weigh its four
+  neighbours.
+
+### App icons
+
+Real icons replaced the Phase 0 placeholders, all six generated from
+`assets/app-icon-1024.png` by `npm run icons:build` (`scripts/icons.ts`).
+Nothing under `public/icons/` should be hand-edited again.
+
+Three things that matter and are easy to get wrong:
+
+- **No alpha, ever** — iOS composites black behind a transparent icon. Every
+  output is flattened *and* `removeAlpha`'d, because `composite`
+  reintroduces a channel even on a 3-channel base. The script asserts on
+  the result; the first run failed that assertion, which is why it exists.
+- **A maskable variant, which was missing entirely.** Measured against this
+  master, the artwork reaches **43.4%** of the width from centre and
+  Android's safe zone is a circle at **40%** — it would have lost its outer
+  edge on a circular launcher. The maskable output scales to 92% and pads
+  with the master's own corner colour, read from the file rather than
+  hardcoded. Re-measure if the master changes.
+- **`public/favicon.svg` was a purple lightning bolt from a project
+  template** — and because an SVG favicon wins over PNGs wherever it is
+  supported, that bolt was the icon every browser tab had been showing.
+  Deleted; PNG favicons generated from the master replace it.
+
+### Images
+
+**37 of the 84 candidates approved and applied.** Hero coverage went from
+86/253 to **123/253**. All 37 stock rows carry `attribution` and
+`license_note` (verified zero missing either, zero orphans), and thumbnails
+max at 25.5KB against §8.4's 40KB ceiling, so R11's Safari cache limit is
+untouched.
+
+Two honest numbers: only **2 of the 147** image-less recipes had a
+`source_url` at all, so the og:image path was never going to carry this —
+CC search did the work (26 Commons, 10 Openverse, 1 og). And the 47
+candidates Sebastian declined keep their placeholders, which is §9.5's
+quality gate working rather than a shortfall.
+
+`data/images-sourced/approved.json` is the one committed file in that
+directory: a human judgement about which photo is genuinely that dish. The
+candidates and processed variants are 855MB and gitignored.
+
+### Still open
+
+- **The equipment filter has no home on the rebuilt planner.** The six
+  tiles are the six Sebastian named and equipment was not among them, so
+  `PickRequest.equipment` is no longer sent from that screen. It still
+  works server-side as a scoring bonus. §3 calls the Blackstone out as
+  changing what's cookable on a given night, so this needs a decision — a
+  seventh tile, a home inside one of the six, or a deliberate retirement.
+- **The Claude Design pass on Pick** has not run. Sequenced after the
+  backend deliberately, so it tweaks something real. Fetch the design file
+  live via `DesignSync`; the zip in `docs/` is a stale snapshot.
+- **The compact row's accent rule is a recommendation, not a settled
+  design.** The alternative worth testing beside it is tinting the whole
+  row background at ~8% — more colour, but fourteen cuisines of tinted rows
+  may read busy at list length.
+- **The Pantry tile grid was eye-verified against three fixture categories,
+  not fourteen real ones.** It should fill properly in production, but that
+  is the one part of this pass checked against the stub rather than live
+  data.
+- **63 recipes have no image and no candidate.** Those need a photograph,
+  not a search — the in-app camera is the real fix (R2/§9.5).
+- The four stale worktrees are still present (`git worktree remove --force`
+  was refused by the permission classifier). All are behind `main`; the one
+  dirty one held a server-side grocery sort superseded by `clusterByName`'s
+  client-side re-group. Nothing to salvage.
+- `APP_PASSCODE` is **empty in `.env`** — the real value lives in
+  `workers/api/.dev.vars` and as a Cloudflare secret. Worth knowing before
+  trying to script an authenticated request against production.
 
 ### How this was built
 
 Opus planned; Sonnet agents worked explicitly disjoint file sets on one
 branch. **Five concurrent agents exhausted the session rate limit and all
 five died before writing anything** — the second run used batches of two to
-three, plus two workstreams done directly, and completed. If this pattern
+three, plus three workstreams done directly, and completed. If this pattern
 is used again, three concurrent is the ceiling that actually finished.

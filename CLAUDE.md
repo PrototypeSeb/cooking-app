@@ -4,98 +4,113 @@ Mobile-first PWA replacing a Notion meal-planning system for a two-person
 household. Full spec: `docs/PRD.md` — read the relevant section before
 building a feature. Do not re-derive decisions already logged there (§13).
 
-## Current state (2026-09-10, Session 9 — NOT YET DEPLOYED)
+## Current state (2026-09-10, Session 9 — deployed, version `cd811778`)
 
 Read the newest docs/PROGRESS.md entry ("Session 9 — three weeks of daily
-use, ten workstreams"). Ten workstreams off one field report. **Branch
-`session-9-10`; the code is committed but migration 0009 has NOT been
-applied to remote D1 and nothing has been deployed** — both were refused by
-the permission classifier. Finish that first (see "What's left", below).
+use, ten workstreams"), including its "Ship" and "Second pass" sections.
+Ten workstreams off one field report, plus a six-note follow-up pass after
+he used the result. **All of it is live**: migration 0009 applied to remote
+D1, 79 snack ingredients + 20 snack recipes loaded, 37 CC-licensed photos
+applied, real app icons, four deploys ending at `cd811778`.
+
+### Two platform facts that cost real time — do not rediscover them
 
 - **`PRAGMA foreign_keys = OFF` IS A NO-OP ON D1.** Migration 0002 opens
-  with it and its rebuild pattern therefore does not work on a populated
-  table — it only ever succeeded because 0002 ran when `recipes` had no
-  referencing rows. Verified: set the pragma and read it straight back in
-  the same batch and it still reports 1, because SQLite ignores it inside a
-  transaction and D1 wraps every migration in one. `legacy_alter_table`
-  **reads back as 1 but is not honored either** (after a rename,
-  `images.recipe_id` said `REFERENCES "recipes_old"(id)`), and
-  `writable_schema` is blocked with `SQLITE_AUTH`. **Migration 0009 is the
-  pattern that works**: rebuild the parent AND all nine referencing tables,
+  with it, so its rebuild pattern does not work on a populated table; it
+  only ever succeeded because 0002 ran before `recipes` had referencing
+  rows. `legacy_alter_table` reads back as 1 but is not honored either
+  (after a rename, `images.recipe_id` said `REFERENCES "recipes_old"(id)`),
+  and `writable_schema` is blocked with `SQLITE_AUTH`. **Copy migration
+  0009, not 0002**: it rebuilds the parent AND all nine referencing tables
   in the one order that never drops a table anything still points at, with
-  the column lists *generated from the live schema* rather than hand-typed.
-  Copy 0009, not 0002.
+  column lists *generated from the live schema* rather than hand-typed.
+- **Static assets bypass the Worker entirely.** Cloudflare's asset layer
+  answers anything matching an asset before `fetch` runs, and
+  `not_found_handling: "single-page-application"` makes every client route
+  a match. D-29's canonical redirect was dead code in production for two
+  deploys while its unit tests passed. **Anything that must run on a page
+  load belongs in `assets.run_worker_first`** in wrangler.jsonc — a rule
+  list, deliberately, so hashed assets/fonts/icons stay off the Worker path
+  (§8.4a). It can only be confirmed against a deployed origin.
+- **A Cloudflare D1 `7403` ("account is not valid or is not authorized") is
+  transient. Retry before diagnosing.** It hit three times in one evening
+  and every retry succeeded unchanged. Every write path here is atomic or
+  idempotent, so retrying is safe.
+
+### Load-bearing decisions, easy to undo by accident
+
 - **Snacks are modelled twice, on purpose (D-31).** `recipes.meal_type =
   'Snack'` is a thing you make; `ingredients.ingredient_type = 'Snack'` +
-  `preferred_brand` is a thing you buy. In the planner's "Snacks & Extras"
-  they sit side by side with **different add actions** — a recipe fires
-  `plan.add_entry`, a pantry snack fires `grocery.add_manual`. Never unify
-  them: planning a bag of Takis into a slot puts it in Home's dinner pool.
-  79 snack ingredients + 20 snack recipes are seeded in
-  `data/snacks/snack-seed.json` via `npm run load:snacks` (idempotent).
-  **`preferred_brand` is null on all 79 and must stay that way until
-  Sebastian fills them in** — the app must never invent that Maizah likes
-  barbecue.
-- **`SLOT_MEAL_TYPES.snack = ['Snack', 'Dessert', 'Side']`** — which is
-  also the first slot Side and Dessert can ever be proposed for. They were
-  eligible for none, which was right when nothing could hold them.
+  `preferred_brand` is a thing you buy. In "Snacks & Extras" they sit side
+  by side with **different add actions** — a recipe fires `plan.add_entry`,
+  a pantry snack fires `grocery.add_manual`. Never unify them: planning a
+  bag of Takis into a slot puts it in Home's dinner pool. Reload with
+  `npm run load:snacks -- --remote` (idempotent). **`preferred_brand` is
+  null on all 79 seeded rows and must stay that way until Sebastian fills
+  them in** — the app must never invent that Maizah likes barbecue.
+- **`SLOT_MEAL_TYPES.snack = ['Snack', 'Dessert', 'Side']`** — also the
+  first slot Side and Dessert can ever be proposed for. They were eligible
+  for none, which was right when nothing could hold them.
 - **Every ingredient-creating op MUST also write a `pantry_state` row.**
   `getPantry` inner-joins the two, so an ingredient without one is
-  invisible on the Pantry screen forever. The two `INSERT INTO ingredients`
-  sites in `import/create-recipe.ts` did not, which meant **every**
-  ingredient ever born from `recipe.create` was invisible — fixed and
-  regression-tested this session. Don't add a sixth op that forgets.
+  invisible on Pantry forever. The two `INSERT INTO ingredients` sites in
+  `import/create-recipe.ts` did not, which meant **every** ingredient born
+  from `recipe.create` was invisible — fixed and regression-tested. Don't
+  add a sixth op that forgets.
 - **`component.set_stock` is deliberately NOT last-write-wins guarded**,
   matching `rotation.reorder` and the pre-existing writer. `component_stock`
   has no `updated_at`, and `made_at` is data rather than a write-ordering
-  column and goes NULL on the out-of-stock transition, so a guard can't be
-  expressed consistently in both directions. Reasoned out in its docblock.
+  column and goes NULL on the out transition. Reasoned out in its docblock.
 - **A cleanup split COPIES amounts across its parts, never divides them.**
-  The source line never said how much of each; inventing a division puts
-  wrong numbers on a grocery list. `lib/cleanupText.ts` proposes names and
-  is deliberately timid — it **never strips a bare leading participle**,
-  because "Ground Beef", "Diced Tomatoes", "Toasted Sesame Oil" and
-  "Crushed Red Pepper" are all real ingredients.
-- **The Recipes header is one control row now** (search · count · view ·
-  controls). `FilterSheet` is deleted — `RecipeControlsMenu` is a **pop-up,
-  not a bottom sheet**, by direct instruction, and its badge counts sort and
-  grouping as well as filters. That badge is what keeps collapsing three
-  visible controls into one from hiding state; don't drop it back to a
-  filter-only count.
-- **Pick's reroll pin list is still built at call time and never stored.**
+  The source line never said how much of each. `lib/cleanupText.ts` is
+  deliberately timid and **never strips a bare leading participle** —
+  "Ground Beef", "Diced Tomatoes", "Toasted Sesame Oil" and "Crushed Red
+  Pepper" are all real ingredients.
+- **Pantry status is BINARY (Have / Out).** `low` is still legal in the
+  schema and folds into "Out" on display, because an offline write queued
+  before the change could still deliver one. Don't "restore" the third
+  state without a reason `grocery/generate.ts` would act on — it only ever
+  asks whether something is `in_stock`, so `low` and `out_of_stock` always
+  produced identical lists.
+- **Pantry categories are a tile grid, not an accordion**, and the Recipes
+  header is one row with **no count disc** — the count lives on the controls
+  menu's "Show N recipes". `RecipeControlsMenu` is a **pop-up, not a bottom
+  sheet**, by direct instruction, and its badge counts sort and grouping as
+  well as filters. That badge is what stops collapsing three visible
+  controls into one from hiding state.
+- **The compact library row has no letter blob** — a 4px `recipeAccent`
+  rule on the leading edge carries the colour instead, and the + stays on
+  the right (the vacated left slot is where a scrolling thumb lands).
+- **Pick's reroll pin list is built at call time and never stored.**
   Re-collapsing it into state is the exact Phase 6 regression. Its "Current
   plan" section overlays locally-added synthetic entries on the fetched
   plan because `plan.add_entry` is deliberately not applied optimistically
-  offline — the optimistic layer itself is untouched, and should stay so.
-- **The equipment filter is gone from Pick** and this is a known, flagged
-  scope reduction, not an oversight: the six tiles are the six Sebastian
-  named. `PickRequest.equipment` still works server-side and is simply
-  never sent. Needs a decision (PRD §13, Still open).
+  offline — leave the optimistic layer alone.
+- **The planner's search shows nothing until you type.** The "Recently
+  added" fallback was removed on purpose.
 - **D-29: `cooking.sebastianmoronta.com` is the canonical origin.** The
   Worker 301s workers.dev **navigations only** — never `/api/*`, because a
   cross-origin redirect drops the session cookie and a POST body and would
-  strand writes queued in the old origin's IndexedDB. The manifest pins an
-  absolute `id`; without one iOS derives app identity from origin +
-  `start_url`, which is what silently un-installed the PWA.
+  strand writes queued in the old origin's IndexedDB.
+- **App icons are generated, never hand-edited.** `npm run icons:build`
+  derives all six from `assets/app-icon-1024.png`. No alpha ever (iOS
+  composites black behind it); the maskable variant scales to 92% because
+  the artwork reaches 43.4% of the width from centre against Android's 40%
+  safe zone — **re-measure if the master changes**.
 
-### What's left before this ships
+### Open, and worth deciding before the next build
 
-1. `npm run db:migrate:remote` — 0009 against production. A verified export
-   of the pre-migration state is in the session scratchpad
-   (`backup/pre-0009-remote.sql`); take a fresh one if that's gone.
-2. `npm run load:snacks -- --remote`.
-3. `npm run deploy`, then verify: the manifest serves `application/json`
-   with the new `id`, workers.dev 301s, and Settings' Install panel reads
-   correctly.
-4. **Sebastian deletes and re-adds the home-screen icon** from
-   `https://cooking.sebastianmoronta.com/` (bare path). This cannot be
-   fixed from code — an origin-anchored identity can't be repaired in place.
-5. Review `data/images-sourced/review.html` (84 of 147 recipes have CC
-   candidates), save approvals to `data/images-sourced/approved.json`, then
-   `npm run images:source -- apply --remote`.
-6. The Claude Design pass on the rebuilt Pick screen — sequenced after the
-   backend deliberately, so it tweaks something real. Fetch the design file
-   live via `DesignSync`; the zip in `docs/` is a stale snapshot.
+- **The equipment filter has no home on the rebuilt planner.** The six
+  tiles are the six Sebastian named; `PickRequest.equipment` still works
+  server-side and is simply never sent. §3 calls the Blackstone out as
+  changing what's cookable, so this needs a decision.
+- **The Claude Design pass on Pick has not run.** Sequenced after the
+  backend on purpose. Fetch the design file live via `DesignSync`; the zip
+  in `docs/` is a stale snapshot that already cost one wrong build.
+- **The Pantry tile grid was eye-verified against three fixture categories,
+  not fourteen real ones.**
+- `APP_PASSCODE` is **empty in `.env`** — the real value is in
+  `workers/api/.dev.vars` and as a Cloudflare secret.
 
 ## Earlier state (2026-08-26, Quick-add free-text creation)
 
@@ -459,7 +474,8 @@ a real-device pass is the highest-value next action.
 ## Earlier state (2026-08-14)
 
 **Phases 0–4 are code-complete and deployed live**
-(https://cooking-app-api.smorontablanco.workers.dev, passcode-gated).
+(https://cooking.sebastianmoronta.com, passcode-gated — the workers.dev
+address this originally shipped on now 301s there; see D-29).
 **Phase 2's real exit criterion is met** — §8.4's non-negotiable two-phone
 airplane-mode acceptance test passed on real hardware on the third attempt.
 The first two attempts each found a real gap; see docs/PROGRESS.md's Phase
@@ -526,6 +542,18 @@ starting anything new — don't re-derive any of this from the code.
   `npm run extract` snapshot — re-run `images:upload` after every `db:load`
 - `npm run images:build` · `npm run images:upload` — thumbnail pipeline + R2 upload
 - `npm run extract` — one-shot Notion extraction (needs `NOTION_TOKEN` in `.env`)
+- `npm run load:snacks -- [--local|--remote] [--dry-run]` — loads
+  `data/snacks/snack-seed.json`. **Idempotent**: re-running reports what was
+  already present and writes nothing new. Writes a `pantry_state` row per
+  ingredient, which is not optional (see the current-state note above).
+- `npm run images:source -- <fetch|review|apply> [--remote] [--dry-run]` —
+  §9.5's stock photography pipeline. `fetch` gathers CC-licensed candidates,
+  `review` builds a contact sheet, `apply` uploads the ones recorded in
+  `data/images-sourced/approved.json`. **Nothing auto-approves** — the
+  quality gate is a human call and the middle step exists to enforce that.
+- `npm run icons:build` — regenerates all six app icons from
+  `assets/app-icon-1024.png`. Everything in `public/icons/` is derived;
+  never hand-edit it.
 
 ## Non-negotiables
 - **Offline shopping is P0.** The grocery list must work fully with no

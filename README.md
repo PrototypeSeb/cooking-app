@@ -6,7 +6,10 @@ store-routed grocery list. Full spec in [docs/PRD.md](docs/PRD.md); working
 agreement and phase log in [CLAUDE.md](CLAUDE.md) and
 [docs/PROGRESS.md](docs/PROGRESS.md).
 
-**Live:** https://cooking-app-api.smorontablanco.workers.dev (passcode-gated)
+**Live:** https://cooking.sebastianmoronta.com (passcode-gated). The
+original `cooking-app-api.smorontablanco.workers.dev` address still
+resolves but 301s here — one canonical origin is what keeps the installed
+PWA in standalone mode (PRD §13, D-29).
 
 ## Stack
 
