@@ -16,7 +16,7 @@ import { runNightlyBackup } from './backup'
 import { buildSessionCookie, isHttpsRequest, issueSessionToken, verifyPasscode, verifySessionCookie } from './auth'
 import { getImage } from './routes/images'
 import { getRecipeDetail, listRecipes } from './routes/recipes'
-import { getAllIngredients, getIngredientDetail, getPlan, searchIngredients } from './routes/plans'
+import { getAllIngredients, getIngredientDetail, getPlan, getSnackIngredients, searchIngredients } from './routes/plans'
 import { getUnmatchedIngredientText } from './routes/cleanup'
 import { getGroceryList, rebuildGroceryList } from './routes/grocery'
 import { getPickOptions, postPick } from './routes/pick'
@@ -34,6 +34,45 @@ async function requireSession(request: Request, env: Env): Promise<Response | nu
   return ok ? null : new Response('Unauthorized', { status: 401 })
 }
 
+/**
+ * D-29: one canonical origin.
+ *
+ * This Worker is bound to two hostnames — the custom domain and the
+ * `*.workers.dev` subdomain it was first deployed to (verified live: same
+ * Worker, identical ETags). That is what broke the installed PWA. A web app
+ * manifest with no `id` makes iOS derive app identity from origin +
+ * `start_url`, so an install anchored to one hostname, opened on the other,
+ * is a *different* app: it loses standalone and paints Safari's chrome over
+ * the top and bottom of every screen. `public/manifest.json` now pins an
+ * absolute `id`/`start_url`/`scope`, and this makes the other hostname stop
+ * serving documents at all.
+ *
+ * Deliberately **navigations only**, not `/api/*`. A cross-origin redirect
+ * on an API call drops the first-party session cookie and, on a POST, the
+ * body — which would strand any write still sitting in an offline queue on
+ * the old origin (§8.4's queue is per-origin IndexedDB). Those requests keep
+ * working on workers.dev until their client is retired; only the HTML that
+ * would anchor a *new* install gets moved.
+ */
+const CANONICAL_ORIGIN = 'https://cooking.sebastianmoronta.com'
+
+export function canonicalRedirect(request: Request, pathname: string): Response | null {
+  const url = new URL(request.url)
+  if (url.origin === CANONICAL_ORIGIN) return null
+  if (!url.hostname.endsWith('.workers.dev')) return null
+  if (pathname.startsWith('/api/') || pathname.startsWith('/images/') || pathname.startsWith('/internal/')) return null
+
+  // `Sec-Fetch-Mode: navigate` is the honest signal; the Accept sniff is the
+  // fallback for clients that don't send Fetch Metadata (older Safari).
+  const navigating =
+    request.headers.get('Sec-Fetch-Mode') === 'navigate' ||
+    (request.headers.get('Accept') ?? '').includes('text/html') ||
+    pathname === '/manifest.json'
+  if (!navigating) return null
+
+  return Response.redirect(`${CANONICAL_ORIGIN}${pathname}${url.search}`, 301)
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url)
@@ -42,6 +81,12 @@ export default {
     if (pathname === '/health') {
       return Response.json({ ok: true, service: 'cooking-app-api' })
     }
+
+    // Before everything else that serves a document, and before the auth
+    // gate — an unauthenticated visitor should land on the canonical origin's
+    // passcode screen, not the old one's.
+    const redirect = canonicalRedirect(request, pathname)
+    if (redirect) return redirect
 
     // Manual backup trigger — see Phase 0's note in docs/PROGRESS.md.
     // Gated on the raw passcode as a shared secret, independent of the
@@ -103,6 +148,18 @@ export default {
 
       if (pathname === '/api/ingredients' && request.method === 'GET') {
         return searchIngredients(env.DB, url.searchParams.get('q') ?? '')
+      }
+
+      // Session 9's Snacks & Extras section. Registered here, before the
+      // numeric-only `/api/ingredients/:id` regex below, for the same
+      // reason `/api/ingredients/all` is — a non-numeric exact-string match
+      // checked early, even though the regex's `\d+` would never actually
+      // match the literal "snacks" either way. Belt and suspenders: the
+      // ordering convention this file uses for every `/api/ingredients/*`
+      // route should stay legible on its own, not rely on a reader noticing
+      // the regex happens to be safe here.
+      if (pathname === '/api/ingredients/snacks' && request.method === 'GET') {
+        return getSnackIngredients(env.DB)
       }
 
       // §6.9's ingredient detail popup. Registered AFTER the `/all` and bare

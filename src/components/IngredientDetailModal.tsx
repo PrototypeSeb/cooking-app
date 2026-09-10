@@ -37,6 +37,11 @@ import { Link } from '../router'
  * broken — the offline fallback below has never carried enough of the
  * record to safely round-trip a write anyway. `sourcing_type`/
  * `manual_override` still never appear here, in either mode.
+ *
+ * Session 9: edit mode also links out to the new `IngredientEditor.tsx`
+ * (name/aliases/category/preferred brand/when-it-goes-on-the-list) rather
+ * than growing those fields inline — see EditPanel's own comment above its
+ * `Link`.
  */
 
 const PANTRY_LABELS: Record<string, string> = {
@@ -63,7 +68,9 @@ const ROLE_LABELS: Record<string, string> = {
 
 // The six values 0001_initial_schema.sql's `default_store` CHECK constraint
 // allows — a real `<select>` over exactly those, not a free-text field.
-const STORE_OPTIONS = ['Food Lion', 'GMart', 'Aldi', 'Compare Foods', "Sam's Club", 'Online'] as const
+// Exported (Session 9) so IngredientEditor.tsx's full editor reuses the same
+// list rather than a second hand-typed copy that could drift from it.
+export const STORE_OPTIONS = ['Food Lion', 'GMart', 'Aldi', 'Compare Foods', "Sam's Club", 'Online'] as const
 
 type LoadState = 'loading' | 'ready' | 'offline' | 'error'
 
@@ -87,7 +94,17 @@ function Chip({ children, tone = 'neutral' }: { children: ReactNode; tone?: 'neu
 }
 
 /** Edit mode's own panel — store, aisle, never-buy, and merge-into-another. */
-function EditPanel({ detail, onSaved, onMerged }: { detail: IngredientDetail; onSaved: () => void; onMerged: () => void }) {
+function EditPanel({
+  detail,
+  onSaved,
+  onMerged,
+  onClose,
+}: {
+  detail: IngredientDetail
+  onSaved: () => void
+  onMerged: () => void
+  onClose: () => void
+}) {
   const [editStore, setEditStore] = useState(detail.defaultStore ?? '')
   const [editAisles, setEditAisles] = useState<string[]>(detail.groceryLocation)
   const [aisleInput, setAisleInput] = useState('')
@@ -143,6 +160,23 @@ function EditPanel({ detail, onSaved, onMerged }: { detail: IngredientDetail; on
 
   return (
     <div className="flex flex-col gap-4">
+      {/* Session 9: this panel's quick store/aisle/never-buy edit stays
+          exactly as it was — it's the fast path for the grocery-list-
+          reachable case this modal exists for, and the merge flow below it
+          is untouched too. IngredientEditor.tsx is the NEW, fuller surface
+          (name, aliases, category, preferred brand, when it goes on the
+          list) reached from Pantry and the + menu — linked to here rather
+          than duplicated inline, so this modal doesn't grow fields that
+          have nothing to do with why someone opened it from the grocery
+          list or a recipe. */}
+      <Link
+        to={`/ingredients/${detail.id}/edit`}
+        onClick={onClose}
+        className="self-start text-xs font-medium text-accent-800 hover:underline"
+      >
+        Open the full ingredient editor (brand, category, restocking) →
+      </Link>
+
       <label className="flex flex-col gap-1 text-sm text-neutral-700">
         Default store
         <select
@@ -424,7 +458,7 @@ export function IngredientDetailModal({ ingredientId, onClose }: { ingredientId:
 
         <div className="flex flex-1 flex-col gap-3 overflow-y-auto p-4">
           {editing && detail ? (
-            <EditPanel detail={detail} onSaved={handleSaved} onMerged={handleMerged} />
+            <EditPanel detail={detail} onSaved={handleSaved} onMerged={handleMerged} onClose={onClose} />
           ) : (
             <>
               {status === 'loading' && <p className="text-sm text-neutral-600">Loading…</p>}

@@ -1,30 +1,24 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Pick } from './Pick'
 import * as api from '../lib/api'
-import type { PickCard, PickOptions, PickResult } from '../lib/api'
+import type { Plan, PickCard, PickOptions, PickResult, RecipeSummary, SnackIngredient } from '../lib/api'
 
 /**
- * Rewritten for the Blend redesign (2026-08-18).
+ * Rewritten for session 9's reorg — Search, Current plan, Narrow it down
+ * (six tiles), then one section per slot (Dinners, Lunches, Breakfasts,
+ * Snacks & Extras, Batch prep) instead of one shared six-card board. See
+ * Pick.tsx's own header for the fuller history, including the Blend
+ * rewrite this replaces bits of (reroll-pins-everything-else is preserved
+ * unchanged; what's new is that "everything else" can now span sections).
  *
- * The suite this replaces was built almost entirely around Keep vs. the
- * reroll pin list — a real shipped bug where writing a reroll's call-time
- * pin list into the state that drove the "Kept" badge made every untouched
- * card light up as kept after one swap. Blend has no keep concept: a card
- * is either added to the pool or it isn't, and the pin list is never
- * stored. That bug is now structurally impossible rather than merely
- * fixed, so those tests are retired.
- *
- * What replaces them is the guarantee underneath the bug, which still very
- * much matters and is still worth pinning down: a single-card reroll must
- * pin every other card on the board and exclude only the rejected one, so
- * exactly one position changes. Plus the board's own new behaviour —
- * auto-building on arrival, per-card add, and the filter rows mapping to
- * real request fields.
+ * `PickFilterTiles` and `RecipePickerSheet` have their own test files —
+ * what's covered here is the integration: that Pick wires their output
+ * into real request fields and real state, not their own internals.
  */
 
 // Must match PICK_SESSION_STORAGE_KEY in Pick.tsx.
-const PICK_SESSION_KEY = 'cooking-app:pick-session:v2'
+const PICK_SESSION_KEY = 'cooking-app:pick-session:v3'
 
 function card(overrides: Partial<PickCard> = {}): PickCard {
   return {
@@ -44,19 +38,48 @@ function card(overrides: Partial<PickCard> = {}): PickCard {
   }
 }
 
-function makeResult(cards: PickCard[]): PickResult {
-  return { planId: 1, seed: 1, cards, shortfalls: [], breakfasts: [], nudge: null }
+function makeResult(cards: PickCard[], overrides: Partial<PickResult> = {}): PickResult {
+  return { planId: 1, seed: 1, cards, shortfalls: [], breakfasts: [], nudge: null, ...overrides }
 }
 
 function makeOptions(overrides: Partial<PickOptions> = {}): PickOptions {
   return { cuisines: [], equipment: [], effortCounts: { low: 0, medium: 0, project: 0 }, ...overrides }
 }
 
-const cardA = card({ recipeId: 1, slug: 'card-a', title: 'Card A' })
-const cardB = card({ recipeId: 2, slug: 'card-b', title: 'Card B' })
-const cardC = card({ recipeId: 3, slug: 'card-c', title: 'Card C' })
-const cardD = card({ recipeId: 4, slug: 'card-d', title: 'Card D' })
-const cardE = card({ recipeId: 5, slug: 'card-e', title: 'Card E' })
+function makePlan(entries: Plan['entries'] = []): Plan {
+  return { planId: 1, startDate: '2026-09-01', entries, freezer: [] }
+}
+
+function recipe(overrides: Partial<RecipeSummary> = {}): RecipeSummary {
+  return {
+    id: 900,
+    slug: 'searched-recipe',
+    title: 'Searched Recipe',
+    mealType: 'Main',
+    cuisine: null,
+    cookTimeMinutes: null,
+    prepTimeMinutes: null,
+    servings: 2,
+    attributes: [],
+    equipment: [],
+    origin: null,
+    recipeVerified: false,
+    isComponent: false,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    timesCooked: 0,
+    hasRecipe: false,
+    heroImageKey: null,
+    ingredientSearchBlob: '',
+    ...overrides,
+  }
+}
+
+const cardA = card({ recipeId: 1, slug: 'card-a', title: 'Card A', slot: 'dinner' })
+const cardB = card({ recipeId: 2, slug: 'card-b', title: 'Card B', slot: 'dinner' })
+const cardC = card({ recipeId: 3, slug: 'card-c', title: 'Card C', slot: 'dinner' })
+const cardD = card({ recipeId: 4, slug: 'card-d', title: 'Card D', slot: 'dinner' })
+const cardE = card({ recipeId: 5, slug: 'card-e', title: 'Card E', slot: 'dinner' })
+const lunchCard = card({ recipeId: 20, slug: 'lunch-card', title: 'Lunch Card', slot: 'lunch' })
 
 beforeEach(() => {
   sessionStorage.clear()
@@ -66,53 +89,86 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-/** Mounts Pick and waits for the board it builds for itself on arrival. */
-async function renderBoard(cards: PickCard[] = [cardA, cardB, cardC, cardD], options = makeOptions()) {
+/** Mounts Pick and waits for the suggestions it builds for itself on
+ * arrival. Mocks every read this screen now makes (options, the board,
+ * the plan for "Current plan", and pantry snacks) so no real fetch runs. */
+async function renderBoard(
+  cards: PickCard[] = [cardA, cardB, cardC, cardD],
+  options = makeOptions(),
+  extra: { plan?: Plan; recipes?: RecipeSummary[]; snacks?: SnackIngredient[]; result?: Partial<PickResult> } = {},
+) {
   vi.spyOn(api, 'fetchPickOptions').mockResolvedValue(options)
-  const requestPick = vi.spyOn(api, 'requestPick').mockResolvedValueOnce(makeResult(cards))
+  const requestPick = vi.spyOn(api, 'requestPick').mockResolvedValueOnce(makeResult(cards, extra.result))
+  vi.spyOn(api, 'fetchPlan').mockResolvedValue(extra.plan ?? makePlan())
+  vi.spyOn(api, 'fetchRecipes').mockResolvedValue(extra.recipes ?? [])
+  vi.spyOn(api, 'fetchSnackIngredients').mockResolvedValue(extra.snacks ?? [])
 
   const view = render(<Pick onUnauthorized={vi.fn()} />)
 
-  expect(await screen.findByText(cards[0].title)).toBeInTheDocument()
+  expect(await screen.findByText(cards[0]?.title ?? 'Nothing matches')).toBeInTheDocument()
   return Object.assign(requestPick, { unmountView: view.unmount })
 }
 
-describe('Pick — the board builds itself', () => {
-  it('requests a board on arrival, with no "show me options" step', async () => {
+describe('Pick — the suggestions build themselves on arrival', () => {
+  it('requests suggestions on arrival, with no "show me options" step', async () => {
     const requestPick = await renderBoard()
 
     await waitFor(() => expect(requestPick).toHaveBeenCalledTimes(1))
     expect(screen.getByText('Card A')).toBeInTheDocument()
     expect(screen.getByText('Card D')).toBeInTheDocument()
-    expect(screen.getByText('4 on the board')).toBeInTheDocument()
   })
 
-  it('asks for the §6.4 default slot mix when no meal-type chip is selected', async () => {
+  it('asks for the default per-section counts across every slot when nothing narrows it', async () => {
     const requestPick = await renderBoard()
 
     const request = requestPick.mock.calls[0][0]
-    expect(request.dinners).toBe(4)
-    expect(request.lunches).toBe(2)
-    expect(request.batchPrep).toBe(1)
+    expect(request.dinners).toBe(6)
+    expect(request.lunches).toBe(4)
+    expect(request.breakfasts).toBe(3)
+    expect(request.snacks).toBe(4)
+    expect(request.batchPrep).toBe(2)
     expect(request.maxCookTime).toBeNull()
   })
 
-  it('says so plainly when nothing matches the filters', async () => {
+  it('says so within the section when nothing matches, not by blanking the whole page', async () => {
     await renderBoard([cardA])
     const requestPick = vi.mocked(api.requestPick)
     requestPick.mockResolvedValueOnce(makeResult([]))
 
-    fireEvent.click(screen.getByRole('button', { name: 'Lunch' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Meal Type' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Dinner' }))
 
-    expect(await screen.findByText('Nothing matches all of that.')).toBeInTheDocument()
+    expect(await screen.findByText(/Nothing matches for dinners/)).toBeInTheDocument()
   })
 })
 
-describe('Pick — reroll keeps every other card in place', () => {
-  it('pins the other cards and excludes only the rerolled one — the guarantee under the old Keep bug', async () => {
-    const requestPick = await renderBoard()
+describe('Pick — the page order', () => {
+  it('renders Search, then Current plan, then Narrow it down, ahead of any slot section', async () => {
+    await renderBoard([cardA])
 
-    requestPick.mockResolvedValueOnce(makeResult([cardA, cardC, cardD, cardE]))
+    const headingTexts = screen.getAllByRole('heading').map((h) => h.textContent)
+    expect(screen.getByText('SEARCH')).toBeInTheDocument()
+    expect(headingTexts.indexOf('Current plan')).toBeGreaterThan(-1)
+    expect(headingTexts.indexOf('Current plan')).toBeLessThan(headingTexts.indexOf('Dinners'))
+  })
+
+  it('renders sections in Dinners, Lunches, Breakfasts, Snacks & Extras, Batch prep order', async () => {
+    await renderBoard([cardA, lunchCard], makeOptions(), {
+      result: { breakfasts: [{ recipeId: 50, slug: 'oats', title: 'Oats', heroImageKey: null, cookTimeMinutes: 5 }] },
+    })
+
+    const headingTexts = screen.getAllByRole('heading').map((h) => h.textContent)
+    const order = ['Dinners', 'Lunches', 'Breakfasts'].map((h) => headingTexts.indexOf(h))
+    expect(order[0]).toBeLessThan(order[1])
+    expect(order[1]).toBeLessThan(order[2])
+  })
+})
+
+describe('Pick — reroll keeps every other card in place, across sections', () => {
+  it('pins the other cards (even a different slot) and excludes only the rerolled one', async () => {
+    const requestPick = await renderBoard([cardA, cardB, lunchCard])
+
+    requestPick.mockResolvedValueOnce(makeResult([cardA, cardC, lunchCard]))
     fireEvent.click(screen.getByRole('button', { name: 'Swap this suggestion — Card B' }))
 
     await waitFor(() => expect(requestPick).toHaveBeenCalledTimes(2))
@@ -122,28 +178,26 @@ describe('Pick — reroll keeps every other card in place', () => {
     expect(secondCallRequest.locked).toEqual(
       expect.arrayContaining([
         { slot: 'dinner', recipeId: 1 }, // Card A
-        { slot: 'dinner', recipeId: 3 }, // Card C
-        { slot: 'dinner', recipeId: 4 }, // Card D
+        { slot: 'lunch', recipeId: 20 }, // the lunch card, a different section entirely
       ]),
     )
-    expect(secondCallRequest.locked).toHaveLength(3)
+    expect(secondCallRequest.locked).toHaveLength(2)
   })
 
-  it('replaces only the rerolled card on screen', async () => {
-    const requestPick = await renderBoard()
+  it('a section reroll pins every card outside that section and excludes only that section\'s own cards', async () => {
+    const requestPick = await renderBoard([cardA, cardB, lunchCard])
 
-    requestPick.mockResolvedValueOnce(makeResult([cardA, cardC, cardD, cardE]))
-    fireEvent.click(screen.getByRole('button', { name: 'Swap this suggestion — Card B' }))
+    requestPick.mockResolvedValueOnce(makeResult([cardC, cardD, lunchCard]))
+    fireEvent.click(screen.getByRole('button', { name: 'Reroll Dinners' }))
 
-    await screen.findByText('Card E')
-    expect(screen.queryByText('Card B')).not.toBeInTheDocument()
-    expect(screen.getByText('Card A')).toBeInTheDocument()
-    expect(screen.getByText('Card C')).toBeInTheDocument()
-    expect(screen.getByText('Card D')).toBeInTheDocument()
+    await waitFor(() => expect(requestPick).toHaveBeenCalledTimes(2))
+    const request = requestPick.mock.calls[1][0]
+    expect(request.exclude).toEqual(expect.arrayContaining([1, 2]))
+    expect(request.locked).toEqual([{ slot: 'lunch', recipeId: 20 }])
   })
 
-  it('reroll-all pins nothing, so the whole board can change', async () => {
-    const requestPick = await renderBoard()
+  it('reroll-all pins nothing, so every section can change', async () => {
+    const requestPick = await renderBoard([cardA])
 
     requestPick.mockResolvedValueOnce(makeResult([cardE]))
     fireEvent.click(screen.getByRole('button', { name: /Reroll all/ }))
@@ -160,23 +214,22 @@ describe('Pick — adding a card to the plan', () => {
 
     fireEvent.click(screen.getAllByRole('button', { name: 'Add to plan' })[0])
 
-    await waitFor(() =>
-      expect(submitOp).toHaveBeenCalledWith('plan.add_entry', { recipeId: 1, slot: 'dinner', assignedDate: null }),
-    )
-    // The card it was tapped on now reads as in the pool; its sibling does not.
+    await waitFor(() => expect(submitOp).toHaveBeenCalledWith('plan.add_entry', { recipeId: 1, slot: 'dinner', assignedDate: null }))
     expect(await screen.findByRole('button', { name: 'In the plan' })).toBeInTheDocument()
     expect(screen.getAllByRole('button', { name: 'Add to plan' })).toHaveLength(1)
   })
 
-  it('counts what has been added in the footer action', async () => {
-    await renderBoard([cardA, cardB])
+  it('an added card immediately shows up in "Current plan" without waiting on a plan refetch', async () => {
+    await renderBoard([cardA])
     vi.spyOn(api, 'submitOp').mockResolvedValue(true)
 
-    expect(screen.getByRole('button', { name: /Done — 0 added/ })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Add to plan' }))
 
-    fireEvent.click(screen.getAllByRole('button', { name: 'Add to plan' })[0])
-
-    expect(await screen.findByRole('button', { name: /Done — 1 added/ })).toBeInTheDocument()
+    await waitFor(() => expect(api.submitOp).toHaveBeenCalled())
+    // fetchPlan was mocked to return an empty plan and is never re-called —
+    // this only appears via the local overlay.
+    expect(screen.getByRole('heading', { name: 'Current plan' })).toBeInTheDocument()
+    expect(screen.getAllByText('Card A').length).toBeGreaterThan(1)
   })
 
   it('leaves the card alone when the write fails, rather than lying about it', async () => {
@@ -191,11 +244,51 @@ describe('Pick — adding a card to the plan', () => {
   })
 })
 
-describe('Pick — the filter rows map to real request fields', () => {
+describe('Pick — Current plan overlays the fetched plan', () => {
+  it('shows entries already in the fetched plan', async () => {
+    await renderBoard([cardA], makeOptions(), {
+      plan: makePlan([
+        {
+          id: 10,
+          recipeId: 300,
+          recipeSlug: 'existing',
+          recipeTitle: 'Existing Dinner',
+          heroImageKey: null,
+          mealType: 'Main',
+          cuisine: null,
+          cookTimeMinutes: null,
+          isComponent: false,
+          assignedDate: null,
+          slot: 'dinner',
+          status: 'planned',
+          autoAdded: false,
+          warnings: [],
+        },
+      ]),
+    })
+
+    expect(await screen.findByText('Existing Dinner')).toBeInTheDocument()
+  })
+})
+
+describe('Pick — Search adds a recipe with its inferred slot', () => {
+  it('checking a search result writes plan.add_entry and surfaces it in Current plan', async () => {
+    await renderBoard([cardA], makeOptions(), { recipes: [recipe({ id: 77, title: 'Weeknight Tacos', mealType: 'Main' })] })
+    const submitOp = vi.spyOn(api, 'submitOp').mockResolvedValue(true)
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Weeknight Tacos' }))
+
+    await waitFor(() => expect(submitOp).toHaveBeenCalledWith('plan.add_entry', { recipeId: 77, slot: 'dinner', assignedDate: null }))
+    expect(await screen.findAllByText('Weeknight Tacos')).not.toHaveLength(0)
+  })
+})
+
+describe('Pick — the filter tiles map to real request fields', () => {
   it('a cuisine chip goes through as `cuisines`', async () => {
     const requestPick = await renderBoard([cardA], makeOptions({ cuisines: [{ name: 'Thai', count: 12 }] }))
 
     requestPick.mockResolvedValueOnce(makeResult([cardB]))
+    fireEvent.click(screen.getByRole('button', { name: 'Cuisine' }))
     fireEvent.click(screen.getByRole('button', { name: 'Thai' }))
 
     await waitFor(() => expect(requestPick).toHaveBeenCalledTimes(2))
@@ -206,46 +299,34 @@ describe('Pick — the filter rows map to real request fields', () => {
     const requestPick = await renderBoard([cardA])
 
     requestPick.mockResolvedValueOnce(makeResult([cardB]))
+    fireEvent.click(screen.getByRole('button', { name: 'Time' }))
     fireEvent.click(screen.getByRole('button', { name: '≤ 30 min' }))
 
     await waitFor(() => expect(requestPick).toHaveBeenCalledTimes(2))
     expect(requestPick.mock.calls[1][0].maxCookTime).toBe(30)
   })
 
-  it('selecting one meal type asks for the whole board in that slot', async () => {
+  it('selecting one meal type narrows to just that section\'s own count, zeroing the rest', async () => {
     const requestPick = await renderBoard([cardA])
 
-    requestPick.mockResolvedValueOnce(makeResult([cardB]))
+    requestPick.mockResolvedValueOnce(makeResult([lunchCard]))
+    fireEvent.click(screen.getByRole('button', { name: 'Meal Type' }))
     fireEvent.click(screen.getByRole('button', { name: 'Lunch' }))
 
     await waitFor(() => expect(requestPick).toHaveBeenCalledTimes(2))
     const request = requestPick.mock.calls[1][0]
-    expect(request.lunches).toBe(6)
+    expect(request.lunches).toBe(4)
     expect(request.dinners).toBe(0)
+    expect(request.breakfasts).toBe(0)
+    expect(request.snacks).toBe(0)
     expect(request.batchPrep).toBe(0)
   })
 
-  it('selecting two meal types splits the board between them', async () => {
-    const requestPick = await renderBoard([cardA])
-
-    requestPick.mockResolvedValueOnce(makeResult([cardB]))
-    fireEvent.click(screen.getByRole('button', { name: 'Dinner' }))
-    await waitFor(() => expect(requestPick).toHaveBeenCalledTimes(2))
-
-    requestPick.mockResolvedValueOnce(makeResult([cardC]))
-    fireEvent.click(screen.getByRole('button', { name: 'Lunch' }))
-    await waitFor(() => expect(requestPick).toHaveBeenCalledTimes(3))
-
-    const request = requestPick.mock.calls[2][0]
-    expect(request.dinners).toBe(3)
-    expect(request.lunches).toBe(3)
-    expect(request.batchPrep).toBe(0)
-  })
-
-  it('clearing the filters resets every one of them in a single request', async () => {
+  it('clearing the filters resets every one of the six facets in a single request', async () => {
     const requestPick = await renderBoard([cardA], makeOptions({ cuisines: [{ name: 'Thai', count: 12 }] }))
 
     requestPick.mockResolvedValueOnce(makeResult([cardB]))
+    fireEvent.click(screen.getByRole('button', { name: 'Cuisine' }))
     fireEvent.click(screen.getByRole('button', { name: 'Thai' }))
     await waitFor(() => expect(requestPick).toHaveBeenCalledTimes(2))
 
@@ -256,7 +337,58 @@ describe('Pick — the filter rows map to real request fields', () => {
     const request = requestPick.mock.calls[2][0]
     expect(request.cuisines).toEqual([])
     expect(request.maxCookTime).toBeNull()
-    expect(request.dinners).toBe(4)
+    expect(request.dinners).toBe(6)
+  })
+})
+
+describe('Pick — Breakfasts section', () => {
+  it('shows the standing rotation as read-only pills above the suggestions', async () => {
+    await renderBoard([cardA], makeOptions(), {
+      result: { breakfasts: [{ recipeId: 50, slug: 'oats', title: 'Overnight Oats', heroImageKey: null, cookTimeMinutes: 5 }] },
+    })
+
+    expect(await screen.findByText('Overnight Oats')).toBeInTheDocument()
+    expect(screen.getByText('From your standing rotation.')).toBeInTheDocument()
+  })
+
+  it('the §6.4.1 nudge defers its plan.add_entry write to Done, not the moment it\'s accepted', async () => {
+    await renderBoard([cardA], makeOptions(), {
+      result: { nudge: { recipeId: 60, slug: 'new-thing', title: 'Something New', heroImageKey: null, cookTimeMinutes: 10 } },
+    })
+    const submitOp = vi.spyOn(api, 'submitOp').mockResolvedValue(true)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add it' }))
+    expect(submitOp).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: /Done —/ }))
+
+    await waitFor(() => expect(submitOp).toHaveBeenCalledWith('plan.add_entry', { recipeId: 60, slot: 'breakfast', assignedDate: null }))
+    expect(submitOp).toHaveBeenCalledWith('breakfast.resolve_suggestion', { recipeId: 60, outcome: 'accepted' })
+  })
+})
+
+describe('Pick — Snacks & Extras mixes two different kinds of row', () => {
+  it('a recipe card in the snack slot fires plan.add_entry', async () => {
+    const snackCard = card({ recipeId: 70, slug: 'trail-mix-recipe', title: 'Snack Recipe', slot: 'snack' })
+    await renderBoard([cardA, snackCard])
+    const submitOp = vi.spyOn(api, 'submitOp').mockResolvedValue(true)
+
+    const snackSection = screen.getByRole('heading', { name: 'Snacks & Extras' }).closest('section') as HTMLElement
+    fireEvent.click(within(snackSection).getByRole('button', { name: 'Add to plan' }))
+
+    await waitFor(() => expect(submitOp).toHaveBeenCalledWith('plan.add_entry', { recipeId: 70, slot: 'snack', assignedDate: null }))
+  })
+
+  it('a pantry snack fires grocery.add_manual, never plan.add_entry', async () => {
+    await renderBoard([cardA], makeOptions(), {
+      snacks: [{ ingredientId: 500, name: 'Tortilla Chips', preferredBrand: null, defaultStore: null, status: null }],
+    })
+    const submitOp = vi.spyOn(api, 'submitOp').mockResolvedValue(true)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Add Tortilla Chips to the grocery list' }))
+
+    await waitFor(() => expect(submitOp).toHaveBeenCalledWith('grocery.add_manual', { listId: null, ingredientId: 500 }))
+    expect(submitOp).not.toHaveBeenCalledWith('plan.add_entry', expect.anything())
   })
 })
 
@@ -268,10 +400,10 @@ describe('Pick — session persistence across unmount/remount', () => {
 
     requestPick.unmountView()
 
-    // Simulate the round trip through Recipe Detail and back: a fresh
-    // mount, options refetched (per spec — not persisted), and no new
-    // requestPick call, because the board comes back from storage.
     vi.spyOn(api, 'fetchPickOptions').mockResolvedValue(makeOptions())
+    vi.spyOn(api, 'fetchPlan').mockResolvedValue(makePlan())
+    vi.spyOn(api, 'fetchRecipes').mockResolvedValue([])
+    vi.spyOn(api, 'fetchSnackIngredients').mockResolvedValue([])
     render(<Pick onUnauthorized={vi.fn()} />)
 
     expect(await screen.findByText('Card A')).toBeInTheDocument()
@@ -282,8 +414,8 @@ describe('Pick — session persistence across unmount/remount', () => {
   it('a restored session does not come back stuck busy', async () => {
     await renderBoard([cardA])
 
-    expect(screen.getByText('1 on the board')).toBeInTheDocument()
     expect(screen.queryByText('Thinking…')).not.toBeInTheDocument()
+    expect(screen.getByText('1 suggested')).toBeInTheDocument()
   })
 
   it('finishing clears the persisted session so the board cannot be added twice', async () => {
@@ -302,6 +434,9 @@ describe('Pick — session persistence across unmount/remount', () => {
     sessionStorage.setItem(PICK_SESSION_KEY, '{not valid json')
     vi.spyOn(api, 'fetchPickOptions').mockResolvedValue(makeOptions())
     vi.spyOn(api, 'requestPick').mockResolvedValue(makeResult([cardA]))
+    vi.spyOn(api, 'fetchPlan').mockResolvedValue(makePlan())
+    vi.spyOn(api, 'fetchRecipes').mockResolvedValue([])
+    vi.spyOn(api, 'fetchSnackIngredients').mockResolvedValue([])
 
     expect(() => render(<Pick onUnauthorized={vi.fn()} />)).not.toThrow()
     expect(await screen.findByText('Card A')).toBeInTheDocument()

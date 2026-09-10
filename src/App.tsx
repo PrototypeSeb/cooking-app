@@ -35,6 +35,9 @@ const EditRecipe = lazy(() => import('./pages/EditRecipe').then((m) => ({ defaul
 // Phase 8: reached from Settings, not the tab bar — not a daily surface,
 // so it stays lazy like every other secondary screen here.
 const IngredientCleanup = lazy(() => import('./pages/IngredientCleanup').then((m) => ({ default: m.IngredientCleanup })))
+// Session 9: reached from the + menu (create) and a Pantry row (edit) —
+// neither is a cold-launch path, so lazy like everything else on this list.
+const IngredientEditor = lazy(() => import('./pages/IngredientEditor').then((m) => ({ default: m.IngredientEditor })))
 
 type AuthState = 'checking' | 'authenticated' | 'unauthenticated'
 
@@ -129,6 +132,8 @@ function AppRoutes({ onUnauthorized }: { onUnauthorized: () => void }) {
   if (route.name === 'add') return <AddRecipe onUnauthorized={onUnauthorized} />
   if (route.name === 'edit') return <EditRecipe slug={route.slug} onUnauthorized={onUnauthorized} />
   if (route.name === 'cleanup') return <IngredientCleanup onUnauthorized={onUnauthorized} />
+  if (route.name === 'ingredientNew') return <IngredientEditor onUnauthorized={onUnauthorized} />
+  if (route.name === 'ingredientEdit') return <IngredientEditor ingredientId={route.id} onUnauthorized={onUnauthorized} />
   return <Home onUnauthorized={onUnauthorized} />
 }
 
@@ -153,7 +158,12 @@ function AppShell({ onUnauthorized }: { onUnauthorized: () => void }) {
   // one screen shouldn't follow you to the next, and shouldn't take the
   // chrome (InstallBanner/indicator/TabBar) down with it either, which is
   // exactly what happened with no boundary at all (see ErrorBoundary.tsx).
-  const routeKey = route.name === 'detail' || route.name === 'edit' ? `${route.name}:${route.slug}` : route.name
+  const routeKey =
+    route.name === 'detail' || route.name === 'edit'
+      ? `${route.name}:${route.slug}`
+      : route.name === 'ingredientEdit'
+        ? `${route.name}:${route.id}`
+        : route.name
   return (
     <>
       <InstallBanner />

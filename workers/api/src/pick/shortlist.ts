@@ -117,7 +117,13 @@ function slotCount(inputs: PickInputs, slot: Slot): number {
   if (slot === 'dinner') return inputs.dinners
   if (slot === 'lunch') return inputs.lunches
   if (slot === 'batch_prep') return inputs.batchPrep
-  return 0 // breakfasts never come from the wizard — see breakfast.ts (§6.4.1)
+  // Session 9: breakfast SUGGESTIONS (as opposed to the standing rotation,
+  // which auto-fills separately — see breakfast.ts §6.4.1 and
+  // routes/pick.ts's own `breakfasts` field in the response) and snacks
+  // both come from the wizard now, same as dinner/lunch/batch_prep.
+  if (slot === 'breakfast') return inputs.breakfasts
+  if (slot === 'snack') return inputs.snacks
+  return 0
 }
 
 /** How many of `candidate`'s ingredients are already in `basket`, as a capped bonus. */
@@ -316,11 +322,12 @@ export function buildShortlist(request: ShortlistRequest): Shortlist {
   const takenAcrossSlots: number[] = []
 
   // Change 2's ingredient-crossover basket. One running set across ALL
-  // three slots — dinner, lunch, and batch prep are one grocery trip — seeded
-  // as locked cards are encountered below and grown as each card is picked.
+  // slots — dinner, lunch, batch prep, and (Session 9) breakfast and snack
+  // are one grocery trip — seeded as locked cards are encountered below and
+  // grown as each card is picked.
   const basket = new Set<number>()
 
-  for (const slot of ['dinner', 'lunch', 'batch_prep'] as const) {
+  for (const slot of ['dinner', 'lunch', 'batch_prep', 'breakfast', 'snack'] as const) {
     const requested = slotCount(effective.inputs, slot)
     if (requested <= 0) continue
 

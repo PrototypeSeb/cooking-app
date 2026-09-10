@@ -9,6 +9,7 @@ import {
   type AppSettings,
   type RecipeSummary,
 } from '../lib/api'
+import { isStandalone } from '../lib/offline/install-prompt'
 import { getTimings, subscribeTimings, type TimingEntry } from '../lib/timing'
 import { Link } from '../router'
 
@@ -323,6 +324,77 @@ export function Settings({ onUnauthorized }: { onUnauthorized: () => void }) {
       </section>
 
       <ConnectionTimings />
+      <InstallDiagnostics />
     </div>
+  )
+}
+
+/**
+ * D-29's forensics.
+ *
+ * The installed PWA lost standalone mode and it took a live `curl` of two
+ * origins to work out why (two hostnames bound to one Worker, a manifest
+ * with no `id`, so iOS treated each origin as a different app). None of the
+ * four facts needed to reach that conclusion were visible from inside the
+ * app. They are now.
+ *
+ * Read as a snapshot, not live state: an actual install always relaunches
+ * into a fresh page load, so nothing here can change under a mounted
+ * component — the same reasoning as InstallBanner's `useState(isStandalone)`.
+ */
+const CANONICAL_ORIGIN = 'https://cooking.sebastianmoronta.com'
+
+function InstallDiagnostics() {
+  const [swScope, setSwScope] = useState<string>('checking…')
+
+  useEffect(() => {
+    if (!('serviceWorker' in navigator)) {
+      setSwScope('unsupported')
+      return
+    }
+    let cancelled = false
+    navigator.serviceWorker
+      .getRegistration()
+      .then((reg) => {
+        if (!cancelled) setSwScope(reg ? reg.scope : 'not registered')
+      })
+      .catch(() => {
+        if (!cancelled) setSwScope('unavailable')
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const standalone = isStandalone()
+  const origin = typeof window === 'undefined' ? '—' : window.location.origin
+  const onCanonicalOrigin = origin === CANONICAL_ORIGIN
+
+  const rows: Array<{ label: string; value: string; warn: boolean }> = [
+    { label: 'Running as', value: standalone ? 'Installed app' : 'Browser tab', warn: !standalone },
+    { label: 'Origin', value: origin, warn: !onCanonicalOrigin },
+    { label: 'Service worker', value: swScope, warn: swScope === 'not registered' || swScope === 'unsupported' },
+  ]
+
+  return (
+    <section className="flex flex-col gap-3 rounded-xl border border-neutral-200 bg-neutral-0 p-4">
+      <h2 className="text-sm font-medium text-neutral-800">Install</h2>
+      <dl className="flex flex-col gap-1.5">
+        {rows.map((row) => (
+          <div key={row.label} className="flex items-baseline justify-between gap-3 text-xs">
+            <dt className="shrink-0 text-neutral-700">{row.label}</dt>
+            <dd className={`truncate text-right ${row.warn ? 'font-bold text-accent-800' : 'text-neutral-800'}`}>{row.value}</dd>
+          </div>
+        ))}
+      </dl>
+      {(!standalone || !onCanonicalOrigin) && (
+        <p className="text-xs text-neutral-800">
+          For offline shopping to survive, this needs to run as an installed app from{' '}
+          <span className="font-bold">cooking.sebastianmoronta.com</span>. If a home-screen icon is showing browser bars,
+          delete it and re-add it from that address — an icon added from a different address stays a different app, and
+          that can't be repaired in place.
+        </p>
+      )}
+    </section>
   )
 }

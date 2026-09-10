@@ -1,0 +1,585 @@
+{
+  "generatedAt": "2026-09-10",
+  "note": "Snack catalogue seed for scripts/load-snacks.ts. Two kinds of row: `ingredients` are branded/bought pantry snacks (ingredient_type='Snack'); `recipes` are homemade snacks (meal_type='Snack'). NO PEANUTS anywhere in this file, by design — see CLAUDE.md's hard allergy rule. preferred_brand is null on every ingredient; the household's actual favourites are unknown and must be filled in by hand later. grocery_location values follow the existing 11-value taxonomy already live in the ingredients table (Middle Aisles / Frozen / Dairy / Canned / Asian Grocery Middle Aisles / Latin / etc.) rather than inventing new aisle names. `category` is informational only — the loader ignores it.",
+  "ingredients": [
+    { "name": "Lay's Classic Potato Chips", "aliases": ["potato chips", "lays"], "ingredientType": "Snack", "groceryLocation": ["Middle Aisles"], "defaultStore": "Food Lion", "usageFrequency": "Biweekly", "sourcingType": "By Exception", "defaultUnit": "bag", "containsAllergens": [], "preferredBrand": null, "category": "Chips" },
+    { "name": "Ruffles Cheddar & Sour Cream Chips", "aliases": ["ruffles"], "ingredientType": "Snack", "groceryLocation": ["Middle Aisles"], "defaultStore": "Food Lion", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "bag", "containsAllergens": [], "preferredBrand": null, "category": "Chips" },
+    { "name": "Doritos Nacho Cheese", "aliases": ["doritos"], "ingredientType": "Snack", "groceryLocation": ["Middle Aisles"], "defaultStore": "Food Lion", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "bag", "containsAllergens": [], "preferredBrand": null, "category": "Chips" },
+    { "name": "Fritos Original Corn Chips", "aliases": ["fritos"], "ingredientType": "Snack", "groceryLocation": ["Middle Aisles"], "defaultStore": "Food Lion", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "bag", "containsAllergens": [], "preferredBrand": null, "category": "Chips" },
+    { "name": "Kettle Cooked Potato Chips", "aliases": ["kettle chips"], "ingredientType": "Snack", "groceryLocation": ["Middle Aisles"], "defaultStore": "Aldi", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "bag", "containsAllergens": [], "preferredBrand": null, "category": "Chips" },
+    { "name": "Pita Chips", "aliases": [], "ingredientType": "Snack", "groceryLocation": ["Middle Aisles"], "defaultStore": "Food Lion", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "bag", "containsAllergens": [], "preferredBrand": null, "category": "Chips" },
+
+    { "name": "Skittles Original", "aliases": [], "ingredientType": "Snack", "groceryLocation": ["Middle Aisles"], "defaultStore": "Food Lion", "usageFrequency": "Rare", "sourcingType": "By Exception", "defaultUnit": "bag", "containsAllergens": [], "preferredBrand": null, "category": "Candy" },
+    { "name": "Starburst Original", "aliases": [], "ingredientType": "Snack", "groceryLocation": ["Middle Aisles"], "defaultStore": "Food Lion", "usageFrequency": "Rare", "sourcingType": "By Exception", "defaultUnit": "bag", "containsAllergens": [], "preferredBrand": null, "category": "Candy" },
+    { "name": "Sour Patch Kids", "aliases": [], "ingredientType": "Snack", "groceryLocation": ["Middle Aisles"], "defaultStore": "Food Lion", "usageFrequency": "Rare", "sourcingType": "By Exception", "defaultUnit": "bag", "containsAllergens": [], "preferredBrand": null, "category": "Candy" },
+    { "name": "Swedish Fish", "aliases": [], "ingredientType": "Snack", "groceryLocation": ["Middle Aisles"], "defaultStore": "Food Lion", "usageFrequency": "Rare", "sourcingType": "By Exception", "defaultUnit": "bag", "containsAllergens": [], "preferredBrand": null, "category": "Candy" },
+    { "name": "Twizzlers Strawberry", "aliases": ["twizzlers"], "ingredientType": "Snack", "groceryLocation": ["Middle Aisles"], "defaultStore": "Food Lion", "usageFrequency": "Rare", "sourcingType": "By Exception", "defaultUnit": "bag", "containsAllergens": [], "preferredBrand": null, "category": "Candy" },
+    { "name": "Kit Kat", "aliases": [], "ingredientType": "Snack", "groceryLocation": ["Middle Aisles"], "defaultStore": "Food Lion", "usageFrequency": "Rare", "sourcingType": "By Exception", "defaultUnit": "each", "containsAllergens": [], "preferredBrand": null, "category": "Candy" },
+    { "name": "Twix", "aliases": [], "ingredientType": "Snack", "groceryLocation": ["Middle Aisles"], "defaultStore": "Food Lion", "usageFrequency": "Rare", "sourcingType": "By Exception", "defaultUnit": "each", "containsAllergens": [], "preferredBrand": null, "category": "Candy" },
+    { "name": "Milky Way", "aliases": [], "ingredientType": "Snack", "groceryLocation": ["Middle Aisles"], "defaultStore": "Food Lion", "usageFrequency": "Rare", "sourcingType": "By Exception", "defaultUnit": "each", "containsAllergens": [], "preferredBrand": null, "category": "Candy" },
+    { "name": "Junior Mints", "aliases": [], "ingredientType": "Snack", "groceryLocation": ["Middle Aisles"], "defaultStore": "Food Lion", "usageFrequency": "Rare", "sourcingType": "By Exception", "defaultUnit": "box", "containsAllergens": [], "preferredBrand": null, "category": "Candy" },
+
+    { "name": "Ritz Crackers", "aliases": [], "ingredientType": "Snack", "groceryLocation": ["Middle Aisles"], "defaultStore": "Food Lion", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "box", "containsAllergens": [], "preferredBrand": null, "category": "Crackers" },
+    { "name": "Wheat Thins", "aliases": [], "ingredientType": "Snack", "groceryLocation": ["Middle Aisles"], "defaultStore": "Food Lion", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "box", "containsAllergens": [], "preferredBrand": null, "category": "Crackers" },
+    { "name": "Triscuits", "aliases": [], "ingredientType": "Snack", "groceryLocation": ["Middle Aisles"], "defaultStore": "Food Lion", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "box", "containsAllergens": [], "preferredBrand": null, "category": "Crackers" },
+    { "name": "Cheez-It", "aliases": [], "ingredientType": "Snack", "groceryLocation": ["Middle Aisles"], "defaultStore": "Food Lion", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "box", "containsAllergens": [], "preferredBrand": null, "category": "Crackers" },
+    { "name": "Goldfish Crackers", "aliases": ["goldfish"], "ingredientType": "Snack", "groceryLocation": ["Middle Aisles"], "defaultStore": "Food Lion", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "bag", "containsAllergens": [], "preferredBrand": null, "category": "Crackers" },
+    { "name": "Saltine Crackers", "aliases": ["saltines"], "ingredientType": "Snack", "groceryLocation": ["Middle Aisles"], "defaultStore": "Aldi", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "box", "containsAllergens": [], "preferredBrand": null, "category": "Crackers" },
+
+    { "name": "Oreo Cookies", "aliases": ["oreos"], "ingredientType": "Snack", "groceryLocation": ["Middle Aisles"], "defaultStore": "Food Lion", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "package", "containsAllergens": [], "preferredBrand": null, "category": "Cookies" },
+    { "name": "Chips Ahoy Cookies", "aliases": ["chips ahoy"], "ingredientType": "Snack", "groceryLocation": ["Middle Aisles"], "defaultStore": "Food Lion", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "package", "containsAllergens": [], "preferredBrand": null, "category": "Cookies" },
+    { "name": "Fig Newtons", "aliases": [], "ingredientType": "Snack", "groceryLocation": ["Middle Aisles"], "defaultStore": "Food Lion", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "package", "containsAllergens": [], "preferredBrand": null, "category": "Cookies" },
+    { "name": "Nilla Wafers", "aliases": [], "ingredientType": "Snack", "groceryLocation": ["Middle Aisles"], "defaultStore": "Food Lion", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "box", "containsAllergens": [], "preferredBrand": null, "category": "Cookies" },
+    { "name": "Biscoff Cookies", "aliases": ["lotus biscoff"], "ingredientType": "Snack", "groceryLocation": ["Middle Aisles"], "defaultStore": "Food Lion", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "package", "containsAllergens": [], "preferredBrand": null, "category": "Cookies" },
+
+    { "name": "Quaker Chewy Granola Bars", "aliases": ["granola bars"], "ingredientType": "Snack", "groceryLocation": ["Middle Aisles"], "defaultStore": "Food Lion", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "box", "containsAllergens": [], "preferredBrand": null, "category": "Bars" },
+    { "name": "KIND Bars (Almond & Cashew)", "aliases": ["kind bars"], "ingredientType": "Snack", "groceryLocation": ["Middle Aisles"], "defaultStore": "Food Lion", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "box", "containsAllergens": ["Tree Nuts"], "preferredBrand": null, "category": "Bars" },
+    { "name": "Clif Bar (Chocolate Chip)", "aliases": ["clif bar"], "ingredientType": "Snack", "groceryLocation": ["Middle Aisles"], "defaultStore": "Food Lion", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "box", "containsAllergens": [], "preferredBrand": null, "category": "Bars" },
+    { "name": "RXBAR (Chocolate Sea Salt)", "aliases": ["rx bar"], "ingredientType": "Snack", "groceryLocation": ["Middle Aisles"], "defaultStore": "Food Lion", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "box", "containsAllergens": ["Tree Nuts"], "preferredBrand": null, "category": "Bars" },
+    { "name": "Rice Krispies Treats (Store-Bought)", "aliases": [], "ingredientType": "Snack", "groceryLocation": ["Middle Aisles"], "defaultStore": "Food Lion", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "box", "containsAllergens": [], "preferredBrand": null, "category": "Bars" },
+    { "name": "Nature Valley Granola Bars (Oats & Honey)", "aliases": ["nature valley bars"], "ingredientType": "Snack", "groceryLocation": ["Middle Aisles"], "defaultStore": "Aldi", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "box", "containsAllergens": [], "preferredBrand": null, "category": "Bars" },
+    { "name": "Rice Krispies Cereal", "aliases": ["crisp rice cereal"], "ingredientType": "Snack", "groceryLocation": ["Middle Aisles"], "defaultStore": "Food Lion", "usageFrequency": "Rare", "sourcingType": "By Exception", "defaultUnit": "box", "containsAllergens": [], "preferredBrand": null, "category": "Bars" },
+    { "name": "Mini Marshmallows", "aliases": [], "ingredientType": "Snack", "groceryLocation": ["Middle Aisles"], "defaultStore": "Food Lion", "usageFrequency": "Rare", "sourcingType": "By Exception", "defaultUnit": "bag", "containsAllergens": [], "preferredBrand": null, "category": "Bars" },
+
+    { "name": "Butter Microwave Popcorn", "aliases": ["microwave popcorn"], "ingredientType": "Snack", "groceryLocation": ["Middle Aisles"], "defaultStore": "Food Lion", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "box", "containsAllergens": [], "preferredBrand": null, "category": "Popcorn" },
+    { "name": "SkinnyPop Popcorn (Ready-to-Eat)", "aliases": ["skinnypop"], "ingredientType": "Snack", "groceryLocation": ["Middle Aisles"], "defaultStore": "Food Lion", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "bag", "containsAllergens": [], "preferredBrand": null, "category": "Popcorn" },
+    { "name": "Kettle Corn (Bagged)", "aliases": ["kettle corn"], "ingredientType": "Snack", "groceryLocation": ["Middle Aisles"], "defaultStore": "Aldi", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "bag", "containsAllergens": [], "preferredBrand": null, "category": "Popcorn" },
+    { "name": "White Cheddar Popcorn", "aliases": [], "ingredientType": "Snack", "groceryLocation": ["Middle Aisles"], "defaultStore": "Food Lion", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "bag", "containsAllergens": [], "preferredBrand": null, "category": "Popcorn" },
+
+    { "name": "Roasted Salted Almonds", "aliases": [], "ingredientType": "Snack", "groceryLocation": ["Middle Aisles"], "defaultStore": "Sam's Club", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "bag", "containsAllergens": ["Tree Nuts"], "preferredBrand": null, "category": "Nuts & Seeds" },
+    { "name": "Roasted Salted Cashews", "aliases": [], "ingredientType": "Snack", "groceryLocation": ["Middle Aisles"], "defaultStore": "Sam's Club", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "bag", "containsAllergens": ["Tree Nuts"], "preferredBrand": null, "category": "Nuts & Seeds" },
+    { "name": "Roasted Pistachios (Shelled)", "aliases": ["pistachios"], "ingredientType": "Snack", "groceryLocation": ["Middle Aisles"], "defaultStore": "Food Lion", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "bag", "containsAllergens": ["Tree Nuts"], "preferredBrand": null, "category": "Nuts & Seeds" },
+    { "name": "Trail Mix (Store-Bought, Peanut-Free)", "aliases": ["trail mix"], "ingredientType": "Snack", "groceryLocation": ["Middle Aisles"], "defaultStore": "Sam's Club", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "bag", "containsAllergens": ["Tree Nuts"], "preferredBrand": null, "category": "Nuts & Seeds" },
+    { "name": "Roasted Sunflower Seeds", "aliases": [], "ingredientType": "Snack", "groceryLocation": ["Middle Aisles"], "defaultStore": "Food Lion", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "bag", "containsAllergens": [], "preferredBrand": null, "category": "Nuts & Seeds" },
+    { "name": "Almond Butter", "aliases": [], "ingredientType": "Snack", "groceryLocation": ["Middle Aisles"], "defaultStore": "Food Lion", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "jar", "containsAllergens": ["Tree Nuts"], "preferredBrand": null, "category": "Nuts & Seeds" },
+    { "name": "Mixed Nuts (Unsalted, Peanut-Free)", "aliases": ["mixed nuts"], "ingredientType": "Snack", "groceryLocation": ["Middle Aisles"], "defaultStore": "Sam's Club", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "bag", "containsAllergens": ["Tree Nuts"], "preferredBrand": null, "category": "Nuts & Seeds" },
+
+    { "name": "Dried Mango", "aliases": [], "ingredientType": "Snack", "groceryLocation": ["Middle Aisles"], "defaultStore": "Food Lion", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "bag", "containsAllergens": [], "preferredBrand": null, "category": "Dried Fruit" },
+    { "name": "Dried Apricots", "aliases": [], "ingredientType": "Snack", "groceryLocation": ["Middle Aisles"], "defaultStore": "Food Lion", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "bag", "containsAllergens": [], "preferredBrand": null, "category": "Dried Fruit" },
+    { "name": "Raisins", "aliases": [], "ingredientType": "Snack", "groceryLocation": ["Middle Aisles"], "defaultStore": "Aldi", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "box", "containsAllergens": [], "preferredBrand": null, "category": "Dried Fruit" },
+    { "name": "Dried Cranberries (Craisins)", "aliases": ["craisins"], "ingredientType": "Snack", "groceryLocation": ["Middle Aisles"], "defaultStore": "Food Lion", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "bag", "containsAllergens": [], "preferredBrand": null, "category": "Dried Fruit" },
+    { "name": "Banana Chips", "aliases": [], "ingredientType": "Snack", "groceryLocation": ["Middle Aisles"], "defaultStore": "Food Lion", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "bag", "containsAllergens": [], "preferredBrand": null, "category": "Dried Fruit" },
+
+    { "name": "Ice Cream Sandwiches", "aliases": [], "ingredientType": "Snack", "groceryLocation": ["Frozen"], "defaultStore": "Food Lion", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "box", "containsAllergens": [], "preferredBrand": null, "category": "Frozen Treats" },
+    { "name": "Fudge Bars", "aliases": [], "ingredientType": "Snack", "groceryLocation": ["Frozen"], "defaultStore": "Aldi", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "box", "containsAllergens": [], "preferredBrand": null, "category": "Frozen Treats" },
+    { "name": "Klondike Bars", "aliases": [], "ingredientType": "Snack", "groceryLocation": ["Frozen"], "defaultStore": "Food Lion", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "box", "containsAllergens": [], "preferredBrand": null, "category": "Frozen Treats" },
+    { "name": "Fruit Popsicles", "aliases": [], "ingredientType": "Snack", "groceryLocation": ["Frozen"], "defaultStore": "Aldi", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "box", "containsAllergens": [], "preferredBrand": null, "category": "Frozen Treats" },
+    { "name": "Vanilla Ice Cream (Half Gallon)", "aliases": [], "ingredientType": "Snack", "groceryLocation": ["Frozen"], "defaultStore": "Sam's Club", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "carton", "containsAllergens": [], "preferredBrand": null, "category": "Frozen Treats" },
+
+    { "name": "Coca-Cola (12-Pack Cans)", "aliases": ["coke"], "ingredientType": "Snack", "groceryLocation": ["Middle Aisles"], "defaultStore": "Sam's Club", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "pack", "containsAllergens": [], "preferredBrand": null, "category": "Drinks" },
+    { "name": "Ginger Ale", "aliases": [], "ingredientType": "Snack", "groceryLocation": ["Middle Aisles"], "defaultStore": "Food Lion", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "bottle", "containsAllergens": [], "preferredBrand": null, "category": "Drinks" },
+    { "name": "Root Beer", "aliases": [], "ingredientType": "Snack", "groceryLocation": ["Middle Aisles"], "defaultStore": "Food Lion", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "bottle", "containsAllergens": [], "preferredBrand": null, "category": "Drinks" },
+    { "name": "Gatorade (Variety Pack)", "aliases": [], "ingredientType": "Snack", "groceryLocation": ["Middle Aisles"], "defaultStore": "Sam's Club", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "pack", "containsAllergens": [], "preferredBrand": null, "category": "Drinks" },
+    { "name": "Sparkling Water (Flavored, Variety Pack)", "aliases": ["la croix", "sparkling water"], "ingredientType": "Snack", "groceryLocation": ["Middle Aisles"], "defaultStore": "Aldi", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "pack", "containsAllergens": [], "preferredBrand": null, "category": "Drinks" },
+    { "name": "Jarritos (Mexican Soda, Assorted Flavors)", "aliases": ["jarritos"], "ingredientType": "Snack", "groceryLocation": ["Latin", "Middle Aisles"], "defaultStore": "Compare Foods", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "bottle", "containsAllergens": [], "preferredBrand": null, "category": "Drinks" },
+    { "name": "Calpis (Japanese Soda Concentrate)", "aliases": ["calpico"], "ingredientType": "Snack", "groceryLocation": ["Asian Grocery Middle Aisles"], "defaultStore": "GMart", "usageFrequency": "Rare", "sourcingType": "By Exception", "defaultUnit": "bottle", "containsAllergens": [], "preferredBrand": null, "category": "Drinks" },
+
+    { "name": "Guacamole (Store-Bought)", "aliases": ["wholly guacamole"], "ingredientType": "Snack", "groceryLocation": ["Dairy"], "defaultStore": "Food Lion", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "tub", "containsAllergens": [], "preferredBrand": null, "category": "Dips & Salsas" },
+    { "name": "Hummus (Store-Bought)", "aliases": [], "ingredientType": "Snack", "groceryLocation": ["Dairy"], "defaultStore": "Food Lion", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "tub", "containsAllergens": [], "preferredBrand": null, "category": "Dips & Salsas" },
+    { "name": "Queso Dip (Jarred)", "aliases": ["queso"], "ingredientType": "Snack", "groceryLocation": ["Canned"], "defaultStore": "Food Lion", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "jar", "containsAllergens": [], "preferredBrand": null, "category": "Dips & Salsas" },
+    { "name": "French Onion Dip", "aliases": [], "ingredientType": "Snack", "groceryLocation": ["Dairy"], "defaultStore": "Food Lion", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "tub", "containsAllergens": [], "preferredBrand": null, "category": "Dips & Salsas" },
+    { "name": "Spinach Artichoke Dip (Store-Bought)", "aliases": [], "ingredientType": "Snack", "groceryLocation": ["Dairy"], "defaultStore": "Sam's Club", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "tub", "containsAllergens": [], "preferredBrand": null, "category": "Dips & Salsas" },
+
+    { "name": "Pocky (Chocolate)", "aliases": ["pocky"], "ingredientType": "Snack", "groceryLocation": ["Asian Grocery Middle Aisles"], "defaultStore": "GMart", "usageFrequency": "Rare", "sourcingType": "By Exception", "defaultUnit": "box", "containsAllergens": [], "preferredBrand": null, "category": "Asian Snacks" },
+    { "name": "Hi-Chew (Assorted Fruit)", "aliases": ["hi-chew"], "ingredientType": "Snack", "groceryLocation": ["Asian Grocery Middle Aisles"], "defaultStore": "GMart", "usageFrequency": "Rare", "sourcingType": "By Exception", "defaultUnit": "bag", "containsAllergens": [], "preferredBrand": null, "category": "Asian Snacks" },
+    { "name": "Shrimp Chips (Calbee)", "aliases": ["shrimp chips"], "ingredientType": "Snack", "groceryLocation": ["Asian Grocery Middle Aisles"], "defaultStore": "GMart", "usageFrequency": "Rare", "sourcingType": "By Exception", "defaultUnit": "bag", "containsAllergens": ["Shellfish"], "preferredBrand": null, "category": "Asian Snacks" },
+    { "name": "Rice Crackers (Senbei, Peanut-Free)", "aliases": ["senbei", "rice crackers"], "ingredientType": "Snack", "groceryLocation": ["Asian Grocery Middle Aisles"], "defaultStore": "GMart", "usageFrequency": "Rare", "sourcingType": "By Exception", "defaultUnit": "bag", "containsAllergens": [], "preferredBrand": null, "category": "Asian Snacks" },
+    { "name": "Roasted Seaweed Snack (Individual Packs)", "aliases": ["seaweed snacks", "nori snacks"], "ingredientType": "Snack", "groceryLocation": ["Asian Grocery Middle Aisles"], "defaultStore": "GMart", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "box", "containsAllergens": [], "preferredBrand": null, "category": "Asian Snacks" },
+    { "name": "Ramune Soda", "aliases": ["ramune"], "ingredientType": "Snack", "groceryLocation": ["Asian Grocery Middle Aisles"], "defaultStore": "GMart", "usageFrequency": "Rare", "sourcingType": "By Exception", "defaultUnit": "bottle", "containsAllergens": [], "preferredBrand": null, "category": "Asian Snacks" },
+
+    { "name": "Takis Fuego", "aliases": ["takis"], "ingredientType": "Snack", "groceryLocation": ["Latin", "Middle Aisles"], "defaultStore": "Compare Foods", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "bag", "containsAllergens": [], "preferredBrand": null, "category": "Latin Snacks" },
+    { "name": "Plantain Chips", "aliases": ["mariquitas", "platanitos"], "ingredientType": "Snack", "groceryLocation": ["Latin", "Middle Aisles"], "defaultStore": "Compare Foods", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "bag", "containsAllergens": [], "preferredBrand": null, "category": "Latin Snacks" },
+    { "name": "Gansito (Bimbo)", "aliases": ["gansito"], "ingredientType": "Snack", "groceryLocation": ["Latin", "Middle Aisles"], "defaultStore": "Compare Foods", "usageFrequency": "Rare", "sourcingType": "By Exception", "defaultUnit": "each", "containsAllergens": [], "preferredBrand": null, "category": "Latin Snacks" },
+    { "name": "Pulparindo (Tamarind Candy)", "aliases": ["pulparindo"], "ingredientType": "Snack", "groceryLocation": ["Latin", "Middle Aisles"], "defaultStore": "Compare Foods", "usageFrequency": "Rare", "sourcingType": "By Exception", "defaultUnit": "each", "containsAllergens": [], "preferredBrand": null, "category": "Latin Snacks" },
+    { "name": "Duvalin", "aliases": [], "ingredientType": "Snack", "groceryLocation": ["Latin", "Middle Aisles"], "defaultStore": "Compare Foods", "usageFrequency": "Rare", "sourcingType": "By Exception", "defaultUnit": "each", "containsAllergens": ["Tree Nuts"], "preferredBrand": null, "category": "Latin Snacks" },
+    { "name": "Tajín Seasoning", "aliases": ["tajin"], "ingredientType": "Snack", "groceryLocation": ["Latin", "Middle Aisles"], "defaultStore": "Compare Foods", "usageFrequency": "Monthly", "sourcingType": "By Exception", "defaultUnit": "container", "containsAllergens": [], "preferredBrand": null, "category": "Latin Snacks" }
+  ],
+  "recipes": [
+    {
+      "slug": "stovetop-popcorn",
+      "title": "Stovetop Popcorn",
+      "mealType": "Snack",
+      "cuisine": "American",
+      "cookTimeMinutes": 8,
+      "prepTimeMinutes": 2,
+      "servings": 2,
+      "attributes": ["Fast", "Gluten Free"],
+      "equipment": ["Stovetop"],
+      "origin": "Generated",
+      "notes": null,
+      "ingredients": [
+        { "displayText": "3 tbsp vegetable oil", "ingredientName": "Vegetable Oil", "amount": 3, "unit": "tbsp" },
+        { "displayText": "1/2 cup popcorn kernels", "ingredientName": "Popcorn", "amount": 0.5, "unit": "cup" },
+        { "displayText": "1/2 tsp coarse kosher salt", "ingredientName": "Coarse Kosher Salt", "amount": 0.5, "unit": "tsp" },
+        { "displayText": "2 tbsp stick butter, melted (optional)", "ingredientName": "Stick Butter", "amount": 2, "unit": "tbsp", "prepNote": "melted", "isOptional": true }
+      ],
+      "steps": [
+        { "position": 1, "text": "Heat the vegetable oil in a large heavy-bottomed pot over medium-high heat, with 3 kernels dropped in as testers.", "durationMinutes": 2, "isPassive": false, "station": "stove" },
+        { "position": 2, "text": "Once the test kernels pop, add the rest of the popcorn kernels in an even layer, cover, and remove from heat for 30 seconds to let the oil temperature even out.", "durationMinutes": 1, "isPassive": true, "station": "stove", "dependsOnSteps": [1] },
+        { "position": 3, "text": "Return to the heat and shake the pot occasionally as the kernels pop, until popping slows to several seconds between pops.", "durationMinutes": 4, "isPassive": false, "station": "stove", "dependsOnSteps": [2] },
+        { "position": 4, "text": "Remove from heat, pour into a bowl, and toss with salt and melted butter if using.", "durationMinutes": 1, "isPassive": false, "station": "prep", "dependsOnSteps": [3] }
+      ]
+    },
+    {
+      "slug": "everything-style-popcorn",
+      "title": "Everything-Style Popcorn",
+      "mealType": "Snack",
+      "cuisine": "American",
+      "cookTimeMinutes": 8,
+      "prepTimeMinutes": 3,
+      "servings": 2,
+      "attributes": ["Fast", "Gluten Free"],
+      "equipment": ["Stovetop"],
+      "origin": "Generated",
+      "notes": null,
+      "ingredients": [
+        { "displayText": "3 tbsp vegetable oil", "ingredientName": "Vegetable Oil", "amount": 3, "unit": "tbsp" },
+        { "displayText": "1/2 cup popcorn kernels", "ingredientName": "Popcorn", "amount": 0.5, "unit": "cup" },
+        { "displayText": "2 tbsp stick butter, melted", "ingredientName": "Stick Butter", "amount": 2, "unit": "tbsp", "prepNote": "melted" },
+        { "displayText": "1 tbsp sesame seeds", "ingredientName": "Sesame Seeds", "amount": 1, "unit": "tbsp" },
+        { "displayText": "1 tsp garlic powder", "ingredientName": "Garlic Powder", "amount": 1, "unit": "tsp" },
+        { "displayText": "1/2 tsp coarse kosher salt", "ingredientName": "Coarse Kosher Salt", "amount": 0.5, "unit": "tsp" }
+      ],
+      "steps": [
+        { "position": 1, "text": "Heat the vegetable oil in a large heavy-bottomed pot over medium-high heat, with 3 kernels dropped in as testers.", "durationMinutes": 2, "isPassive": false, "station": "stove" },
+        { "position": 2, "text": "Once the test kernels pop, add the rest of the popcorn kernels, cover, and remove from heat for 30 seconds.", "durationMinutes": 1, "isPassive": true, "station": "stove", "dependsOnSteps": [1] },
+        { "position": 3, "text": "Return to the heat and shake occasionally until popping slows to several seconds between pops.", "durationMinutes": 4, "isPassive": false, "station": "stove", "dependsOnSteps": [2] },
+        { "position": 4, "text": "Toss the popped corn with melted butter, sesame seeds, garlic powder, and salt.", "durationMinutes": 2, "isPassive": false, "station": "prep", "dependsOnSteps": [3] }
+      ]
+    },
+    {
+      "slug": "classic-trail-mix",
+      "title": "Classic Trail Mix",
+      "mealType": "Snack",
+      "cuisine": "American",
+      "cookTimeMinutes": 0,
+      "prepTimeMinutes": 5,
+      "servings": 4,
+      "attributes": ["Fast", "Healthy", "Gluten Free"],
+      "equipment": [],
+      "origin": "Generated",
+      "notes": null,
+      "ingredients": [
+        { "displayText": "1/2 cup roasted salted almonds", "ingredientName": "Roasted Salted Almonds", "amount": 0.5, "unit": "cup" },
+        { "displayText": "1/2 cup roasted salted cashews", "ingredientName": "Roasted Salted Cashews", "amount": 0.5, "unit": "cup" },
+        { "displayText": "1/2 cup dried cranberries", "ingredientName": "Dried Cranberries (Craisins)", "amount": 0.5, "unit": "cup" },
+        { "displayText": "1/3 cup dark chocolate chips", "ingredientName": "Dark Chocolate Chips", "amount": 0.33, "unit": "cup" },
+        { "displayText": "1/4 cup pepitas", "ingredientName": "Pepitas", "amount": 0.25, "unit": "cup" }
+      ],
+      "steps": [
+        { "position": 1, "text": "Combine the almonds, cashews, dried cranberries, chocolate chips, and pepitas in a large bowl.", "durationMinutes": 3, "isPassive": false, "station": "prep" },
+        { "position": 2, "text": "Toss to mix evenly and portion into small containers or bags for grab-and-go snacking.", "durationMinutes": 2, "isPassive": false, "station": "prep", "dependsOnSteps": [1] }
+      ]
+    },
+    {
+      "slug": "spiced-roasted-chickpeas",
+      "title": "Spiced Roasted Chickpeas",
+      "mealType": "Snack",
+      "cuisine": "American",
+      "cookTimeMinutes": 30,
+      "prepTimeMinutes": 10,
+      "servings": 2,
+      "attributes": ["Healthy", "Gluten Free"],
+      "equipment": ["Oven", "Baking Sheet"],
+      "origin": "Generated",
+      "notes": null,
+      "ingredients": [
+        { "displayText": "1 can (15 oz) chickpeas", "ingredientName": "Chickpeas", "amount": 1, "unit": "can" },
+        { "displayText": "2 tbsp extra virgin olive oil", "ingredientName": "Extra Virgin Olive Oil", "amount": 2, "unit": "tbsp" },
+        { "displayText": "1 tsp smoked paprika", "ingredientName": "Smoked Paprika", "amount": 1, "unit": "tsp" },
+        { "displayText": "1/2 tsp ground cumin", "ingredientName": "Ground Cumin", "amount": 0.5, "unit": "tsp" },
+        { "displayText": "1/4 tsp cayenne powder (optional)", "ingredientName": "Cayenne Powder", "amount": 0.25, "unit": "tsp", "isOptional": true },
+        { "displayText": "1/2 tsp coarse kosher salt", "ingredientName": "Coarse Kosher Salt", "amount": 0.5, "unit": "tsp" }
+      ],
+      "steps": [
+        { "position": 1, "text": "Preheat the oven to 400°F. Drain, rinse, and pat the chickpeas completely dry with a towel.", "durationMinutes": 10, "isPassive": false, "station": "prep" },
+        { "position": 2, "text": "Toss the chickpeas with olive oil, smoked paprika, cumin, cayenne, and salt on a baking sheet.", "durationMinutes": 3, "isPassive": false, "station": "prep", "dependsOnSteps": [1] },
+        { "position": 3, "text": "Roast, shaking the pan halfway through, until deeply golden and crisp, 25-30 minutes.", "durationMinutes": 27, "isPassive": true, "station": "oven", "dependsOnSteps": [2] }
+      ]
+    },
+    {
+      "slug": "classic-hummus",
+      "title": "Classic Hummus",
+      "mealType": "Snack",
+      "cuisine": "Middle Eastern",
+      "cookTimeMinutes": 0,
+      "prepTimeMinutes": 10,
+      "servings": 4,
+      "attributes": ["Healthy", "Gluten Free", "Fast", "Protein"],
+      "equipment": ["Blender"],
+      "origin": "Generated",
+      "notes": null,
+      "ingredients": [
+        { "displayText": "1 can (15 oz) chickpeas", "ingredientName": "Chickpeas", "amount": 1, "unit": "can" },
+        { "displayText": "1/4 cup tahini", "ingredientName": "Tahini", "amount": 0.25, "unit": "cup" },
+        { "displayText": "3 tbsp extra virgin olive oil", "ingredientName": "Extra Virgin Olive Oil", "amount": 3, "unit": "tbsp" },
+        { "displayText": "1 lemon, juiced", "ingredientName": "Lemon", "amount": 1, "unit": "each", "prepNote": "juiced" },
+        { "displayText": "1 clove garlic", "ingredientName": "Garlic (Cloves)", "amount": 1, "unit": "clove" },
+        { "displayText": "1/2 tsp ground cumin", "ingredientName": "Ground Cumin", "amount": 0.5, "unit": "tsp" },
+        { "displayText": "1/2 tsp coarse kosher salt", "ingredientName": "Coarse Kosher Salt", "amount": 0.5, "unit": "tsp" }
+      ],
+      "steps": [
+        { "position": 1, "text": "Drain and rinse the chickpeas, reserving a few tablespoons of the liquid.", "durationMinutes": 2, "isPassive": false, "station": "prep" },
+        { "position": 2, "text": "Blend the chickpeas, tahini, olive oil, lemon juice, garlic, cumin, and salt until smooth, adding reserved liquid a tablespoon at a time to loosen.", "durationMinutes": 5, "isPassive": false, "station": "prep", "dependsOnSteps": [1] },
+        { "position": 3, "text": "Taste and adjust salt or lemon, then transfer to a bowl with a drizzle of olive oil on top.", "durationMinutes": 3, "isPassive": false, "station": "prep", "dependsOnSteps": [2] }
+      ]
+    },
+    {
+      "slug": "guacamole",
+      "title": "Guacamole",
+      "mealType": "Snack",
+      "cuisine": "Mexican",
+      "cookTimeMinutes": 0,
+      "prepTimeMinutes": 10,
+      "servings": 4,
+      "attributes": ["Healthy", "Gluten Free", "Fast"],
+      "equipment": [],
+      "origin": "Generated",
+      "notes": null,
+      "ingredients": [
+        { "displayText": "3 avocados", "ingredientName": "Avocado", "amount": 3, "unit": "each" },
+        { "displayText": "1 lime, juiced", "ingredientName": "Lime", "amount": 1, "unit": "each", "prepNote": "juiced" },
+        { "displayText": "2 tbsp cilantro, chopped", "ingredientName": "Cilantro", "amount": 2, "unit": "tbsp", "prepNote": "chopped" },
+        { "displayText": "2 tbsp red onion, minced", "ingredientName": "Red Onion", "amount": 2, "unit": "tbsp", "prepNote": "minced" },
+        { "displayText": "1 jalapeño, minced (optional)", "ingredientName": "Jalapeño", "amount": 1, "unit": "each", "prepNote": "minced", "isOptional": true },
+        { "displayText": "1 roma tomato, diced", "ingredientName": "Tomato (Roma)", "amount": 1, "unit": "each", "prepNote": "diced" },
+        { "displayText": "1/2 tsp coarse kosher salt", "ingredientName": "Coarse Kosher Salt", "amount": 0.5, "unit": "tsp" }
+      ],
+      "steps": [
+        { "position": 1, "text": "Halve and pit the avocados, then scoop the flesh into a bowl and mash to the desired texture.", "durationMinutes": 3, "isPassive": false, "station": "prep" },
+        { "position": 2, "text": "Fold in the lime juice, cilantro, red onion, jalapeño if using, and tomato.", "durationMinutes": 4, "isPassive": false, "station": "prep", "dependsOnSteps": [1] },
+        { "position": 3, "text": "Season with salt to taste and serve immediately.", "durationMinutes": 3, "isPassive": false, "station": "prep", "dependsOnSteps": [2] }
+      ]
+    },
+    {
+      "slug": "chips-and-salsa",
+      "title": "Chips and Salsa",
+      "mealType": "Snack",
+      "cuisine": "Mexican",
+      "cookTimeMinutes": 0,
+      "prepTimeMinutes": 2,
+      "servings": 2,
+      "attributes": ["Fast"],
+      "equipment": [],
+      "origin": "Generated",
+      "notes": null,
+      "ingredients": [
+        { "displayText": "1 bag tortilla chips", "ingredientName": "Tortilla Chips", "amount": 1, "unit": "bag" },
+        { "displayText": "1 cup salsa", "ingredientName": "Salsa", "amount": 1, "unit": "cup" }
+      ],
+      "steps": [
+        { "position": 1, "text": "Pour the salsa into a serving bowl and set the bag of tortilla chips alongside it.", "durationMinutes": 2, "isPassive": false, "station": "prep" }
+      ]
+    },
+    {
+      "slug": "loaded-nachos",
+      "title": "Loaded Nachos",
+      "mealType": "Snack",
+      "cuisine": "Mexican",
+      "cookTimeMinutes": 12,
+      "prepTimeMinutes": 8,
+      "servings": 2,
+      "attributes": ["Fast", "Treat"],
+      "equipment": ["Oven", "Baking Sheet"],
+      "origin": "Generated",
+      "notes": null,
+      "ingredients": [
+        { "displayText": "4 cups tortilla chips", "ingredientName": "Tortilla Chips", "amount": 4, "unit": "cup" },
+        { "displayText": "1 1/2 cups cheddar, shredded", "ingredientName": "Cheddar", "amount": 1.5, "unit": "cup", "prepNote": "shredded" },
+        { "displayText": "1/2 cup black beans, drained and rinsed", "ingredientName": "Black Beans", "amount": 0.5, "unit": "cup", "prepNote": "drained and rinsed" },
+        { "displayText": "1/2 cup salsa", "ingredientName": "Salsa", "amount": 0.5, "unit": "cup" },
+        { "displayText": "1/4 cup sour cream", "ingredientName": "Sour Cream", "amount": 0.25, "unit": "cup" },
+        { "displayText": "2 tbsp pickled jalapeño", "ingredientName": "Pickled Jalapeño", "amount": 2, "unit": "tbsp" },
+        { "displayText": "2 tbsp cilantro, chopped (optional)", "ingredientName": "Cilantro", "amount": 2, "unit": "tbsp", "prepNote": "chopped", "isOptional": true }
+      ],
+      "steps": [
+        { "position": 1, "text": "Preheat the oven to 400°F and spread the tortilla chips in a single layer on a baking sheet.", "durationMinutes": 3, "isPassive": false, "station": "prep" },
+        { "position": 2, "text": "Scatter the black beans and shredded cheddar evenly over the chips.", "durationMinutes": 2, "isPassive": false, "station": "prep", "dependsOnSteps": [1] },
+        { "position": 3, "text": "Bake until the cheese is fully melted, about 8-10 minutes.", "durationMinutes": 9, "isPassive": true, "station": "oven", "dependsOnSteps": [2] },
+        { "position": 4, "text": "Top with salsa, sour cream, pickled jalapeño, and cilantro, then serve immediately.", "durationMinutes": 3, "isPassive": false, "station": "prep", "dependsOnSteps": [3] }
+      ]
+    },
+    {
+      "slug": "no-bake-energy-bites",
+      "title": "No-Bake Energy Bites",
+      "mealType": "Snack",
+      "cuisine": "American",
+      "cookTimeMinutes": 0,
+      "prepTimeMinutes": 15,
+      "servings": 4,
+      "attributes": ["Healthy", "Fast", "Gluten Free"],
+      "equipment": [],
+      "origin": "Generated",
+      "notes": "Yields about 12 bites.",
+      "ingredients": [
+        { "displayText": "1 cup oats", "ingredientName": "Oats", "amount": 1, "unit": "cup" },
+        { "displayText": "1/2 cup almond butter", "ingredientName": "Almond Butter", "amount": 0.5, "unit": "cup" },
+        { "displayText": "1/3 cup honey", "ingredientName": "Honey", "amount": 0.33, "unit": "cup" },
+        { "displayText": "1/3 cup dark chocolate chips", "ingredientName": "Dark Chocolate Chips", "amount": 0.33, "unit": "cup" },
+        { "displayText": "2 tbsp chia seeds", "ingredientName": "Chia Seeds", "amount": 2, "unit": "tbsp" },
+        { "displayText": "1 tsp vanilla extract", "ingredientName": "Vanilla Extract", "amount": 1, "unit": "tsp" }
+      ],
+      "steps": [
+        { "position": 1, "text": "Stir together the oats, almond butter, honey, chocolate chips, chia seeds, and vanilla extract in a bowl until fully combined.", "durationMinutes": 5, "isPassive": false, "station": "prep" },
+        { "position": 2, "text": "Chill the mixture in the fridge for 10 minutes to firm up.", "durationMinutes": 10, "isPassive": true, "station": "prep", "dependsOnSteps": [1] },
+        { "position": 3, "text": "Roll into 1-inch balls and store in an airtight container in the fridge.", "durationMinutes": 5, "isPassive": false, "station": "prep", "dependsOnSteps": [2] }
+      ]
+    },
+    {
+      "slug": "fruit-and-yogurt-parfait",
+      "title": "Fruit and Yogurt Parfait",
+      "mealType": "Snack",
+      "cuisine": "American",
+      "cookTimeMinutes": 0,
+      "prepTimeMinutes": 5,
+      "servings": 2,
+      "attributes": ["Healthy", "Fast", "Gluten Free", "Protein"],
+      "equipment": [],
+      "origin": "Generated",
+      "notes": null,
+      "ingredients": [
+        { "displayText": "1 1/2 cups Greek yogurt", "ingredientName": "Greek Yogurt (Plain)", "amount": 1.5, "unit": "cup" },
+        { "displayText": "1/2 cup granola", "ingredientName": "Granola", "amount": 0.5, "unit": "cup" },
+        { "displayText": "1/2 cup strawberries, sliced", "ingredientName": "Strawberries", "amount": 0.5, "unit": "cup", "prepNote": "sliced" },
+        { "displayText": "1/2 cup blueberries", "ingredientName": "Blueberries", "amount": 0.5, "unit": "cup" },
+        { "displayText": "2 tbsp honey", "ingredientName": "Honey", "amount": 2, "unit": "tbsp" }
+      ],
+      "steps": [
+        { "position": 1, "text": "Layer half the yogurt into two glasses, followed by half the granola and berries.", "durationMinutes": 2, "isPassive": false, "station": "prep" },
+        { "position": 2, "text": "Repeat the layers with the remaining yogurt, granola, and berries.", "durationMinutes": 2, "isPassive": false, "station": "prep", "dependsOnSteps": [1] },
+        { "position": 3, "text": "Drizzle with honey and serve right away.", "durationMinutes": 1, "isPassive": false, "station": "prep", "dependsOnSteps": [2] }
+      ]
+    },
+    {
+      "slug": "quesadilla-snack-bites",
+      "title": "Quesadilla Snack Bites",
+      "mealType": "Snack",
+      "cuisine": "Mexican",
+      "cookTimeMinutes": 6,
+      "prepTimeMinutes": 4,
+      "servings": 2,
+      "attributes": ["Fast"],
+      "equipment": ["Skillet"],
+      "origin": "Generated",
+      "notes": null,
+      "ingredients": [
+        { "displayText": "4 small flour tortillas", "ingredientName": "Tortillas Small (Flour)", "amount": 4, "unit": "each" },
+        { "displayText": "1 cup cheddar, shredded", "ingredientName": "Cheddar", "amount": 1, "unit": "cup", "prepNote": "shredded" },
+        { "displayText": "1/2 cup salsa, for dipping (optional)", "ingredientName": "Salsa", "amount": 0.5, "unit": "cup", "isOptional": true }
+      ],
+      "steps": [
+        { "position": 1, "text": "Sprinkle cheddar over half of each tortilla and fold in half.", "durationMinutes": 3, "isPassive": false, "station": "prep" },
+        { "position": 2, "text": "Cook the folded tortillas in a dry skillet over medium heat, flipping once, until golden and the cheese melts, about 2-3 minutes per side.", "durationMinutes": 5, "isPassive": false, "station": "stove", "dependsOnSteps": [1] },
+        { "position": 3, "text": "Slice into wedges and serve with salsa for dipping.", "durationMinutes": 2, "isPassive": false, "station": "prep", "dependsOnSteps": [2] }
+      ]
+    },
+    {
+      "slug": "ants-on-a-log",
+      "title": "Ants on a Log",
+      "mealType": "Snack",
+      "cuisine": "American",
+      "cookTimeMinutes": 0,
+      "prepTimeMinutes": 8,
+      "servings": 2,
+      "attributes": ["Fast", "Healthy", "Gluten Free"],
+      "equipment": [],
+      "origin": "Generated",
+      "notes": null,
+      "ingredients": [
+        { "displayText": "4 stalks celery", "ingredientName": "Celery", "amount": 4, "unit": "stalk" },
+        { "displayText": "1/3 cup almond butter", "ingredientName": "Almond Butter", "amount": 0.33, "unit": "cup" },
+        { "displayText": "3 tbsp raisins", "ingredientName": "Raisins", "amount": 3, "unit": "tbsp" }
+      ],
+      "steps": [
+        { "position": 1, "text": "Wash and trim the celery stalks, then cut into 3-4 inch lengths.", "durationMinutes": 3, "isPassive": false, "station": "prep" },
+        { "position": 2, "text": "Fill the groove of each celery piece with almond butter.", "durationMinutes": 3, "isPassive": false, "station": "prep", "dependsOnSteps": [1] },
+        { "position": 3, "text": "Press raisins into the almond butter and serve.", "durationMinutes": 2, "isPassive": false, "station": "prep", "dependsOnSteps": [2] }
+      ]
+    },
+    {
+      "slug": "deviled-eggs",
+      "title": "Deviled Eggs",
+      "mealType": "Snack",
+      "cuisine": "American",
+      "cookTimeMinutes": 12,
+      "prepTimeMinutes": 10,
+      "servings": 4,
+      "attributes": ["Protein", "Gluten Free"],
+      "equipment": ["Stovetop"],
+      "origin": "Generated",
+      "notes": null,
+      "ingredients": [
+        { "displayText": "6 eggs", "ingredientName": "Eggs", "amount": 6, "unit": "each" },
+        { "displayText": "3 tbsp mayonnaise", "ingredientName": "Mayonnaise", "amount": 3, "unit": "tbsp" },
+        { "displayText": "1 tsp dijon mustard", "ingredientName": "Dijon Mustard", "amount": 1, "unit": "tsp" },
+        { "displayText": "1/2 tsp smoked paprika, for garnish", "ingredientName": "Smoked Paprika", "amount": 0.5, "unit": "tsp" },
+        { "displayText": "1/4 tsp coarse kosher salt", "ingredientName": "Coarse Kosher Salt", "amount": 0.25, "unit": "tsp" }
+      ],
+      "steps": [
+        { "position": 1, "text": "Place the eggs in a pot, cover with cold water, and bring to a boil. Cover, remove from heat, and let sit for 11 minutes.", "durationMinutes": 12, "isPassive": true, "station": "stove" },
+        { "position": 2, "text": "Transfer the eggs to an ice bath to cool, then peel and halve them lengthwise.", "durationMinutes": 6, "isPassive": false, "station": "prep", "dependsOnSteps": [1] },
+        { "position": 3, "text": "Scoop the yolks into a bowl and mash with mayonnaise, Dijon mustard, and salt until smooth.", "durationMinutes": 3, "isPassive": false, "station": "prep", "dependsOnSteps": [2] },
+        { "position": 4, "text": "Pipe or spoon the yolk mixture back into the egg whites and dust with smoked paprika.", "durationMinutes": 3, "isPassive": false, "station": "prep", "dependsOnSteps": [3] }
+      ]
+    },
+    {
+      "slug": "caprese-skewers",
+      "title": "Caprese Skewers",
+      "mealType": "Snack",
+      "cuisine": "Italian",
+      "cookTimeMinutes": 0,
+      "prepTimeMinutes": 10,
+      "servings": 2,
+      "attributes": ["Fast", "Healthy", "Gluten Free"],
+      "equipment": [],
+      "origin": "Generated",
+      "notes": null,
+      "ingredients": [
+        { "displayText": "12 cherry tomatoes", "ingredientName": "Tomato (Cherry)", "amount": 12, "unit": "each" },
+        { "displayText": "12 small mozzarella balls", "ingredientName": "Mozzarella", "amount": 12, "unit": "each" },
+        { "displayText": "12 fresh basil leaves", "ingredientName": "Basil (Fresh)", "amount": 12, "unit": "leaf" },
+        { "displayText": "2 tbsp balsamic glaze, for drizzling", "ingredientName": "Balsamic Glaze", "amount": 2, "unit": "tbsp" }
+      ],
+      "steps": [
+        { "position": 1, "text": "Thread a cherry tomato, a basil leaf folded in half, and a mozzarella ball onto each skewer.", "durationMinutes": 8, "isPassive": false, "station": "prep" },
+        { "position": 2, "text": "Arrange on a platter and drizzle with balsamic glaze right before serving.", "durationMinutes": 2, "isPassive": false, "station": "prep", "dependsOnSteps": [1] }
+      ]
+    },
+    {
+      "slug": "homemade-spinach-artichoke-dip",
+      "title": "Homemade Spinach Artichoke Dip",
+      "mealType": "Snack",
+      "cuisine": "American",
+      "cookTimeMinutes": 20,
+      "prepTimeMinutes": 10,
+      "servings": 4,
+      "attributes": ["Treat"],
+      "equipment": ["Oven", "Baking Dish"],
+      "origin": "Generated",
+      "notes": null,
+      "ingredients": [
+        { "displayText": "2 cups spinach, chopped", "ingredientName": "Spinach", "amount": 2, "unit": "cup", "prepNote": "chopped" },
+        { "displayText": "1 cup artichokes, chopped", "ingredientName": "Artichokes", "amount": 1, "unit": "cup", "prepNote": "chopped" },
+        { "displayText": "8 oz block cream cheese, softened", "ingredientName": "Block Cream Cheese", "amount": 8, "unit": "oz", "prepNote": "softened" },
+        { "displayText": "1/2 cup parmesan, grated", "ingredientName": "Parmesan", "amount": 0.5, "unit": "cup", "prepNote": "grated" },
+        { "displayText": "1/2 cup mayonnaise", "ingredientName": "Mayonnaise", "amount": 0.5, "unit": "cup" },
+        { "displayText": "2 cloves garlic, minced", "ingredientName": "Garlic (Cloves)", "amount": 2, "unit": "clove", "prepNote": "minced" }
+      ],
+      "steps": [
+        { "position": 1, "text": "Preheat the oven to 375°F and stir together the cream cheese, mayonnaise, parmesan, and garlic in a baking dish until smooth.", "durationMinutes": 5, "isPassive": false, "station": "prep" },
+        { "position": 2, "text": "Fold in the spinach and artichokes until evenly distributed.", "durationMinutes": 3, "isPassive": false, "station": "prep", "dependsOnSteps": [1] },
+        { "position": 3, "text": "Bake until bubbly and golden on top, about 20 minutes.", "durationMinutes": 20, "isPassive": true, "station": "oven", "dependsOnSteps": [2] },
+        { "position": 4, "text": "Let cool for a few minutes before serving with chips or crackers.", "durationMinutes": 2, "isPassive": true, "station": "prep", "dependsOnSteps": [3] }
+      ]
+    },
+    {
+      "slug": "chocolate-dipped-pretzels",
+      "title": "Chocolate-Dipped Pretzels",
+      "mealType": "Snack",
+      "cuisine": "American",
+      "cookTimeMinutes": 3,
+      "prepTimeMinutes": 10,
+      "servings": 4,
+      "attributes": ["Fast", "Treat"],
+      "equipment": ["Stovetop"],
+      "origin": "Generated",
+      "notes": null,
+      "ingredients": [
+        { "displayText": "24 pretzel crisps", "ingredientName": "Pretzel Crisps", "amount": 24, "unit": "each" },
+        { "displayText": "1 cup dark chocolate chips", "ingredientName": "Dark Chocolate Chips", "amount": 1, "unit": "cup" }
+      ],
+      "steps": [
+        { "position": 1, "text": "Melt the chocolate chips in a heatproof bowl set over a pot of gently simmering water, stirring until smooth.", "durationMinutes": 4, "isPassive": false, "station": "stove" },
+        { "position": 2, "text": "Dip each pretzel halfway into the melted chocolate and lay on parchment paper.", "durationMinutes": 8, "isPassive": false, "station": "prep", "dependsOnSteps": [1] },
+        { "position": 3, "text": "Let the chocolate set at room temperature or in the fridge for 15 minutes before serving.", "durationMinutes": 15, "isPassive": true, "station": "prep", "dependsOnSteps": [2] }
+      ]
+    },
+    {
+      "slug": "frozen-grapes",
+      "title": "Frozen Grapes",
+      "mealType": "Snack",
+      "cuisine": "American",
+      "cookTimeMinutes": 0,
+      "prepTimeMinutes": 5,
+      "servings": 4,
+      "attributes": ["Fast", "Healthy", "Gluten Free"],
+      "equipment": [],
+      "origin": "Generated",
+      "notes": null,
+      "ingredients": [
+        { "displayText": "3 cups grapes, washed and dried", "ingredientName": "Grapes", "amount": 3, "unit": "cup", "prepNote": "washed and dried" }
+      ],
+      "steps": [
+        { "position": 1, "text": "Wash and thoroughly dry the grapes, then spread in a single layer on a baking sheet.", "durationMinutes": 4, "isPassive": false, "station": "prep" },
+        { "position": 2, "text": "Freeze until firm, at least 2 hours, then transfer to a freezer bag for snacking.", "durationMinutes": 120, "isPassive": true, "station": null, "dependsOnSteps": [1] }
+      ]
+    },
+    {
+      "slug": "rice-krispie-treats",
+      "title": "Rice Krispie Treats",
+      "mealType": "Snack",
+      "cuisine": "American",
+      "cookTimeMinutes": 8,
+      "prepTimeMinutes": 10,
+      "servings": 8,
+      "attributes": ["Fast", "Treat"],
+      "equipment": ["Stovetop", "Baking Dish"],
+      "origin": "Generated",
+      "notes": null,
+      "ingredients": [
+        { "displayText": "3 tbsp stick butter", "ingredientName": "Stick Butter", "amount": 3, "unit": "tbsp" },
+        { "displayText": "4 cups mini marshmallows", "ingredientName": "Mini Marshmallows", "amount": 4, "unit": "cup" },
+        { "displayText": "6 cups rice krispies cereal", "ingredientName": "Rice Krispies Cereal", "amount": 6, "unit": "cup" }
+      ],
+      "steps": [
+        { "position": 1, "text": "Melt the butter in a large pot over low heat, then add the marshmallows and stir until fully melted and smooth.", "durationMinutes": 5, "isPassive": false, "station": "stove" },
+        { "position": 2, "text": "Remove from heat and fold in the rice cereal until evenly coated.", "durationMinutes": 3, "isPassive": false, "station": "stove", "dependsOnSteps": [1] },
+        { "position": 3, "text": "Press the mixture into a greased baking dish and let cool for at least 20 minutes before cutting into squares.", "durationMinutes": 20, "isPassive": true, "station": "prep", "dependsOnSteps": [2] }
+      ]
+    },
+    {
+      "slug": "mango-with-tajin-and-lime",
+      "title": "Mango with Tajín and Lime",
+      "mealType": "Snack",
+      "cuisine": "Mexican",
+      "cookTimeMinutes": 0,
+      "prepTimeMinutes": 5,
+      "servings": 2,
+      "attributes": ["Fast", "Healthy", "Gluten Free"],
+      "equipment": [],
+      "origin": "Generated",
+      "notes": null,
+      "ingredients": [
+        { "displayText": "2 cups mango, thawed and sliced", "ingredientName": "Mango (Frozen)", "amount": 2, "unit": "cup", "prepNote": "thawed and sliced" },
+        { "displayText": "1 lime, juiced", "ingredientName": "Lime", "amount": 1, "unit": "each", "prepNote": "juiced" },
+        { "displayText": "1 tsp Tajín seasoning", "ingredientName": "Tajín Seasoning", "amount": 1, "unit": "tsp" }
+      ],
+      "steps": [
+        { "position": 1, "text": "Arrange the thawed mango slices on a plate.", "durationMinutes": 2, "isPassive": false, "station": "prep" },
+        { "position": 2, "text": "Squeeze lime juice over the mango and sprinkle with Tajín seasoning.", "durationMinutes": 3, "isPassive": false, "station": "prep", "dependsOnSteps": [1] }
+      ]
+    },
+    {
+      "slug": "banana-with-almond-butter-and-honey",
+      "title": "Banana with Almond Butter and Honey",
+      "mealType": "Snack",
+      "cuisine": "American",
+      "cookTimeMinutes": 0,
+      "prepTimeMinutes": 3,
+      "servings": 1,
+      "attributes": ["Fast", "Healthy", "Gluten Free", "Protein"],
+      "equipment": [],
+      "origin": "Generated",
+      "notes": null,
+      "ingredients": [
+        { "displayText": "1 banana, sliced", "ingredientName": "Banana", "amount": 1, "unit": "each", "prepNote": "sliced" },
+        { "displayText": "2 tbsp almond butter", "ingredientName": "Almond Butter", "amount": 2, "unit": "tbsp" },
+        { "displayText": "1 tsp honey, drizzled", "ingredientName": "Honey", "amount": 1, "unit": "tsp", "prepNote": "drizzled" }
+      ],
+      "steps": [
+        { "position": 1, "text": "Slice the banana into rounds and arrange on a plate.", "durationMinutes": 1, "isPassive": false, "station": "prep" },
+        { "position": 2, "text": "Spread or drizzle with almond butter and finish with a drizzle of honey.", "durationMinutes": 2, "isPassive": false, "station": "prep", "dependsOnSteps": [1] }
+      ]
+    }
+  ]
+}

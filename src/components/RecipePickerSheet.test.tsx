@@ -4,6 +4,15 @@ import { RecipePickerSheet } from './RecipePickerSheet'
 import * as api from '../lib/api'
 import type { RecipeSummary } from '../lib/api'
 
+/**
+ * Rewritten for session 9's revival as Pick's inline "Search" section (see
+ * RecipePickerSheet.tsx's header for the full history). The modal-sizing
+ * suite this replaces (visualViewport-driven overlay/sheet dimensions) is
+ * gone along with the modal itself — there's no backdrop or fixed sheet
+ * left to size. What's new here: no fixed `slot` prop, each row infers its
+ * own slot and reports it back via `onAdded(recipe, slot)`.
+ */
+
 function recipe(overrides: Partial<RecipeSummary> = {}): RecipeSummary {
   return {
     id: 1,
@@ -32,6 +41,17 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+describe('RecipePickerSheet — inline, no modal chrome', () => {
+  it('renders as a plain section with no fixed backdrop', () => {
+    vi.spyOn(api, 'fetchRecipes').mockResolvedValue([])
+
+    const { container } = render(<RecipePickerSheet onAdded={vi.fn()} />)
+
+    expect(container.querySelector('.fixed')).not.toBeInTheDocument()
+    expect(screen.getByPlaceholderText('Search recipes to add…')).toBeInTheDocument()
+  })
+})
+
 describe('RecipePickerSheet — default list', () => {
   it('shows the most-recently-added recipes before any query is typed, instead of nothing', async () => {
     vi.spyOn(api, 'fetchRecipes').mockResolvedValue([
@@ -40,7 +60,7 @@ describe('RecipePickerSheet — default list', () => {
       recipe({ id: 3, title: 'A Component', isComponent: true, createdAt: '2026-07-01T00:00:00.000Z' }),
     ])
 
-    render(<RecipePickerSheet slot="dinner" onClose={vi.fn()} onPicked={vi.fn()} />)
+    render(<RecipePickerSheet onAdded={vi.fn()} />)
 
     expect(await screen.findByText('Recently added')).toBeInTheDocument()
     expect(screen.getByText('New One')).toBeInTheDocument()
@@ -52,10 +72,10 @@ describe('RecipePickerSheet — default list', () => {
   it('a real query still overrides the default list', async () => {
     vi.spyOn(api, 'fetchRecipes').mockResolvedValue([recipe({ id: 1, title: 'Tacos' }), recipe({ id: 2, title: 'Pizza' })])
 
-    render(<RecipePickerSheet slot="dinner" onClose={vi.fn()} onPicked={vi.fn()} />)
+    render(<RecipePickerSheet onAdded={vi.fn()} />)
     await screen.findByText('Recently added')
 
-    fireEvent.change(screen.getByPlaceholderText('Search recipes…'), { target: { value: 'tac' } })
+    fireEvent.change(screen.getByPlaceholderText('Search recipes to add…'), { target: { value: 'tac' } })
 
     expect(await screen.findByText('Tacos')).toBeInTheDocument()
     expect(screen.queryByText('Pizza')).not.toBeInTheDocument()
@@ -64,155 +84,102 @@ describe('RecipePickerSheet — default list', () => {
 })
 
 /**
- * iOS Safari keyboard-covers-the-search-field bug: the sheet must size
- * itself off `window.visualViewport` (via useVisualViewport), not the
- * layout viewport, so its header/search input stay on screen above the
- * keyboard. jsdom has no `visualViewport` at all — RecipePickerSheet's own
- * tests above implicitly cover that fallback path already, since every one
- * of them renders with no `visualViewport` present and passes. These add
- * the present-`visualViewport` case and confirm the search input itself is
- * always there to type into.
- */
-describe('RecipePickerSheet — keyboard-safe sizing', () => {
-  const originalVisualViewport = window.visualViewport
-
-  afterEach(() => {
-    Object.defineProperty(window, 'visualViewport', {
-      value: originalVisualViewport,
-      configurable: true,
-    })
-  })
-
-  it('renders the search input, visible and ready to type into', async () => {
-    vi.spyOn(api, 'fetchRecipes').mockResolvedValue([])
-
-    render(<RecipePickerSheet slot="dinner" onClose={vi.fn()} onPicked={vi.fn()} />)
-
-    expect(await screen.findByPlaceholderText('Search recipes…')).toBeInTheDocument()
-  })
-
-  it('sizes the overlay and sheet from a mocked visualViewport, e.g. a shrunk-by-keyboard height', async () => {
-    const fakeVisualViewport = Object.assign(new EventTarget(), { height: 320, offsetTop: 12 })
-    Object.defineProperty(window, 'visualViewport', { value: fakeVisualViewport, configurable: true })
-    vi.spyOn(api, 'fetchRecipes').mockResolvedValue([])
-
-    render(<RecipePickerSheet slot="dinner" onClose={vi.fn()} onPicked={vi.fn()} />)
-    const input = await screen.findByPlaceholderText('Search recipes…')
-
-    // Overlay div is the search input's great-grandparent: input -> p-4 div -> sheet -> overlay.
-    const overlay = input.parentElement?.parentElement?.parentElement as HTMLElement
-    expect(overlay.style.top).toBe('12px')
-    expect(overlay.style.height).toBe('320px')
-
-    const sheet = input.parentElement?.parentElement as HTMLElement
-    expect(sheet.style.maxHeight).toBe('256px') // 80% of the mocked 320px visual viewport
-  })
-})
-
-/**
- * Multi-add (direct user feedback, phase-7-quick-wins): checking a row adds
- * that recipe to the plan without closing the sheet, so several meals can
- * be added from one "+ dinner" tap instead of re-opening the sheet each
- * time. The checkbox is deliberately one-way — see RecipePickerSheet.tsx's
- * `handleAdd` comment for why un-checking can't safely undo the add.
+ * Multi-add (carried over from the sheet era): checking a row adds that
+ * recipe without removing it from the list, so several meals can be added
+ * from one visit to this section.
  */
 describe('RecipePickerSheet — multi-add checkboxes', () => {
-  it('checking a row submits plan.add_entry with the recipe id and slot, and does not close the sheet', async () => {
-    vi.spyOn(api, 'fetchRecipes').mockResolvedValue([recipe({ id: 1, title: 'Tacos' }), recipe({ id: 2, title: 'Pizza' })])
+  it('checking a row submits plan.add_entry with the recipe id and its inferred slot', async () => {
+    vi.spyOn(api, 'fetchRecipes').mockResolvedValue([recipe({ id: 1, title: 'Tacos', mealType: 'Main' })])
     const submitOp = vi.spyOn(api, 'submitOp').mockResolvedValue(true)
-    const onClose = vi.fn()
-    const onPicked = vi.fn()
+    const onAdded = vi.fn()
 
-    render(<RecipePickerSheet slot="dinner" onClose={onClose} onPicked={onPicked} />)
+    render(<RecipePickerSheet onAdded={onAdded} />)
     await screen.findByText('Recently added')
 
     fireEvent.click(screen.getByRole('checkbox', { name: 'Tacos' }))
 
     await screen.findByText('Added')
     expect(submitOp).toHaveBeenCalledWith('plan.add_entry', { recipeId: 1, slot: 'dinner', assignedDate: null })
-    // Sheet stays open: the search field is still in the document, and
-    // neither onClose nor onPicked has fired yet.
-    expect(screen.getByPlaceholderText('Search recipes…')).toBeInTheDocument()
-    expect(onClose).not.toHaveBeenCalled()
-    expect(onPicked).not.toHaveBeenCalled()
+    expect(onAdded).toHaveBeenCalledWith(expect.objectContaining({ id: 1, title: 'Tacos' }), 'dinner')
+    // Nothing here to close — the section is still fully present.
+    expect(screen.getByPlaceholderText('Search recipes to add…')).toBeInTheDocument()
+  })
+
+  it('each row picks its own slot via inferSlot — a Breakfast recipe goes to breakfast, a Main to dinner, in the same list', async () => {
+    vi.spyOn(api, 'fetchRecipes').mockResolvedValue([
+      recipe({ id: 1, title: 'Pancakes', mealType: 'Breakfast' }),
+      recipe({ id: 2, title: 'Roast Chicken', mealType: 'Main' }),
+    ])
+    const submitOp = vi.spyOn(api, 'submitOp').mockResolvedValue(true)
+
+    render(<RecipePickerSheet onAdded={vi.fn()} />)
+    await screen.findByText('Recently added')
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Pancakes' }))
+    await screen.findAllByText('Added')
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Roast Chicken' }))
+    await screen.findAllByText('Added')
+
+    expect(submitOp).toHaveBeenNthCalledWith(1, 'plan.add_entry', { recipeId: 1, slot: 'breakfast', assignedDate: null })
+    expect(submitOp).toHaveBeenNthCalledWith(2, 'plan.add_entry', { recipeId: 2, slot: 'dinner', assignedDate: null })
+  })
+
+  it('a component recipe would infer batch_prep, but components never appear in the results to begin with', async () => {
+    vi.spyOn(api, 'fetchRecipes').mockResolvedValue([recipe({ id: 1, title: 'Marinade', isComponent: true })])
+
+    render(<RecipePickerSheet onAdded={vi.fn()} />)
+    await screen.findByText('Start typing to search.')
+
+    expect(screen.queryByText('Marinade')).not.toBeInTheDocument()
   })
 
   it('a checked row still reads checked after the query changes and it re-appears in results', async () => {
     vi.spyOn(api, 'fetchRecipes').mockResolvedValue([recipe({ id: 1, title: 'Tacos' }), recipe({ id: 2, title: 'Pizza' })])
     vi.spyOn(api, 'submitOp').mockResolvedValue(true)
 
-    render(<RecipePickerSheet slot="dinner" onClose={vi.fn()} onPicked={vi.fn()} />)
+    render(<RecipePickerSheet onAdded={vi.fn()} />)
     await screen.findByText('Recently added')
 
     fireEvent.click(screen.getByRole('checkbox', { name: 'Tacos' }))
     await screen.findByText('Added')
 
-    // Filter Tacos out of the results entirely.
-    fireEvent.change(screen.getByPlaceholderText('Search recipes…'), { target: { value: 'piz' } })
+    fireEvent.change(screen.getByPlaceholderText('Search recipes to add…'), { target: { value: 'piz' } })
     await screen.findByText('Pizza')
     expect(screen.queryByRole('checkbox', { name: 'Tacos' })).not.toBeInTheDocument()
 
-    // Bring it back — it must still show as checked, keyed by recipe id,
-    // not remembered by its old position in the list.
-    fireEvent.change(screen.getByPlaceholderText('Search recipes…'), { target: { value: 'tac' } })
+    fireEvent.change(screen.getByPlaceholderText('Search recipes to add…'), { target: { value: 'tac' } })
     const tacosRow = await screen.findByRole('checkbox', { name: 'Tacos' })
     expect(tacosRow).toHaveAttribute('aria-checked', 'true')
-  })
-
-  it('adding two recipes submits two ops with the correct ids', async () => {
-    vi.spyOn(api, 'fetchRecipes').mockResolvedValue([recipe({ id: 1, title: 'Tacos' }), recipe({ id: 2, title: 'Pizza' })])
-    const submitOp = vi.spyOn(api, 'submitOp').mockResolvedValue(true)
-
-    render(<RecipePickerSheet slot="dinner" onClose={vi.fn()} onPicked={vi.fn()} />)
-    await screen.findByText('Recently added')
-
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Tacos' }))
-    await screen.findByText('Added')
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Pizza' }))
-    await screen.findAllByText('Added')
-
-    expect(submitOp).toHaveBeenCalledTimes(2)
-    expect(submitOp).toHaveBeenNthCalledWith(1, 'plan.add_entry', { recipeId: 1, slot: 'dinner', assignedDate: null })
-    expect(submitOp).toHaveBeenNthCalledWith(2, 'plan.add_entry', { recipeId: 2, slot: 'dinner', assignedDate: null })
-  })
-
-  it('the dismiss button reflects the added count and calls onPicked (not onClose) once something was added', async () => {
-    vi.spyOn(api, 'fetchRecipes').mockResolvedValue([recipe({ id: 1, title: 'Tacos' }), recipe({ id: 2, title: 'Pizza' })])
-    vi.spyOn(api, 'submitOp').mockResolvedValue(true)
-    const onClose = vi.fn()
-    const onPicked = vi.fn()
-
-    render(<RecipePickerSheet slot="dinner" onClose={onClose} onPicked={onPicked} />)
-    await screen.findByText('Recently added')
-
-    // Before any add: plain "Close", dismissing calls onClose only.
-    expect(screen.getByRole('button', { name: 'Close' })).toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Tacos' }))
-    await screen.findByText('Added')
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Pizza' }))
-    await screen.findAllByText('Added')
-
-    const doneButton = await screen.findByRole('button', { name: 'Done (2 added)' })
-    fireEvent.click(doneButton)
-
-    expect(onPicked).toHaveBeenCalledTimes(1)
-    expect(onClose).not.toHaveBeenCalled()
   })
 
   it('a checked row cannot be unchecked (one-way, since add_entry never returns the new entry id to undo)', async () => {
     vi.spyOn(api, 'fetchRecipes').mockResolvedValue([recipe({ id: 1, title: 'Tacos' })])
     const submitOp = vi.spyOn(api, 'submitOp').mockResolvedValue(true)
 
-    render(<RecipePickerSheet slot="dinner" onClose={vi.fn()} onPicked={vi.fn()} />)
+    render(<RecipePickerSheet onAdded={vi.fn()} />)
     await screen.findByText('Recently added')
 
     fireEvent.click(screen.getByRole('checkbox', { name: 'Tacos' }))
     await screen.findByText('Added')
     fireEvent.click(screen.getByRole('checkbox', { name: 'Tacos' }))
 
-    // Still checked, and no `plan.remove_entry` (or second add_entry) was sent.
     expect(screen.getByRole('checkbox', { name: 'Tacos' })).toHaveAttribute('aria-checked', 'true')
     expect(submitOp).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves the row unchecked when the write fails, rather than lying about it', async () => {
+    vi.spyOn(api, 'fetchRecipes').mockResolvedValue([recipe({ id: 1, title: 'Tacos' })])
+    vi.spyOn(api, 'submitOp').mockResolvedValue(false)
+    const onAdded = vi.fn()
+
+    render(<RecipePickerSheet onAdded={onAdded} />)
+    await screen.findByText('Recently added')
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Tacos' }))
+
+    await screen.findByRole('checkbox', { name: 'Tacos' })
+    expect(screen.getByRole('checkbox', { name: 'Tacos' })).toHaveAttribute('aria-checked', 'false')
+    expect(onAdded).not.toHaveBeenCalled()
   })
 })

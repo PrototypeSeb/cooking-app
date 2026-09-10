@@ -19,9 +19,13 @@ export const TABS: Array<{ route: Route['name']; path: string; label: string; Ic
 
 /** Which tab lights up for routes that aren't themselves tabs. Recipe
  * detail and the add-recipe flow belong to the library; the pool, the pick
- * flow, settings and the cleanup queue all hang off Home. */
+ * flow, settings and the cleanup queue all hang off Home. Session 9: the
+ * ingredient editor lights Pantry — it's where ingredient records live and
+ * where its own edit affordance is reached from, even though it's also
+ * reachable (for creation) from the + menu on every other screen. */
 export function activeTab(current: Route['name']): Route['name'] {
   if (current === 'detail' || current === 'edit' || current === 'add') return 'library'
   if (current === 'plan' || current === 'pick' || current === 'settings' || current === 'cleanup') return 'home'
+  if (current === 'ingredientNew' || current === 'ingredientEdit') return 'pantry'
   return current
 }

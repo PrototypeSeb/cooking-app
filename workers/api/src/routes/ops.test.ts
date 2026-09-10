@@ -116,10 +116,20 @@ function applyRead(tables: Tables, sql: string, params: unknown[]): { first?: Ro
     return { first: row ? { action: row.action } : null }
   }
 
-  if (sql.startsWith('SELECT ingredient_id, sample_text, linked_row_ids FROM ingredient_text_rules WHERE normalized_text = ?')) {
+  if (sql.startsWith('SELECT action, ingredient_id, ingredient_ids, sample_text, linked_row_ids FROM ingredient_text_rules WHERE normalized_text = ?')) {
     const [key] = params
     const row = tables.ingredient_text_rules.find((r) => r.normalized_text === key)
-    return { first: row ?? null }
+    return {
+      first: row
+        ? {
+            action: row.action,
+            ingredient_id: row.ingredient_id,
+            ingredient_ids: row.ingredient_ids ?? '[]',
+            sample_text: row.sample_text,
+            linked_row_ids: row.linked_row_ids,
+          }
+        : null,
+    }
   }
 
   if (sql.startsWith('SELECT id, ingredient_id, rule_type, scope FROM household_rules WHERE ingredient_id IN')) {
@@ -128,6 +138,19 @@ function applyRead(tables: Tables, sql: string, params: unknown[]): { first?: Ro
 
   if (sql.startsWith('SELECT ingredient_id, last_purchased_at FROM pantry_state WHERE ingredient_id IN')) {
     return { results: tables.pantry_state.filter((r) => params.includes(r.ingredient_id)) }
+  }
+
+  // ── Session 9: component.set_stock ──────────────────────────────────────
+  if (sql.startsWith('SELECT is_component, keeps_days FROM recipes WHERE id = ?')) {
+    const [id] = params
+    const row = tables.recipes.find((r) => r.id === id)
+    return { first: row ? { is_component: row.is_component, keeps_days: row.keeps_days } : null }
+  }
+
+  // ── Session 9: ingredient.create_from_text / ingredient.split_text ──────
+  if (sql.startsWith('SELECT COALESCE(MAX(id), 0) AS maxId FROM recipe_ingredients')) {
+    const maxId = tables.recipe_ingredients.reduce((max, r) => Math.max(max, r.id as number), 0)
+    return { first: { maxId } }
   }
 
   throw new Error(`fakeDb: unhandled read SQL: ${sql}`)
@@ -241,6 +264,13 @@ function applyWrite(tables: Tables, sql: string, params: unknown[]): void {
     return
   }
 
+  // ── recipe_ingredients — unlink_text's split branch: delete the sibling
+  // rows the split created (see text-rules.ts's buildUnlinkTextStatements) ──
+  if (sql.startsWith('DELETE FROM recipe_ingredients WHERE id IN')) {
+    tables.recipe_ingredients = tables.recipe_ingredients.filter((r) => !params.includes(r.id))
+    return
+  }
+
   // ── recipe_ingredients — merge step 3: bulk repoint by ingredient_id ────
   if (sql.startsWith('UPDATE recipe_ingredients SET ingredient_id = ? WHERE ingredient_id = ?')) {
     const [targetId, sourceId] = params
@@ -332,6 +362,136 @@ function applyWrite(tables: Tables, sql: string, params: unknown[]): void {
     tables.ingredient_text_rules = tables.ingredient_text_rules.map((r) =>
       r.ingredient_id === sourceId ? { ...r, ingredient_id: targetId, updated_at: updatedAt } : r,
     )
+    return
+  }
+
+  // ── Session 9: ingredient_text_rules — 'split' upsert ───────────────────
+  if (sql.startsWith('INSERT INTO ingredient_text_rules') && sql.includes(`'split'`)) {
+    const paramCount = params.length
+    const normalizedText = params[0]
+    const sampleText = params[1]
+    // sql shape: VALUES (?, ?, 'split', NULL, json_array(<n placeholders>), ?, ?)
+    // — params are [normalizedText, sampleText, ...targetIds, linkedRowIdsJson, clientTs].
+    const targetIds = params.slice(2, paramCount - 2)
+    const linkedRowIds = params[paramCount - 2]
+    const updatedAt = params[paramCount - 1]
+    const idx = tables.ingredient_text_rules.findIndex((r) => r.normalized_text === normalizedText)
+    const next = {
+      normalized_text: normalizedText,
+      sample_text: sampleText,
+      action: 'split',
+      ingredient_id: null,
+      ingredient_ids: JSON.stringify(targetIds),
+      linked_row_ids: linkedRowIds,
+      updated_at: updatedAt,
+    }
+    if (idx === -1) tables.ingredient_text_rules.push(next)
+    else if (lwwOk(tables.ingredient_text_rules[idx], updatedAt as string)) tables.ingredient_text_rules[idx] = next
+    return
+  }
+
+  // ── Session 9: component.set_stock — upsert ─────────────────────────────
+  if (sql.startsWith('INSERT INTO component_stock')) {
+    const [recipeId, inStock, madeAt, , , , keepsDays] = params as [number, number, string | null, number, number | null, string, number | null]
+    const expiresAt = inStock === 1 && keepsDays != null ? `${madeAt}+${keepsDays}d` : null
+    const idx = tables.component_stock.findIndex((r) => r.recipe_id === recipeId)
+    const next = { recipe_id: recipeId, in_stock: inStock, made_at: madeAt, expires_at: expiresAt }
+    if (idx === -1) tables.component_stock.push(next)
+    else tables.component_stock[idx] = next
+    return
+  }
+
+  // ── Session 9: ingredient.create / create_from_text / split_text — the
+  // ingredients INSERT (a different column shape than create-recipe.ts's,
+  // which this file's fake never had to model before) ────────────────────
+  if (sql.startsWith('INSERT INTO ingredients (name, ingredient_type, default_store, grocery_location, aliases, preferred_brand')) {
+    const [name, ingredientType, defaultStore, groceryLocation, aliases, preferredBrand, usageFrequency, sourcingType, defaultUnit, containsAllergens, updatedAt] =
+      params as string[]
+    if (tables.ingredients.some((r) => r.name === name)) return // ON CONFLICT(name) DO NOTHING
+    const nextId = tables.ingredients.reduce((max, r) => Math.max(max, r.id as number), 0) + 1
+    tables.ingredients.push({
+      id: nextId,
+      name,
+      ingredient_type: ingredientType,
+      default_store: defaultStore,
+      grocery_location: groceryLocation,
+      aliases,
+      preferred_brand: preferredBrand,
+      usage_frequency: usageFrequency,
+      sourcing_type: sourcingType,
+      default_unit: defaultUnit,
+      contains_allergens: containsAllergens,
+      substitutes: '[]',
+      cooking_roles: '[]',
+      never_purchase: 0,
+      updated_at: updatedAt,
+    })
+    return
+  }
+
+  // ── Session 9: pantry_state — the new ingredient's row ──────────────────
+  if (sql.startsWith('INSERT INTO pantry_state (ingredient_id, status, updated_at)')) {
+    const [name, status] = params as [string, string]
+    const ingredient = tables.ingredients.find((r) => r.name === name)
+    if (!ingredient) return
+    if (tables.pantry_state.some((r) => r.ingredient_id === ingredient.id)) return // ON CONFLICT(ingredient_id) DO NOTHING
+    tables.pantry_state.push({ ingredient_id: ingredient.id, status, last_purchased_at: null, last_audited_at: null, manual_override: 0, updated_at: '1970-01-01T00:00:00.000Z' })
+    return
+  }
+
+  // ── Session 9: widened ingredient.update — a dynamic column list, so this
+  // parses the actual SET clause out of the SQL text rather than matching a
+  // fixed prefix (the whole point of the widening is that the column list
+  // varies per call — see ops.ts's `ingredientUpdate` docblock). ──────────
+  if (sql.startsWith('UPDATE ingredients SET ') && sql.includes('updated_at = ?') && sql.includes('WHERE id = ? AND updated_at <= ?')) {
+    const setListMatch = sql.match(/UPDATE ingredients SET (.+) WHERE id = \? AND updated_at <= \?;?$/)
+    if (!setListMatch) throw new Error(`fakeDb: could not parse ingredient.update SQL: ${sql}`)
+    const columns = setListMatch[1].split(', ').map((clause) => clause.split(' = ')[0].trim())
+    const clientTs = params.at(-1) as string
+    const id = params.at(-2) as number
+    const values = params.slice(0, -2)
+    tables.ingredients = tables.ingredients.map((r) => {
+      if (r.id !== id || !lwwOk(r, clientTs)) return r
+      const patch: Row = {}
+      columns.forEach((col, i) => {
+        patch[col] = values[i]
+      })
+      return { ...r, ...patch }
+    })
+    return
+  }
+
+  // ── Session 9: recipe_ingredients — repoint via a name subquery
+  // (ingredient.create_from_text, ingredient.split_text's first target when
+  // it's a brand-new ingredient) ──────────────────────────────────────────
+  if (sql.startsWith('UPDATE recipe_ingredients SET ingredient_id = (SELECT id FROM ingredients WHERE name = ?) WHERE id IN')) {
+    const [name, ...ids] = params
+    const ingredient = tables.ingredients.find((r) => r.name === name)
+    tables.recipe_ingredients = tables.recipe_ingredients.map((r) =>
+      ids.includes(r.id) ? { ...r, ingredient_id: ingredient?.id ?? null } : r,
+    )
+    return
+  }
+
+  // ── Session 9: recipe_ingredients — split's sibling-row creation ────────
+  if (sql.startsWith('INSERT INTO recipe_ingredients (id, recipe_id, ingredient_id')) {
+    const isNameTarget = sql.includes('(SELECT id FROM ingredients WHERE name = ?)')
+    const [newId, targetIdOrName, sourceId] = params as [number, number | string, number]
+    const source = tables.recipe_ingredients.find((r) => r.id === sourceId)
+    if (!source) return
+    const ingredientId = isNameTarget ? (tables.ingredients.find((r) => r.name === targetIdOrName)?.id ?? null) : targetIdOrName
+    tables.recipe_ingredients.push({
+      id: newId,
+      recipe_id: source.recipe_id,
+      ingredient_id: ingredientId,
+      display_text: source.display_text,
+      amount: source.amount,
+      unit: source.unit,
+      prep_note: source.prep_note,
+      ingredient_group: source.ingredient_group,
+      is_optional: source.is_optional,
+      display_order: source.display_order,
+    })
     return
   }
 
@@ -670,5 +830,301 @@ describe('the four delegating ops (ingredient.link_text / unlink_text / text.set
     const secondBody = (await second.json()) as { results: { applied: boolean }[] }
     expect(secondBody.results[0].applied).toBe(true)
     expect(tables.sync_ops).toHaveLength(1)
+  })
+})
+
+describe('component.set_stock', () => {
+  it('upserts a fresh row when none was pre-seeded (an in-app-created component has none — see ops.ts docblock)', async () => {
+    const { db, tables } = fakeDb({ recipes: [{ id: 10, is_component: 1, keeps_days: 5 }] })
+    const res = await applyOps(db, [
+      op({ type: 'component.set_stock', payload: { recipeId: 10, inStock: true }, clientTs: '2026-09-10T10:00:00.000Z' }),
+    ])
+    const body = (await res.json()) as { results: { applied: boolean }[] }
+    expect(body.results[0].applied).toBe(true)
+    const row = tables.component_stock.find((r) => r.recipe_id === 10)
+    expect(row).toMatchObject({ in_stock: 1, made_at: '2026-09-10T10:00:00.000Z' })
+    expect(row?.expires_at).not.toBeNull()
+  })
+
+  it('updates a pre-seeded row (the transform-time-seeded common case) rather than duplicating it', async () => {
+    const { db, tables } = fakeDb({
+      recipes: [{ id: 11, is_component: 1, keeps_days: 3 }],
+      component_stock: [{ recipe_id: 11, in_stock: 0, made_at: null, expires_at: null }],
+    })
+    await applyOps(db, [op({ type: 'component.set_stock', payload: { recipeId: 11, inStock: true }, clientTs: '2026-09-10T10:00:00.000Z' })])
+    expect(tables.component_stock.filter((r) => r.recipe_id === 11)).toHaveLength(1)
+    expect(tables.component_stock.find((r) => r.recipe_id === 11)).toMatchObject({ in_stock: 1 })
+  })
+
+  it('marking out of stock clears made_at and expires_at', async () => {
+    const { db, tables } = fakeDb({
+      recipes: [{ id: 11, is_component: 1, keeps_days: 3 }],
+      component_stock: [{ recipe_id: 11, in_stock: 1, made_at: '2026-09-01T00:00:00.000Z', expires_at: '2026-09-04' }],
+    })
+    await applyOps(db, [op({ type: 'component.set_stock', payload: { recipeId: 11, inStock: false }, clientTs: '2026-09-10T10:00:00.000Z' })])
+    expect(tables.component_stock.find((r) => r.recipe_id === 11)).toMatchObject({ in_stock: 0, made_at: null, expires_at: null })
+  })
+
+  it('a null keeps_days produces a null expires_at even when marked in stock', async () => {
+    const { db, tables } = fakeDb({ recipes: [{ id: 12, is_component: 1, keeps_days: null }] })
+    await applyOps(db, [op({ type: 'component.set_stock', payload: { recipeId: 12, inStock: true }, clientTs: '2026-09-10T10:00:00.000Z' })])
+    expect(tables.component_stock.find((r) => r.recipe_id === 12)).toMatchObject({ in_stock: 1, expires_at: null })
+  })
+
+  it('rejects a recipe that is not a component', async () => {
+    const { db } = fakeDb({ recipes: [{ id: 13, is_component: 0, keeps_days: null }] })
+    const res = await applyOps(db, [op({ type: 'component.set_stock', payload: { recipeId: 13, inStock: true }, clientTs: '2026-09-10T10:00:00.000Z' })])
+    const body = (await res.json()) as { results: { applied: boolean; error?: string }[] }
+    expect(body.results[0].applied).toBe(false)
+    expect(body.results[0].error).toMatch(/not a component/i)
+  })
+
+  it('rejects an unknown recipe', async () => {
+    const { db } = fakeDb()
+    const res = await applyOps(db, [op({ type: 'component.set_stock', payload: { recipeId: 999, inStock: true }, clientTs: '2026-09-10T10:00:00.000Z' })])
+    const body = (await res.json()) as { results: { applied: boolean; error?: string }[] }
+    expect(body.results[0].applied).toBe(false)
+    expect(body.results[0].error).toMatch(/not found/i)
+  })
+
+  it('is deliberately unguarded — an older clientTs still overwrites a newer write, same as rotation.reorder', async () => {
+    const { db, tables } = fakeDb({ recipes: [{ id: 14, is_component: 1, keeps_days: null }] })
+    await applyOps(db, [op({ opId: 'a', type: 'component.set_stock', payload: { recipeId: 14, inStock: true }, clientTs: '2026-09-10T12:00:00.000Z' })])
+    await applyOps(db, [op({ opId: 'b', type: 'component.set_stock', payload: { recipeId: 14, inStock: false }, clientTs: '2026-09-10T09:00:00.000Z' })])
+    // component_stock has no updated_at column to guard on — the later-
+    // ARRIVING op always wins, regardless of its own clientTs.
+    expect(tables.component_stock.find((r) => r.recipe_id === 14)).toMatchObject({ in_stock: 0 })
+  })
+})
+
+describe('ingredient.create', () => {
+  it('creates the ingredient and its pantry_state row in one op', async () => {
+    const { db, tables } = fakeDb()
+    const res = await applyOps(db, [
+      op({ type: 'ingredient.create', payload: { name: 'Gochujang', defaultStore: 'GMart' }, clientTs: '2026-09-10T10:00:00.000Z' }),
+    ])
+    const body = (await res.json()) as { results: { applied: boolean }[] }
+    expect(body.results[0].applied).toBe(true)
+    const ingredient = tables.ingredients.find((r) => r.name === 'Gochujang')
+    expect(ingredient).toMatchObject({ default_store: 'GMart' })
+    expect(tables.pantry_state.find((r) => r.ingredient_id === ingredient?.id)).toMatchObject({ status: 'out_of_stock' })
+  })
+
+  it('a duplicate name is a no-op, not an error', async () => {
+    const { db, tables } = fakeDb({ ingredients: [{ id: 1, name: 'Gochujang' }] })
+    const res = await applyOps(db, [op({ type: 'ingredient.create', payload: { name: 'Gochujang' }, clientTs: '2026-09-10T10:00:00.000Z' })])
+    const body = (await res.json()) as { results: { applied: boolean }[] }
+    expect(body.results[0].applied).toBe(true)
+    expect(tables.ingredients.filter((r) => r.name === 'Gochujang')).toHaveLength(1)
+  })
+
+  it('rejects an invalid defaultStore', async () => {
+    const { db } = fakeDb()
+    const res = await applyOps(db, [
+      op({ type: 'ingredient.create', payload: { name: 'X', defaultStore: 'Costco' }, clientTs: '2026-09-10T10:00:00.000Z' }),
+    ])
+    const body = (await res.json()) as { results: { applied: boolean; error?: string }[] }
+    expect(body.results[0].applied).toBe(false)
+    expect(body.results[0].error).toMatch(/defaultStore/i)
+  })
+})
+
+describe('ingredient.update — widened, and absent vs. explicit null', () => {
+  it('leaves an absent field untouched', async () => {
+    const { db, tables } = fakeDb({
+      ingredients: [{ id: 1, name: 'Salt', preferred_brand: 'Morton', usage_frequency: 'Daily', updated_at: '1970-01-01T00:00:00.000Z' }],
+    })
+    await applyOps(db, [op({ type: 'ingredient.update', payload: { ingredientId: 1, usageFrequency: 'Weekly' }, clientTs: '2026-09-10T10:00:00.000Z' })])
+    const row = tables.ingredients.find((r) => r.id === 1)
+    expect(row?.usage_frequency).toBe('Weekly')
+    expect(row?.preferred_brand).toBe('Morton') // untouched — never mentioned in the payload
+  })
+
+  it('clears a field the payload explicitly sends as null', async () => {
+    const { db, tables } = fakeDb({
+      ingredients: [{ id: 1, name: 'Salt', preferred_brand: 'Morton', updated_at: '1970-01-01T00:00:00.000Z' }],
+    })
+    await applyOps(db, [op({ type: 'ingredient.update', payload: { ingredientId: 1, preferredBrand: null }, clientTs: '2026-09-10T10:00:00.000Z' })])
+    expect(tables.ingredients.find((r) => r.id === 1)?.preferred_brand).toBeNull()
+  })
+
+  it('updates every widened field at once', async () => {
+    const { db, tables } = fakeDb({ ingredients: [{ id: 1, name: 'Salt', updated_at: '1970-01-01T00:00:00.000Z' }] })
+    await applyOps(db, [
+      op({
+        type: 'ingredient.update',
+        payload: {
+          ingredientId: 1,
+          name: 'Kosher Salt',
+          ingredientType: 'Seasoning',
+          preferredBrand: "Diamond Crystal",
+          usageFrequency: 'Daily',
+          sourcingType: 'By Exception',
+          defaultUnit: 'tsp',
+          aliases: ['Table Salt'],
+          containsAllergens: [],
+        },
+        clientTs: '2026-09-10T10:00:00.000Z',
+      }),
+    ])
+    const row = tables.ingredients.find((r) => r.id === 1)
+    expect(row).toMatchObject({
+      name: 'Kosher Salt',
+      ingredient_type: 'Seasoning',
+      preferred_brand: 'Diamond Crystal',
+      usage_frequency: 'Daily',
+      sourcing_type: 'By Exception',
+      default_unit: 'tsp',
+    })
+    expect(JSON.parse(row?.aliases as string)).toEqual(['Table Salt'])
+  })
+
+  it('rejects an invalid usageFrequency', async () => {
+    const { db } = fakeDb({ ingredients: [{ id: 1, name: 'Salt', updated_at: '1970-01-01T00:00:00.000Z' }] })
+    const res = await applyOps(db, [
+      op({ type: 'ingredient.update', payload: { ingredientId: 1, usageFrequency: 'Yearly' }, clientTs: '2026-09-10T10:00:00.000Z' }),
+    ])
+    const body = (await res.json()) as { results: { applied: boolean; error?: string }[] }
+    expect(body.results[0].applied).toBe(false)
+    expect(body.results[0].error).toMatch(/usageFrequency/i)
+  })
+
+  it('carries the LWW guard on updated_at', async () => {
+    const { db, tables } = fakeDb({
+      ingredients: [{ id: 1, name: 'Salt', preferred_brand: 'Old Brand', updated_at: '2026-09-10T12:00:00.000Z' }],
+    })
+    // A stale-timestamped delivery matches nothing — silently a no-op, still reported applied.
+    const res = await applyOps(db, [
+      op({ type: 'ingredient.update', payload: { ingredientId: 1, preferredBrand: 'New Brand' }, clientTs: '2026-09-10T09:00:00.000Z' }),
+    ])
+    const body = (await res.json()) as { results: { applied: boolean }[] }
+    expect(body.results[0].applied).toBe(true)
+    expect(tables.ingredients.find((r) => r.id === 1)?.preferred_brand).toBe('Old Brand')
+  })
+})
+
+describe('ingredient.create_from_text', () => {
+  it('creates the ingredient, repoints every matching unlinked row, and is idempotent on replay', async () => {
+    const { db, tables } = fakeDb({
+      recipe_ingredients: [
+        { id: 1, ingredient_id: null, display_text: 'Fresh chile paste', recipe_id: 5 },
+        { id: 2, ingredient_id: null, display_text: 'unrelated text', recipe_id: 6 },
+      ],
+    })
+    const theOp = op({
+      type: 'ingredient.create_from_text',
+      payload: { normalizedText: 'fresh chile paste', sampleText: 'Fresh chile paste', name: 'Fresh Chile Paste' },
+      clientTs: '2026-09-10T10:00:00.000Z',
+    })
+    const res = await applyOps(db, [theOp])
+    const body = (await res.json()) as { results: { applied: boolean }[] }
+    expect(body.results[0].applied).toBe(true)
+
+    const ingredient = tables.ingredients.find((r) => r.name === 'Fresh Chile Paste')
+    expect(ingredient).toBeDefined()
+    expect(tables.pantry_state.find((r) => r.ingredient_id === ingredient?.id)).toBeDefined()
+    expect(tables.recipe_ingredients.find((r) => r.id === 1)?.ingredient_id).toBe(ingredient?.id)
+    expect(tables.recipe_ingredients.find((r) => r.id === 2)?.ingredient_id).toBeNull()
+    expect(tables.ingredient_text_rules.find((r) => r.normalized_text === 'fresh chile paste')).toMatchObject({ action: 'link' })
+
+    const snapshot = JSON.parse(JSON.stringify(tables))
+    await applyOps(db, [theOp])
+    expect(tables).toEqual(snapshot)
+  })
+
+  it('reverses exactly like a plain link via ingredient.unlink_text (no special-casing needed)', async () => {
+    const { db, tables } = fakeDb({
+      recipe_ingredients: [{ id: 1, ingredient_id: null, display_text: 'Fresh chile paste', recipe_id: 5 }],
+    })
+    await applyOps(db, [
+      op({
+        type: 'ingredient.create_from_text',
+        payload: { normalizedText: 'fresh chile paste', sampleText: 'Fresh chile paste', name: 'Fresh Chile Paste' },
+        clientTs: '2026-09-10T10:00:00.000Z',
+      }),
+    ])
+    await applyOps(db, [
+      op({ opId: 'unlink-1', type: 'ingredient.unlink_text', payload: { normalizedText: 'fresh chile paste' }, clientTs: '2026-09-10T11:00:00.000Z' }),
+    ])
+    expect(tables.recipe_ingredients.find((r) => r.id === 1)?.ingredient_id).toBeNull()
+    expect(tables.ingredient_text_rules.find((r) => r.normalized_text === 'fresh chile paste')).toBeUndefined()
+    // The ingredient row itself survives an unlink — only the link is undone.
+    expect(tables.ingredients.find((r) => r.name === 'Fresh Chile Paste')).toBeDefined()
+  })
+})
+
+describe('ingredient.split_text', () => {
+  it('repoints matching rows onto the first target and creates siblings for the rest, then reverses cleanly', async () => {
+    const { db, tables } = fakeDb({
+      ingredients: [
+        { id: 100, name: 'White Vinegar' },
+        { id: 101, name: 'Thai Chile Flakes' },
+      ],
+      recipe_ingredients: [
+        { id: 20, ingredient_id: null, display_text: 'White vinegar and Thai chile flakes', recipe_id: 5, amount: 2, unit: 'tbsp' },
+      ],
+    })
+    const key = 'white vinegar and thai chile flakes'
+    const theOp = op({
+      type: 'ingredient.split_text',
+      payload: { normalizedText: key, sampleText: 'White vinegar and Thai chile flakes', targets: [{ ingredientId: 100 }, { ingredientId: 101 }] },
+      clientTs: '2026-09-10T10:00:00.000Z',
+    })
+    const res = await applyOps(db, [theOp])
+    const body = (await res.json()) as { results: { applied: boolean }[] }
+    expect(body.results[0].applied).toBe(true)
+
+    const original = tables.recipe_ingredients.find((r) => r.id === 20)!
+    expect(original.ingredient_id).toBe(100)
+    const sibling = tables.recipe_ingredients.find((r) => r.id !== 20)!
+    expect(sibling).toBeDefined()
+    expect(sibling.ingredient_id).toBe(101)
+    // A split copies quantities, it does not divide them.
+    expect(sibling.amount).toBe(2)
+    expect(sibling.unit).toBe('tbsp')
+
+    const rule = tables.ingredient_text_rules.find((r) => r.normalized_text === key)!
+    expect(rule.action).toBe('split')
+    expect(JSON.parse(rule.ingredient_ids as string)).toEqual([100, 101])
+    expect(JSON.parse(rule.linked_row_ids as string)).toEqual([20, sibling.id])
+
+    // Reversal: the sibling is deleted outright, the original restored to NULL.
+    await applyOps(db, [op({ opId: 'unlink-split', type: 'ingredient.unlink_text', payload: { normalizedText: key }, clientTs: '2026-09-10T11:00:00.000Z' })])
+    expect(tables.recipe_ingredients.find((r) => r.id === 20)?.ingredient_id).toBeNull()
+    expect(tables.recipe_ingredients.find((r) => r.id === sibling.id)).toBeUndefined()
+    expect(tables.ingredient_text_rules.find((r) => r.normalized_text === key)).toBeUndefined()
+  })
+
+  it('creates a brand-new ingredient target (+ its pantry_state row) as part of the split', async () => {
+    const { db, tables } = fakeDb({
+      ingredients: [{ id: 100, name: 'White Vinegar' }],
+      recipe_ingredients: [{ id: 30, ingredient_id: null, display_text: 'White vinegar and gochugaru', recipe_id: 5 }],
+    })
+    await applyOps(db, [
+      op({
+        type: 'ingredient.split_text',
+        payload: {
+          normalizedText: 'white vinegar and gochugaru',
+          sampleText: 'White vinegar and gochugaru',
+          targets: [{ ingredientId: 100 }, { name: 'Gochugaru' }],
+        },
+        clientTs: '2026-09-10T10:00:00.000Z',
+      }),
+    ])
+    const gochugaru = tables.ingredients.find((r) => r.name === 'Gochugaru')
+    expect(gochugaru).toBeDefined()
+    expect(tables.pantry_state.find((r) => r.ingredient_id === gochugaru?.id)).toBeDefined()
+    const sibling = tables.recipe_ingredients.find((r) => r.id !== 30)
+    expect(sibling?.ingredient_id).toBe(gochugaru?.id)
+  })
+
+  it('rejects fewer than two targets', async () => {
+    const { db } = fakeDb()
+    const res = await applyOps(db, [
+      op({ type: 'ingredient.split_text', payload: { normalizedText: 'x', sampleText: 'x', targets: [{ ingredientId: 1 }] }, clientTs: '2026-09-10T10:00:00.000Z' }),
+    ])
+    const body = (await res.json()) as { results: { applied: boolean; error?: string }[] }
+    expect(body.results[0].applied).toBe(false)
+    expect(body.results[0].error).toMatch(/two targets/i)
   })
 })

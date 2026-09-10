@@ -66,6 +66,7 @@ describe('enqueueOp', () => {
           status: 'needed',
           skipReason: null,
           substitutedIngredientName: null,
+  preferredBrand: null,
           pantryStatus: null,
           sources: [],
         },

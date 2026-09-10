@@ -23,6 +23,12 @@ logs
 data/notion-export/
 data/images-raw/
 data/images-processed/
+# Session 9's stock-photo sourcing: downloaded candidates, the contact sheet
+# and the processed variants. 856MB of regenerable working files — same
+# reasoning as the two lines above. approved.json is the one durable
+# artifact (a human's per-recipe judgement) and is un-ignored below.
+data/images-sourced/
+!data/images-sourced/approved.json
 
 # OS / editor
 .DS_Store

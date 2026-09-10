@@ -1,67 +1,106 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   fetchPickOptions,
+  fetchPlan,
+  fetchSnackIngredients,
   imageUrl,
   OfflineError,
   requestPick,
   submitOp,
   UnauthorizedError,
+  type Plan as PlanApiType,
+  type PlanEntry,
   type PickCard,
   type PickOptions,
   type PickRequest,
   type PickResult,
   type PickSlot,
+  type RecipeSummary,
+  type Slot,
+  type SnackIngredient,
 } from '../lib/api'
-import { IngredientMultiSelect } from '../components/IngredientMultiSelect'
-import { IconArrowLeft, IconCheck, IconGrid, IconPlus, IconRefresh, IconRows } from '../components/BlendIcons'
+import { getCachedPlan, subscribeCacheChanged } from '../lib/offline/cache'
+import { SLOT_LABELS, SLOT_ORDER, SLOT_SECTION_LABELS } from '../lib/slots'
+import { PickFilterTiles } from '../components/PickFilterTiles'
+import { PoolBucketList } from '../components/PoolBucketList'
+import { RecipePickerSheet } from '../components/RecipePickerSheet'
+import { IconArrowLeft, IconCart, IconCheck, IconGrid, IconPlus, IconRefresh, IconRows } from '../components/BlendIcons'
 import { RecipeBlob, RecipeTile } from '../components/RecipePlaceholderArt'
 import { Toast, useToast } from '../components/Toast'
 import { Link, navigate } from '../router'
 
 /**
  * §6.4 guided pick — "the flow Notion structurally could not offer" —
- * rebuilt for Blend (2026-08-18).
+ * rebuilt for Blend (2026-08-18), then reordered again in session 9
+ * (2026-09-10) on direct user request.
  *
- * THE SHAPE CHANGED, and it's worth saying what from and to. The old
- * screen was a form you filled in (three steppers, cuisine chips, an
- * effort-mix checkbox, a "More options" disclosure) and then submitted, to
- * get a shortlist you accepted wholesale. Blend makes it a BOARD: a small
- * filter card at the top, then six suggestion cards you reroll one at a
- * time or all at once, adding each to the pool as you decide on it. The
- * decision is now per-meal and reversible at every step, instead of one
+ * THE SHAPE CHANGED TWICE, and both times are worth keeping straight. The
+ * ORIGINAL screen was a form you filled in (three steppers, cuisine chips,
+ * an effort-mix checkbox, a "More options" disclosure) and then submitted,
+ * to get a shortlist you accepted wholesale. THE BLEND rewrite made it a
+ * single BOARD: a filter card at the top, then six suggestion cards
+ * rerolled one at a time or all at once, added to the pool as you decided
+ * on each one — per-meal and reversible at every step, instead of one
  * all-or-nothing "Add 7 to this week" at the end.
  *
- * WHAT THAT PRESERVES. The server contract is untouched — reroll is still
- * "another call with a new seed and the rerolled-away card in `exclude`",
- * lock is still "another call with that card in `locked`", and the pick
- * endpoint is still a read with no writes (shortlist.ts's own header). The
- * hard dietary filter still runs before any scoring. What changed is when
- * the write happens: `plan.add_entry` now fires per card as you add it,
- * rather than in a loop at the end.
+ * THIS SESSION'S CHANGE is the page's own order, following the user's own
+ * framing of how the decision actually happens: Search (for a specific
+ * recipe you already know you want) · Current plan (what's already in,
+ * updating live) · Narrow it down (the filters) · then one section per
+ * meal type — Dinners, Lunches, Breakfasts, Snacks & Extras, Batch prep —
+ * each with its own suggestions and its own reroll, instead of one shared
+ * six-card board. Batch prep stays as a final section even though the
+ * user's own list didn't name it: it's a real slot with real content
+ * (§6.4's input 3), and dropping it silently would be a capability
+ * regression dressed up as a reorg.
  *
- * THE FILTER ROWS map to real inputs, not decoration:
- *   - cuisine chips  → `cuisines`, unchanged.
- *   - meal-type chips → which slots the six board positions are asked for.
- *     Selecting none asks for the §6.4 default mix; selecting "Dinner"
- *     alone asks for six dinners.
- *   - time chips     → `maxCookTime`, a filter added to the recommender
- *     for this screen. Honest caveat, carried from pick/types.ts: cook
- *     times in this library are §9.3's four migrated buckets ({25, 45, 90,
- *     150, null}), so "≤ 30 min" means "the 25-minute bucket", not a
- *     measured 30. Recipes with no recorded time are never filtered out.
+ * WHAT THAT PRESERVES, from both earlier passes. The server contract is
+ * untouched — reroll is still "another call with a new seed and the
+ * rerolled-away cards in `exclude`," lock is still "another call with that
+ * card in `locked`," and the pick endpoint is still a read with no writes
+ * (routes/pick.ts's own header). The hard dietary filter still runs before
+ * any scoring. `plan.add_entry` still fires per card as you add it. THE
+ * FILTER TILES still map to real inputs, not decoration — see
+ * `PickFilterTiles.tsx`'s own header for exactly how each of the six maps.
  *
- * WHAT MOVED BEHIND "MORE": use-up / on-special / avoid / equipment. All
- * four survive intact — they're §6.4 inputs 4–7 and they genuinely change
- * the answer — but they're the ones nobody touches on an ordinary
- * Saturday, which is what the canvas's tighter filter card implies.
+ * WHAT'S NEW THIS SESSION, beyond the reorder:
+ *   - "Search" is `RecipePickerSheet` revived as an inline, always-on
+ *     section (it had no call site since the Blend redesign — see that
+ *     file's own header). Each result infers its own slot; there is no
+ *     shared "which slot is this sheet for" concept anymore.
+ *   - "Current plan" is `PoolBucketList`, the same component Home uses,
+ *     fed by a plan this screen now genuinely fetches (it never did
+ *     before — see the `addedEntries` comment below for the one wrinkle).
+ *   - Every slot gets a real section, including `breakfast` and `snack`
+ *     for the first time — session 9's server spine
+ *     (`PickRequest.breakfasts`/`.snacks`) is what makes that possible.
+ *     Breakfast's rotation pills and §6.4.1's one-card nudge live inside
+ *     the Breakfasts section now rather than as separate blocks below the
+ *     board. Snacks & Extras mixes two different kinds of tappable row —
+ *     see `addSnack`'s comment for why they fire different ops.
+ *   - The "NARROW IT DOWN" card's chip rows (which had grown tall enough
+ *     to fill the whole screen) became six tiles. Equipment ("cooking on
+ *     the Blackstone?", §6.4 input 6) has no tile in the user's named set
+ *     and its UI was cut along with the "More options" disclosure it used
+ *     to live in — the request field still exists and is simply no longer
+ *     populated from this screen. Flagged in the session report as a real
+ *     scope reduction, not an oversight.
  *
  * Online-only, and honest about it: the recommender ranks against the
  * whole library, which §8.4 explicitly excludes from the offline cache.
  */
 
-const SLOT_LABELS: Record<PickSlot, string> = { dinner: 'Dinners', lunch: 'Lunches', batch_prep: 'Batch prep' }
-const SLOT_CHIP_LABELS: Record<PickSlot, string> = { dinner: 'Dinner', lunch: 'Lunch', batch_prep: 'Batch prep' }
-const PICK_SLOTS: PickSlot[] = ['dinner', 'lunch', 'batch_prep']
+/** Default suggestion count per section when nothing narrows it further.
+ * Roughly proportional to how often each slot actually gets planned —
+ * dinners get the most room, batch prep and breakfast (which already has
+ * its own rotation) the least. */
+const SECTION_COUNTS: Record<PickSlot, number> = {
+  dinner: 6,
+  lunch: 4,
+  breakfast: 3,
+  snack: 4,
+  batch_prep: 2,
+}
 
 const REASON_LABELS: Record<string, string> = {
   cuisine: 'Cuisine you picked',
@@ -72,19 +111,6 @@ const REASON_LABELS: Record<string, string> = {
 }
 
 const EFFORT_LABELS: Record<string, string> = { low: 'Quick', medium: 'Medium', project: 'Project' }
-
-/** The canvas's TIME row. `null` is "Any". */
-const TIME_CHIPS: Array<{ label: string; value: number | null }> = [
-  { label: 'Any', value: null },
-  { label: '≤ 30 min', value: 30 },
-  { label: '≤ 45 min', value: 45 },
-  { label: '≤ 90 min', value: 90 },
-]
-
-/** How many cards the board shows when no meal-type chip narrows it. Six
- * is the canvas's grid (three rows of two) and close to §6.4's default
- * 4 dinners + 2 lunches + 1 batch prep. */
-const BOARD_SIZE = 6
 
 // This page unmounts on every non-Pick tab (App.tsx renders exactly one
 // route at a time, `Pick` included) — without this, filtering a board,
@@ -97,11 +123,12 @@ const BOARD_SIZE = 6
 // Saturday looking like a real plan.
 //
 // One versioned key holding one object, so a future schema change is one
-// key to bump rather than several to individually invalidate. Bumped to v2
-// with Blend: the old shape's `dinners`/`lunches`/`batchPrep`/`kept` fields
-// don't exist here, and a stale v1 blob restoring into this screen would
-// silently reinstate a shortlist the user never built.
-const PICK_SESSION_STORAGE_KEY = 'cooking-app:pick-session:v2'
+// key to bump rather than several to individually invalidate. Bumped to v3
+// this session: `equipment`/`showMore` are gone (no more UI for either),
+// and `addedEntries`/`addedSnackIds` are new — a stale v1/v2 blob restoring
+// into this screen would be missing fields `loadPersistedPickSession`'s
+// spread-over-defaults already handles gracefully.
+const PICK_SESSION_STORAGE_KEY = 'cooking-app:pick-session:v3'
 
 type PersistedPickSession = {
   cuisines: string[]
@@ -109,12 +136,16 @@ type PersistedPickSession = {
   maxCookTime: number | null
   useUp: number[]
   onSpecial: number[]
-  equipment: string[]
   avoid: number[]
   result: PickResult | null
   excluded: number[]
   added: number[]
-  showMore: boolean
+  /** Synthetic `PlanEntry`s for cards/search results/nudge adds this
+   * session, overlaid onto the fetched plan in "Current plan" — see the
+   * comment above `mergedPlanEntries` for why this exists instead of
+   * widening the offline optimistic patch. */
+  addedEntries: PlanEntry[]
+  addedSnackIds: number[]
   acceptedNudge: boolean
   nudgeDismissed: boolean
 }
@@ -125,21 +156,21 @@ const DEFAULT_PICK_SESSION: PersistedPickSession = {
   maxCookTime: null,
   useUp: [],
   onSpecial: [],
-  equipment: [],
   avoid: [],
   result: null,
   excluded: [],
   added: [],
-  showMore: false,
+  addedEntries: [],
+  addedSnackIds: [],
   acceptedNudge: false,
   nudgeDismissed: false,
 }
 
-// `options`, `busy`, `error`, and `offline` are deliberately NOT part of
-// this shape: `options` is small server-derived reference data that should
-// just be refetched (a stale cuisine list would be worse than a refetch),
-// and a restored session must never come back stuck "Thinking…" or showing
-// a stale error.
+// `options`, `plan`, `snacks`, `busy`, `error`, and `offline` are
+// deliberately NOT part of this shape: all four are reference/server data
+// that should just be refetched (a stale cuisine list, or worse a stale
+// plan, would be worse than a refetch), and a restored session must never
+// come back stuck "Thinking…" or showing a stale error.
 function loadPersistedPickSession(): PersistedPickSession {
   try {
     const raw = sessionStorage.getItem(PICK_SESSION_STORAGE_KEY)
@@ -163,8 +194,37 @@ function clearPersistedPickSession() {
 
 const FOCUS_RING = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-400 focus-visible:ring-offset-2'
 
-function chipClass(on: boolean): string {
-  return `inline-flex min-h-11 items-center rounded-full px-3.5 text-[12.5px] font-bold ${on ? 'bg-sage-700 text-white hover:bg-sage-800' : 'bg-neutral-50 text-neutral-700 hover:bg-neutral-100'} ${FOCUS_RING}`
+/** Builds a throwaway `PlanEntry` for a card/recipe/nudge just added this
+ * session, so it can be overlaid onto "Current plan" before the server
+ * round-trip lands. Negative, recipe-derived id — never collides with a
+ * real (positive) server id, and is stable enough for a React key even if
+ * the same recipe somehow gets built twice. */
+function syntheticEntry(args: {
+  recipeId: number
+  slug: string
+  title: string
+  heroImageKey: string | null
+  mealType: string | null
+  cuisine: string | null
+  cookTimeMinutes: number | null
+  slot: PickSlot
+}): PlanEntry {
+  return {
+    id: -args.recipeId - 1,
+    recipeId: args.recipeId,
+    recipeSlug: args.slug,
+    recipeTitle: args.title,
+    heroImageKey: args.heroImageKey,
+    mealType: args.mealType,
+    cuisine: args.cuisine,
+    cookTimeMinutes: args.cookTimeMinutes,
+    isComponent: false,
+    assignedDate: null,
+    slot: args.slot,
+    status: 'planned',
+    autoAdded: false,
+    warnings: [],
+  }
 }
 
 function SuggestionCard({
@@ -180,7 +240,7 @@ function SuggestionCard({
   onAdd: () => void
   onReroll: () => void
 }) {
-  const meta = [SLOT_CHIP_LABELS[card.slot], EFFORT_LABELS[card.effort], card.cookTimeMinutes ? `${card.cookTimeMinutes} min` : null]
+  const meta = [SLOT_LABELS[card.slot], EFFORT_LABELS[card.effort], card.cookTimeMinutes ? `${card.cookTimeMinutes} min` : null]
     .filter(Boolean)
     .join(' · ')
   const why = card.reasons.map((r) => REASON_LABELS[r]).filter(Boolean).join(' · ')
@@ -205,12 +265,6 @@ function SuggestionCard({
             }}
             disabled={busy}
             aria-label={`Swap this suggestion — ${card.title}`}
-            // The button box is the full 44px tap target; the VISIBLE
-            // circle inside it is the canvas's 36px. Sizing the button
-            // itself to 36 would have shipped a sub-target control (caught
-            // by measuring the rendered page, not by any test), but growing
-            // the visible chip to 44 would eat a third of a ~145px tile on
-            // a phone. Separating the two is the only way to have both.
             className={`group absolute top-0 right-0 flex h-11 w-11 items-center justify-center disabled:opacity-50 ${FOCUS_RING}`}
           >
             <span className="flex h-9 w-9 items-center justify-center rounded-full bg-neutral-0/90 text-neutral-700 group-hover:bg-neutral-0">
@@ -269,7 +323,7 @@ function SuggestionRow({
   onAdd: () => void
   onReroll: () => void
 }) {
-  const meta = [card.cuisine, SLOT_CHIP_LABELS[card.slot], card.cookTimeMinutes ? `${card.cookTimeMinutes} min` : null]
+  const meta = [card.cuisine, SLOT_LABELS[card.slot], card.cookTimeMinutes ? `${card.cookTimeMinutes} min` : null]
     .filter(Boolean)
     .join(' · ')
 
@@ -306,6 +360,47 @@ function SuggestionRow({
   )
 }
 
+/** A pantry snack row — visually distinct from a recipe suggestion on
+ * purpose: the cart icon and "grocery list" wording signal that tapping
+ * this fires `grocery.add_manual`, not `plan.add_entry`. See `addSnack`'s
+ * comment on Pick itself for why the two can't share a button. */
+function PantrySnackRow({
+  snack,
+  added,
+  busy,
+  onAdd,
+}: {
+  snack: SnackIngredient
+  added: boolean
+  busy: boolean
+  onAdd: () => void
+}) {
+  const meta = [snack.preferredBrand, snack.defaultStore].filter(Boolean).join(' · ')
+
+  return (
+    <li className="flex items-center gap-3 rounded-[22px] bg-neutral-50 py-2 pr-2 pl-3">
+      <span aria-hidden="true" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent-100 text-accent-800">
+        <IconCart size={16} />
+      </span>
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="font-display text-[14px] leading-[1.3] font-semibold text-pretty">{snack.name}</span>
+        <span className="text-[11px] font-semibold text-neutral-600">{meta || 'From the pantry'}</span>
+      </span>
+      <button
+        type="button"
+        onClick={onAdd}
+        disabled={busy || added}
+        aria-label={added ? `${snack.name} is on the grocery list` : `Add ${snack.name} to the grocery list`}
+        className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white disabled:opacity-70 ${
+          added ? 'bg-sage-700 hover:bg-sage-800' : 'bg-accent-700 hover:bg-accent-800'
+        } ${FOCUS_RING}`}
+      >
+        {added ? <IconCheck size={18} strokeWidth={3.2} /> : <IconPlus size={18} strokeWidth={3.2} />}
+      </button>
+    </li>
+  )
+}
+
 export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
   // Read once, on mount, into a stable value the individual useState calls
   // below draw their lazy initial values from — see the storage helpers
@@ -317,11 +412,10 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [busy, setBusy] = useState(false)
   const [offline, setOffline] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [showMore, setShowMore] = useState(initialSession.showMore)
   const [spin, setSpin] = useState(0)
   // Not persisted alongside the rest of the session: which way you were
-  // looking at a board is a glance-level preference, and restoring it two
-  // days later would be noise rather than continuity.
+  // looking at the suggestions is a glance-level preference, and restoring
+  // it two days later would be noise rather than continuity.
   const [boardView, setBoardView] = useState<'grid' | 'list'>('grid')
 
   const [cuisines, setCuisines] = useState<string[]>(initialSession.cuisines)
@@ -329,7 +423,6 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [maxCookTime, setMaxCookTime] = useState<number | null>(initialSession.maxCookTime)
   const [useUp, setUseUp] = useState<number[]>(initialSession.useUp)
   const [onSpecial, setOnSpecial] = useState<number[]>(initialSession.onSpecial)
-  const [equipment, setEquipment] = useState<string[]>(initialSession.equipment)
   const [avoid, setAvoid] = useState<number[]>(initialSession.avoid)
 
   // Rerolled-away recipe ids, so a reroll never hands back what was just
@@ -339,10 +432,30 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
   // offering the same meal twice.
   const [excluded, setExcluded] = useState<number[]>(initialSession.excluded)
   const [added, setAdded] = useState<number[]>(initialSession.added)
+  const [addedEntries, setAddedEntries] = useState<PlanEntry[]>(initialSession.addedEntries)
+  const [addedSnackIds, setAddedSnackIds] = useState<number[]>(initialSession.addedSnackIds)
 
   const [acceptedNudge, setAcceptedNudge] = useState(initialSession.acceptedNudge)
   const [nudgeDismissed, setNudgeDismissed] = useState(initialSession.nudgeDismissed)
   const { message, flash } = useToast()
+
+  // "Current plan" — this screen never fetched the plan before this
+  // session; it only tracked `added` recipe ids. `plan.add_entry` is
+  // deliberately NOT applied optimistically offline (offline/optimistic.ts:
+  // it needs recipe display data that isn't available offline), so a
+  // just-added meal won't appear in the FETCHED plan until the write
+  // round-trips. Pick is online-only anyway, so rather than widen the
+  // optimistic patch for one screen, `addedEntries` overlays synthetic
+  // entries on top of whatever `fetchPlan` last returned — deduped by
+  // recipeId once the real fetch catches up.
+  const [plan, setPlan] = useState<PlanApiType | undefined>(undefined)
+  const [snacks, setSnacks] = useState<SnackIngredient[]>([])
+
+  const mergedPlanEntries = useMemo(() => {
+    const known = new Set((plan?.entries ?? []).map((e) => e.recipeId))
+    const overlay = addedEntries.filter((e) => !known.has(e.recipeId))
+    return [...(plan?.entries ?? []), ...overlay]
+  }, [plan, addedEntries])
 
   // A plain `clearPersistedPickSession()` call from a handler races the
   // persist effect below: React batches the handler's other `setState`
@@ -370,12 +483,12 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
         maxCookTime,
         useUp,
         onSpecial,
-        equipment,
         avoid,
         result,
         excluded,
         added,
-        showMore,
+        addedEntries,
+        addedSnackIds,
         acceptedNudge,
         nudgeDismissed,
       }
@@ -385,7 +498,7 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
       // broken screen; losing persistence for this session is a minor
       // regression, not a crash.
     }
-  }, [cuisines, slots, maxCookTime, useUp, onSpecial, equipment, avoid, result, excluded, added, showMore, acceptedNudge, nudgeDismissed])
+  }, [cuisines, slots, maxCookTime, useUp, onSpecial, avoid, result, excluded, added, addedEntries, addedSnackIds, acceptedNudge, nudgeDismissed])
 
   const loadOptions = useCallback(() => {
     setError(null)
@@ -400,25 +513,55 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
 
   useEffect(loadOptions, [loadOptions])
 
-  /**
-   * Turns the meal-type chips into the three slot counts the API takes.
-   * No chips selected → §6.4's default mix. One or more selected → the
-   * six board positions split evenly between them, remainder to the first,
-   * so "Dinner + Lunch" is 3 and 3 rather than 6 and 0.
-   */
-  const slotCounts = useCallback(
-    (selected: PickSlot[]) => {
-      if (selected.length === 0) return { dinners: 4, lunches: 2, batchPrep: 1 }
-      const per = Math.floor(BOARD_SIZE / selected.length)
-      const remainder = BOARD_SIZE % selected.length
-      const counts: Record<PickSlot, number> = { dinner: 0, lunch: 0, batch_prep: 0 }
-      selected.forEach((slot, i) => {
-        counts[slot] = per + (i < remainder ? 1 : 0)
+  useEffect(() => {
+    fetchSnackIngredients()
+      .then(setSnacks)
+      .catch(() => setSnacks([]))
+  }, [])
+
+  useEffect(() => {
+    fetchPlan()
+      .then(setPlan)
+      .catch(() => {
+        // Non-fatal for this screen — "Current plan" just stays overlay-only
+        // until a fetch succeeds. The offline banner below is driven by
+        // fetchPickOptions/requestPick, not this call.
       })
-      return { dinners: counts.dinner, lunches: counts.lunch, batchPrep: counts.batch_prep }
-    },
-    [],
-  )
+    return subscribeCacheChanged(async (key) => {
+      if (key !== 'plan') return
+      const cached = await getCachedPlan()
+      if (cached) setPlan(cached)
+    })
+  }, [])
+
+  /**
+   * Turns the meal-type tile's selection into the five slot counts the API
+   * takes. No slots selected → every section gets its own default count
+   * (`SECTION_COUNTS`). One or more selected → only those sections get
+   * suggestions at all; everything else is zeroed rather than proportioned,
+   * since sections are independent now instead of sharing one board size.
+   */
+  const slotCounts = useCallback((selected: PickSlot[]) => {
+    const active = selected.length === 0 ? SLOT_ORDER : selected
+    const counts: Record<PickSlot, number> = { dinner: 0, lunch: 0, breakfast: 0, snack: 0, batch_prep: 0 }
+    for (const slot of active) counts[slot] = SECTION_COUNTS[slot]
+    return {
+      dinners: counts.dinner,
+      lunches: counts.lunch,
+      breakfasts: counts.breakfast,
+      snacks: counts.snack,
+      batchPrep: counts.batch_prep,
+    }
+  }, [])
+
+  function requestedCountFor(slot: PickSlot): number {
+    const counts = slotCounts(slots)
+    if (slot === 'dinner') return counts.dinners
+    if (slot === 'lunch') return counts.lunches
+    if (slot === 'breakfast') return counts.breakfasts
+    if (slot === 'snack') return counts.snacks
+    return counts.batchPrep
+  }
 
   const run = useCallback(
     async (overrides: Partial<PickRequest> = {}, nextSlots: PickSlot[] = slots) => {
@@ -431,7 +574,6 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
         effortMix: null,
         useUp,
         onSpecial,
-        equipment,
         avoid,
         locked: [],
         exclude: excluded,
@@ -442,18 +584,18 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
       } catch (err) {
         if (err instanceof UnauthorizedError) onUnauthorized()
         else if (err instanceof OfflineError) setOffline(true)
-        else setError('Could not build a board. Try again.')
+        else setError('Could not build suggestions. Try again.')
       } finally {
         setBusy(false)
       }
     },
-    [slots, slotCounts, cuisines, maxCookTime, useUp, onSpecial, equipment, avoid, excluded, onUnauthorized],
+    [slots, slotCounts, cuisines, maxCookTime, useUp, onSpecial, avoid, excluded, onUnauthorized],
   )
 
-  // The board is the screen — there's nothing to look at until one exists,
-  // so it builds itself on arrival rather than waiting behind a "Show me
+  // The suggestions are the screen — there's nothing to look at until they
+  // exist, so they build on arrival rather than waiting behind a "Show me
   // options" button. Only on a genuinely fresh visit: a restored session
-  // already has its board, and refetching would shuffle it under the user.
+  // already has its result, and refetching would shuffle it under the user.
   useEffect(() => {
     if (result === null && options !== null && !busy) void run()
     // Deliberately depends only on `options` arriving. `run`, `result` and
@@ -464,25 +606,40 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
     // effect causes, so depending on it would loop.
   }, [options])
 
+  const cardsBySlot = useMemo(() => {
+    const map = new Map<PickSlot, PickCard[]>()
+    for (const card of result?.cards ?? []) {
+      if (!map.has(card.slot)) map.set(card.slot, [])
+      map.get(card.slot)!.push(card)
+    }
+    return map
+  }, [result])
+
   /**
-   * §6.4's "reroll any single card without losing the others." Everything
-   * currently on screen except the rejected card is pinned for this one
-   * server call via the request's `locked` field, the rejected one is
-   * excluded, and a fresh seed is sent — so only that one position can
-   * change.
-   *
-   * That pin list is call-time only and is deliberately not stored. In the
-   * screen this replaced, merging the two was a real shipped bug: writing
-   * the pin list into the state that drove the "Kept" badge made every card
-   * the user never touched light up as kept after a single swap. Blend has
-   * no keep concept at all — a card is either in the pool or it isn't — so
-   * that class of bug is now structurally impossible here, which is worth
-   * more than the comment warning about it was.
+   * A single card's reroll pins every OTHER card currently on screen —
+   * across every section, not just the one the card lives in — and
+   * excludes only the rejected one. That pin list is call-time only and is
+   * deliberately not stored: in the screen this replaced (pre-Blend),
+   * merging the pin list into the state that drove a "Kept" badge made
+   * every card the user never touched light up as kept after a single
+   * swap. Blend has no keep concept at all — a card is either in the pool
+   * or it isn't — so that class of bug is structurally impossible here.
    */
   async function reroll(card: PickCard) {
     if (result === null) return
     const pinned = result.cards.filter((c) => c.recipeId !== card.recipeId).map((c) => ({ slot: c.slot, recipeId: c.recipeId }))
     const nextExcluded = [...excluded, card.recipeId]
+    setExcluded(nextExcluded)
+    await run({ locked: pinned, exclude: nextExcluded, seed: Math.floor(Math.random() * 1_000_000) })
+  }
+
+  /** A section's own reroll: pins every card OUTSIDE that slot, excludes
+   * every card currently IN it, so only that section's suggestions change. */
+  async function rerollSection(slot: PickSlot) {
+    if (result === null) return
+    const inSection = result.cards.filter((c) => c.slot === slot)
+    const pinned = result.cards.filter((c) => c.slot !== slot).map((c) => ({ slot: c.slot, recipeId: c.recipeId }))
+    const nextExcluded = [...excluded, ...inSection.map((c) => c.recipeId)]
     setExcluded(nextExcluded)
     await run({ locked: pinned, exclude: nextExcluded, seed: Math.floor(Math.random() * 1_000_000) })
   }
@@ -494,10 +651,9 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
   }
 
   /**
-   * §6.4's "meals land in the week's pool, unassigned" — now one card at a
-   * time rather than a single accept at the end. Written through the
-   * existing `plan.add_entry` op; guided pick still adds no new write path
-   * (routes/pick.ts's header).
+   * §6.4's "meals land in the week's pool, unassigned" — one card at a
+   * time. Written through the existing `plan.add_entry` op; guided pick
+   * still adds no new write path (routes/pick.ts's header).
    */
   async function addCard(card: PickCard) {
     setBusy(true)
@@ -505,7 +661,58 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
     setBusy(false)
     if (ok) {
       setAdded((prev) => [...prev, card.recipeId])
-      flash(`Added ${card.title} to ${SLOT_LABELS[card.slot]}`)
+      setAddedEntries((prev) => [
+        ...prev,
+        syntheticEntry({
+          recipeId: card.recipeId,
+          slug: card.slug,
+          title: card.title,
+          heroImageKey: card.heroImageKey,
+          mealType: card.mealType,
+          cuisine: card.cuisine,
+          cookTimeMinutes: card.cookTimeMinutes,
+          slot: card.slot,
+        }),
+      ])
+      flash(`Added ${card.title} to ${SLOT_SECTION_LABELS[card.slot]}`)
+    }
+  }
+
+  /** Callback for the inline Search section — a recipe found by typing its
+   * name, rather than surfaced by the recommender, still lands in "Current
+   * plan" the same way a suggestion card does. */
+  function handleSearchAdded(recipe: RecipeSummary, slot: Slot) {
+    setAdded((prev) => [...prev, recipe.id])
+    setAddedEntries((prev) => [
+      ...prev,
+      syntheticEntry({
+        recipeId: recipe.id,
+        slug: recipe.slug,
+        title: recipe.title,
+        heroImageKey: recipe.heroImageKey,
+        mealType: recipe.mealType,
+        cuisine: recipe.cuisine,
+        cookTimeMinutes: recipe.cookTimeMinutes,
+        slot,
+      }),
+    ])
+    flash(`Added ${recipe.title} to ${SLOT_SECTION_LABELS[slot]}`)
+  }
+
+  /**
+   * A pantry snack (an `ingredients` row people buy, not cook) is a
+   * shopping-list item, not a meal — it fires `grocery.add_manual`, never
+   * `plan.add_entry`. Planning a bag of chips into a slot would make
+   * Home's pool read like the household is sitting down to a dinner of
+   * Takis. Payload shape matches QuickAdd's linked-ingredient add exactly.
+   */
+  async function addSnack(snack: SnackIngredient) {
+    setBusy(true)
+    const ok = await submitOp('grocery.add_manual', { listId: null, ingredientId: snack.ingredientId })
+    setBusy(false)
+    if (ok) {
+      setAddedSnackIds((prev) => [...prev, snack.ingredientId])
+      flash(`Added ${snack.name} to the grocery list`)
     }
   }
 
@@ -514,7 +721,7 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
       await submitOp('plan.add_entry', { recipeId: result.nudge.recipeId, slot: 'breakfast', assignedDate: null })
       await submitOp('breakfast.resolve_suggestion', { recipeId: result.nudge.recipeId, outcome: 'accepted' })
     }
-    // Those meals are in the pool now — restoring this board on a later
+    // Those meals are in the pool now — restoring this session on a later
     // visit would invite adding them twice.
     clearSession()
     navigate('/plan')
@@ -543,11 +750,21 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
     void run({ maxCookTime: value, locked: [], seed: Math.floor(Math.random() * 1_000_000) })
   }
 
+  function applyIngredientFilters() {
+    void run({ locked: [], seed: Math.floor(Math.random() * 1_000_000) })
+  }
+
   function clearFilters() {
     setCuisines([])
     setSlots([])
     setMaxCookTime(null)
-    void run({ cuisines: [], maxCookTime: null, dinners: 4, lunches: 2, batchPrep: 1, locked: [], seed: Math.floor(Math.random() * 1_000_000) }, [])
+    setUseUp([])
+    setOnSpecial([])
+    setAvoid([])
+    void run(
+      { cuisines: [], maxCookTime: null, useUp: [], onSpecial: [], avoid: [], ...slotCounts([]), locked: [], seed: Math.floor(Math.random() * 1_000_000) },
+      [],
+    )
   }
 
   if (offline) {
@@ -559,8 +776,120 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
     )
   }
 
-  const filterCount = cuisines.length + slots.length + (maxCookTime !== null ? 1 : 0)
-  const cards = result?.cards ?? []
+  const filterCount = cuisines.length + slots.length + (maxCookTime !== null ? 1 : 0) + useUp.length + onSpecial.length + avoid.length
+  const totalAdded = added.length + addedSnackIds.length
+
+  function slotSection(slot: PickSlot) {
+    const cards = cardsBySlot.get(slot) ?? []
+    const requested = requestedCountFor(slot)
+    const shortfalls = (result?.shortfalls ?? []).filter((s) => s.slot === slot)
+    const isBreakfast = slot === 'breakfast'
+    const isSnack = slot === 'snack'
+    const hasRotation = isBreakfast && (result?.breakfasts.length ?? 0) > 0
+    const hasNudge = isBreakfast && result?.nudge != null && !nudgeDismissed
+    const hasPantrySnacks = isSnack && snacks.length > 0
+
+    // Breakfast's rotation/nudge and the snack section's pantry items come
+    // from their own server-side logic, not the ranked `cards` list — they
+    // render regardless of whether suggestions were asked for. Everything
+    // else only shows once something was actually requested.
+    if (requested === 0 && cards.length === 0 && !hasRotation && !hasNudge && !hasPantrySnacks) return null
+
+    return (
+      <section key={slot} className="flex flex-col gap-2.5 rounded-[26px] bg-neutral-0 p-3 shadow-sm shadow-neutral-900/8">
+        <div className="flex items-center justify-between gap-2 px-1">
+          <h2 className="text-[19px]">{SLOT_SECTION_LABELS[slot]}</h2>
+          {requested > 0 && (
+            <button
+              type="button"
+              onClick={() => rerollSection(slot)}
+              disabled={busy}
+              aria-label={`Reroll ${SLOT_SECTION_LABELS[slot]}`}
+              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-neutral-50 text-neutral-700 hover:bg-neutral-100 disabled:opacity-50 ${FOCUS_RING}`}
+            >
+              <IconRefresh size={16} strokeWidth={2.9} />
+            </button>
+          )}
+        </div>
+
+        {isBreakfast && hasRotation && (
+          <div className="flex flex-col gap-1.5">
+            {/* §6.4.1: breakfasts are deliberately never asked about for
+                the rotation itself — it fills in on its own. */}
+            <p className="text-[12.5px] font-semibold text-neutral-600">From your standing rotation.</p>
+            <ul className="flex flex-wrap gap-1.5">
+              {result!.breakfasts.map((b) => (
+                <li key={b.recipeId} className="rounded-full bg-neutral-50 px-3.5 py-2 text-[12.5px] font-semibold text-neutral-700">
+                  {b.title}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {isBreakfast && hasNudge && (
+          <div className="flex flex-col gap-2 rounded-[22px] bg-sage-100 p-3">
+            <p className="text-[10.5px] font-extrabold tracking-[0.1em] text-sage-900">SOMETHING NEW FOR BREAKFAST?</p>
+            <p className="text-[15px] font-bold">{result!.nudge!.title}</p>
+            <p className="text-[12.5px] font-semibold text-neutral-700">You've never made this one.</p>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setAcceptedNudge((a) => !a)}
+                aria-pressed={acceptedNudge}
+                className={`inline-flex min-h-11 items-center rounded-full px-3.5 text-xs font-bold ${
+                  acceptedNudge ? 'bg-sage-700 text-white hover:bg-sage-800' : 'bg-neutral-0 text-sage-800 hover:bg-sage-50'
+                }`}
+              >
+                {acceptedNudge ? 'Added' : 'Add it'}
+              </button>
+              <button type="button" onClick={dismissNudge} className="inline-flex min-h-11 items-center rounded-full px-3.5 text-xs font-bold text-neutral-700 hover:bg-neutral-100">
+                Not this time
+              </button>
+            </div>
+          </div>
+        )}
+
+        {shortfalls.length > 0 && (
+          <p className="rounded-[22px] bg-accent-100 px-3 py-2.5 text-xs font-semibold text-accent-900">
+            {shortfalls.map((s) => `Only found ${s.filled} of ${s.requested} that fit`).join(' · ')} — try loosening a filter.
+          </p>
+        )}
+
+        {cards.length > 0 && boardView === 'grid' && (
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+            {cards.map((card) => (
+              <SuggestionCard key={card.recipeId} card={card} added={added.includes(card.recipeId)} busy={busy} onAdd={() => addCard(card)} onReroll={() => reroll(card)} />
+            ))}
+          </div>
+        )}
+        {cards.length > 0 && boardView === 'list' && (
+          <ul className="flex flex-col gap-2">
+            {cards.map((card) => (
+              <SuggestionRow key={card.recipeId} card={card} added={added.includes(card.recipeId)} busy={busy} onAdd={() => addCard(card)} onReroll={() => reroll(card)} />
+            ))}
+          </ul>
+        )}
+
+        {requested > 0 && cards.length === 0 && !busy && (
+          <p className="px-1.5 text-[13px] font-semibold text-neutral-600">
+            Nothing matches for {SLOT_SECTION_LABELS[slot].toLowerCase()} — loosen a filter, or clear them all above.
+          </p>
+        )}
+
+        {isSnack && hasPantrySnacks && (
+          <div className="flex flex-col gap-1.5">
+            <p className="px-1 text-[10.5px] font-extrabold tracking-[0.08em] text-neutral-600">FROM THE PANTRY</p>
+            <ul className="flex flex-col gap-2">
+              {snacks.map((s) => (
+                <PantrySnackRow key={s.ingredientId} snack={s} added={addedSnackIds.includes(s.ingredientId)} busy={busy} onAdd={() => addSnack(s)} />
+              ))}
+            </ul>
+          </div>
+        )}
+      </section>
+    )
+  }
 
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-3.5 pt-1.5 pb-28 sm:px-6 lg:max-w-4xl lg:pt-8 lg:pb-10">
@@ -575,7 +904,7 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
         </button>
         <div className="min-w-0 flex-1">
           <h1 className="text-[20px] leading-[1.1]">What are we eating?</h1>
-          <p className="text-[11.5px] font-bold tracking-[0.05em] text-neutral-600">reroll any card, or all six</p>
+          <p className="text-[11.5px] font-bold tracking-[0.05em] text-neutral-600">search, or reroll any section</p>
         </div>
       </div>
 
@@ -587,6 +916,10 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
           </button>
         </div>
       )}
+
+      <RecipePickerSheet onAdded={handleSearchAdded} />
+
+      <PoolBucketList heading="Current plan" entries={mergedPlanEntries} />
 
       <section className="flex flex-col gap-2.5 rounded-[26px] bg-neutral-0 p-3 shadow-sm shadow-neutral-900/8">
         <div className="flex items-center justify-between gap-2">
@@ -601,79 +934,26 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
           </button>
         </div>
 
-        {options && options.cuisines.length > 0 && (
-          <div className="flex flex-wrap gap-1.5">
-            {options.cuisines.map((c) => (
-              <button key={c.name} type="button" aria-pressed={cuisines.includes(c.name)} onClick={() => toggleCuisine(c.name)} className={chipClass(cuisines.includes(c.name))}>
-                {c.name}
-              </button>
-            ))}
-          </div>
-        )}
-
-        <div className="flex flex-wrap gap-1.5">
-          {PICK_SLOTS.map((slot) => (
-            <button key={slot} type="button" aria-pressed={slots.includes(slot)} onClick={() => toggleSlot(slot)} className={chipClass(slots.includes(slot))}>
-              {SLOT_CHIP_LABELS[slot]}
-            </button>
-          ))}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="pr-0.5 text-[10.5px] font-extrabold tracking-[0.08em] text-neutral-600">TIME</span>
-          {TIME_CHIPS.map((t) => (
-            <button key={t.label} type="button" aria-pressed={maxCookTime === t.value} onClick={() => pickTime(t.value)} className={chipClass(maxCookTime === t.value)}>
-              {t.label}
-            </button>
-          ))}
-        </div>
-
-        <button type="button" onClick={() => setShowMore((s) => !s)} className="inline-flex min-h-11 items-center self-start text-xs font-bold text-accent-800 hover:text-accent-700">
-          {showMore ? 'Fewer options' : 'More options'}
-        </button>
-
-        {showMore && (
-          <div className="flex flex-col gap-4 border-t border-neutral-300 pt-3">
-            <IngredientMultiSelect label="Use up" hint="Leftovers you'd like to cook through" selected={useUp} onChange={setUseUp} />
-            <IngredientMultiSelect label="On special this week" selected={onSpecial} onChange={setOnSpecial} />
-            <IngredientMultiSelect label="Avoid this week" selected={avoid} onChange={setAvoid} />
-            {options && options.equipment.length > 0 && (
-              <div className="flex flex-col gap-2">
-                <span className="text-[10.5px] font-extrabold tracking-[0.1em] text-neutral-600">COOKING ON</span>
-                <div className="flex flex-wrap gap-1.5">
-                  {options.equipment.map((e) => (
-                    <button
-                      key={e.name}
-                      type="button"
-                      aria-pressed={equipment.includes(e.name)}
-                      onClick={() => setEquipment((prev) => (prev.includes(e.name) ? prev.filter((x) => x !== e.name) : [...prev, e.name]))}
-                      className={chipClass(equipment.includes(e.name))}
-                    >
-                      {e.name}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-            <button
-              type="button"
-              onClick={() => run({ locked: [], seed: Math.floor(Math.random() * 1_000_000) })}
-              disabled={busy}
-              className="inline-flex min-h-11 items-center self-start rounded-full bg-neutral-200 px-4 text-[12.5px] font-bold text-neutral-900 hover:bg-neutral-300 disabled:opacity-50"
-            >
-              {busy ? 'Thinking…' : 'Apply these'}
-            </button>
-          </div>
-        )}
+        <PickFilterTiles
+          cuisineOptions={options?.cuisines ?? []}
+          cuisines={cuisines}
+          onToggleCuisine={toggleCuisine}
+          slots={slots}
+          onToggleSlot={toggleSlot}
+          maxCookTime={maxCookTime}
+          onPickTime={pickTime}
+          useUp={useUp}
+          onChangeUseUp={setUseUp}
+          onSpecial={onSpecial}
+          onChangeOnSpecial={setOnSpecial}
+          avoid={avoid}
+          onChangeAvoid={setAvoid}
+          onApplyIngredientFilters={applyIngredientFilters}
+        />
       </section>
 
-      {/* Reroll-all moved out of the header and onto its own row, beside a
-          grid/list toggle. In the header it was a cramped pill competing
-          with the title for width; here it's a real target, and pairing it
-          with the view switch puts the two "change how I'm looking at
-          this" controls together rather than at opposite ends of the
-          screen. The list view is for when you already know these dishes
-          and want to scan six titles rather than study six tiles. */}
+      {/* Reroll-all and the grid/list toggle apply across every section at
+          once — a section's own header carries the scoped version. */}
       <div className="flex items-center gap-2">
         <button
           type="button"
@@ -700,102 +980,18 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
       </div>
 
       <div className="flex items-center justify-between gap-2 px-1">
-        <span className="text-xs font-bold text-neutral-700">{busy ? 'Thinking…' : `${cards.length} on the board`}</span>
-        <span className="text-xs font-bold text-sage-800">{added.length} added</span>
+        <span className="text-xs font-bold text-neutral-700">{busy ? 'Thinking…' : `${result?.cards.length ?? 0} suggested`}</span>
+        <span className="text-xs font-bold text-sage-800">{totalAdded} added</span>
       </div>
 
-      {result && result.shortfalls.length > 0 && (
-        <p className="rounded-[22px] bg-accent-100 px-4 py-3 text-xs font-semibold text-accent-900">
-          {result.shortfalls
-            .map((s) => `Only found ${s.filled} of ${s.requested} ${SLOT_LABELS[s.slot].toLowerCase()} that fit`)
-            .join(' · ')}{' '}
-          — try loosening a filter.
-        </p>
-      )}
-
-      {cards.length > 0 && boardView === 'grid' && (
-        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-          {cards.map((card) => (
-            <SuggestionCard
-              key={card.recipeId}
-              card={card}
-              added={added.includes(card.recipeId)}
-              busy={busy}
-              onAdd={() => addCard(card)}
-              onReroll={() => reroll(card)}
-            />
-          ))}
-        </div>
-      )}
-
-      {cards.length > 0 && boardView === 'list' && (
-        <ul className="flex flex-col gap-2">
-          {cards.map((card) => (
-            <SuggestionRow
-              key={card.recipeId}
-              card={card}
-              added={added.includes(card.recipeId)}
-              busy={busy}
-              onAdd={() => addCard(card)}
-              onReroll={() => reroll(card)}
-            />
-          ))}
-        </ul>
-      )}
-
-      {result !== null && cards.length === 0 && !busy && (
-        <div className="rounded-[26px] bg-neutral-0 px-4 py-6 shadow-sm shadow-neutral-900/8">
-          <p className="text-[19px]">Nothing matches all of that.</p>
-          <p className="mt-1.5 text-[13px] font-semibold text-neutral-700">
-            Loosen a filter — or clear them above and let the whole library have a go.
-          </p>
-        </div>
-      )}
-
-      {result && result.breakfasts.length > 0 && (
-        <section className="flex flex-col gap-2 rounded-[26px] bg-neutral-0 p-4 shadow-sm shadow-neutral-900/8">
-          <h2 className="text-[18px]">Breakfasts</h2>
-          {/* §6.4.1: breakfasts are deliberately never asked about — they
-              fill themselves in from the standing rotation. */}
-          <p className="text-[12.5px] font-semibold text-neutral-600">From your standing rotation.</p>
-          <ul className="flex flex-wrap gap-1.5">
-            {result.breakfasts.map((b) => (
-              <li key={b.recipeId} className="rounded-full bg-neutral-50 px-3.5 py-2 text-[12.5px] font-semibold text-neutral-700">
-                {b.title}
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-
-      {/* §6.4.1's nudge — one card, never a list, dismissible in one tap. */}
-      {result?.nudge && !nudgeDismissed && (
-        <section className="flex flex-col gap-2 rounded-[26px] bg-sage-100 p-4">
-          <p className="text-[10.5px] font-extrabold tracking-[0.1em] text-sage-900">SOMETHING NEW FOR BREAKFAST?</p>
-          <p className="text-[15px] font-bold">{result.nudge.title}</p>
-          <p className="text-[12.5px] font-semibold text-neutral-700">You've never made this one.</p>
-          <div className="flex gap-2">
-            <button
-              type="button"
-              onClick={() => setAcceptedNudge((a) => !a)}
-              aria-pressed={acceptedNudge}
-              className={`inline-flex min-h-11 items-center rounded-full px-3.5 text-xs font-bold ${acceptedNudge ? 'bg-sage-700 text-white hover:bg-sage-800' : 'bg-neutral-0 text-sage-800 hover:bg-sage-50'}`}
-            >
-              {acceptedNudge ? 'Added' : 'Add it'}
-            </button>
-            <button type="button" onClick={dismissNudge} className="inline-flex min-h-11 items-center rounded-full px-3.5 text-xs font-bold text-neutral-700 hover:bg-neutral-100">
-              Not this time
-            </button>
-          </div>
-        </section>
-      )}
+      {SLOT_ORDER.map((slot) => slotSection(slot))}
 
       <button
         type="button"
         onClick={finish}
         className={`font-display flex items-center justify-center gap-2.5 rounded-full bg-sage-700 px-4 py-4 text-[16px] text-white hover:bg-sage-800 ${FOCUS_RING}`}
       >
-        Done — {added.length} added
+        Done — {totalAdded} added
         <IconCheck size={19} />
       </button>
 

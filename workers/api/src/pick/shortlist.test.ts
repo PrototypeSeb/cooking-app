@@ -104,6 +104,58 @@ describe('buildShortlist — the basics', () => {
   })
 })
 
+describe('Session 9 — breakfast and snack slots', () => {
+  it('fills a breakfast slot from Breakfast-typed candidates', () => {
+    const candidates = [
+      ...library(),
+      candidate({ recipeId: 201, mealType: 'Breakfast', title: 'Oatmeal' }),
+      candidate({ recipeId: 202, mealType: 'Breakfast', title: 'Pancakes' }),
+    ]
+    const result = buildShortlist(
+      request({ candidates, inputs: { ...DEFAULT_INPUTS, dinners: 0, lunches: 0, batchPrep: 0, breakfasts: 2 } }),
+    )
+    const breakfastCards = result.cards.filter((c) => c.slot === 'breakfast')
+    expect(breakfastCards).toHaveLength(2)
+    expect(breakfastCards.every((c) => c.candidate.mealType === 'Breakfast')).toBe(true)
+  })
+
+  it('fills a snack slot from Snack/Dessert/Side-typed candidates', () => {
+    const candidates = [
+      ...library(),
+      candidate({ recipeId: 301, mealType: 'Snack', title: 'Hummus and Crackers' }),
+      candidate({ recipeId: 302, mealType: 'Dessert', title: 'Leftover Pie' }),
+      candidate({ recipeId: 303, mealType: 'Side', title: 'Garlic Bread' }),
+    ]
+    const result = buildShortlist(
+      request({ candidates, inputs: { ...DEFAULT_INPUTS, dinners: 0, lunches: 0, batchPrep: 0, snacks: 3 } }),
+    )
+    const snackCards = result.cards.filter((c) => c.slot === 'snack')
+    expect(snackCards.map((c) => c.candidate.recipeId).sort()).toEqual([301, 302, 303])
+  })
+
+  it('defaults to zero for both — an ordinary dinner-only request produces no breakfast/snack cards', () => {
+    const result = buildShortlist(request({ candidates: library() }))
+    expect(result.cards.some((c) => c.slot === 'breakfast' || c.slot === 'snack')).toBe(false)
+  })
+
+  it('excluding the standing rotation keeps breakfast suggestions from repeating it (routes/pick.ts composes this via `exclude`)', () => {
+    const candidates = [
+      candidate({ recipeId: 401, mealType: 'Breakfast', title: 'Rotation Regular' }),
+      candidate({ recipeId: 402, mealType: 'Breakfast', title: 'Something New' }),
+    ]
+    const result = buildShortlist(
+      request({
+        candidates,
+        inputs: { ...DEFAULT_INPUTS, dinners: 0, lunches: 0, batchPrep: 0, breakfasts: 2 },
+        exclude: [401],
+      }),
+    )
+    const ids = result.cards.filter((c) => c.slot === 'breakfast').map((c) => c.candidate.recipeId)
+    expect(ids).not.toContain(401)
+    expect(ids).toEqual([402])
+  })
+})
+
 describe('lock and reroll', () => {
   it('carries a locked card through unchanged and fills only the remainder', () => {
     const result = buildShortlist(request({ candidates: library(), locked: [{ slot: 'dinner', recipeId: 7 }] }))

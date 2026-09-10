@@ -193,3 +193,110 @@ describe('IngredientCleanup', () => {
     expect(await screen.findByText('All caught up')).toBeInTheDocument()
   })
 })
+
+/**
+ * Session 9: the last 26 groups are ingredients that do not exist yet, or
+ * one line naming two of them. Neither could be resolved before.
+ */
+describe('IngredientCleanup — create and split', () => {
+  it('creates a new ingredient from the line, prefilled with a cleaned-up name', async () => {
+    vi.spyOn(api, 'fetchCleanupQueue').mockResolvedValue(
+      makeQueue([makeGroup({ normalizedText: 'thai chile flakes', sampleText: '2 tsp Thai chile flakes', suggestion: null, alternatives: [] })]),
+    )
+    const submitOp = vi.spyOn(api, 'submitOp').mockResolvedValue(true)
+
+    render(<IngredientCleanup onUnauthorized={vi.fn()} />)
+    fireEvent.click(await screen.findByLabelText(/Create as a new ingredient/))
+
+    // The quantity and unit are stripped; the name is editable.
+    const nameField = screen.getByLabelText(/Ingredient name/) as HTMLInputElement
+    expect(nameField.value).toBe('Thai Chile Flakes')
+
+    fireEvent.change(screen.getByLabelText(/Where we buy it/), { target: { value: 'GMart' } })
+    fireEvent.change(screen.getByLabelText(/^Aisle/), { target: { value: 'Spices' } })
+    fireEvent.click(screen.getByLabelText(/^Create Thai Chile Flakes/))
+
+    await waitFor(() =>
+      expect(submitOp).toHaveBeenCalledWith('ingredient.create_from_text', {
+        normalizedText: 'thai chile flakes',
+        sampleText: '2 tsp Thai chile flakes',
+        name: 'Thai Chile Flakes',
+        defaultStore: 'GMart',
+        groceryLocation: ['Spices'],
+      }),
+    )
+    expect(await screen.findByText(/Created Thai Chile Flakes/)).toBeInTheDocument()
+  })
+
+  it("splits the user's own example into two editable parts and sends both", async () => {
+    vi.spyOn(api, 'fetchCleanupQueue').mockResolvedValue(
+      makeQueue([
+        makeGroup({
+          normalizedText: 'white vinegar and thai chile flakes',
+          sampleText: 'White vinegar and Thai chile flakes',
+          suggestion: null,
+          alternatives: [],
+        }),
+      ]),
+    )
+    const submitOp = vi.spyOn(api, 'submitOp').mockResolvedValue(true)
+
+    render(<IngredientCleanup onUnauthorized={vi.fn()} />)
+    fireEvent.click(await screen.findByLabelText(/This is two ingredients/))
+
+    const fields = screen.getAllByLabelText(/Ingredient name — part/) as HTMLInputElement[]
+    expect(fields.map((f) => f.value)).toEqual(['White Vinegar', 'Thai Chile Flakes'])
+
+    fireEvent.click(screen.getByLabelText(/^Split —/))
+
+    await waitFor(() =>
+      expect(submitOp).toHaveBeenCalledWith('ingredient.split_text', {
+        normalizedText: 'white vinegar and thai chile flakes',
+        sampleText: 'White vinegar and Thai chile flakes',
+        targets: [
+          { name: 'White Vinegar', defaultStore: null, groceryLocation: [] },
+          { name: 'Thai Chile Flakes', defaultStore: null, groceryLocation: [] },
+        ],
+      }),
+    )
+    expect(await screen.findByText(/Split into White Vinegar \+ Thai Chile Flakes/)).toBeInTheDocument()
+  })
+
+  it('supports three or more parts', async () => {
+    vi.spyOn(api, 'fetchCleanupQueue').mockResolvedValue(
+      makeQueue([makeGroup({ normalizedText: 'x', sampleText: 'Carrots, celery and onion', suggestion: null, alternatives: [] })]),
+    )
+    render(<IngredientCleanup onUnauthorized={vi.fn()} />)
+    fireEvent.click(await screen.findByLabelText(/This is two ingredients/))
+
+    expect(screen.getAllByLabelText(/Ingredient name — part/)).toHaveLength(3)
+    fireEvent.click(screen.getByLabelText(/Add another part/))
+    expect(screen.getAllByLabelText(/Ingredient name — part/)).toHaveLength(4)
+  })
+
+  it('refuses to split into fewer than two named parts', async () => {
+    vi.spyOn(api, 'fetchCleanupQueue').mockResolvedValue(
+      makeQueue([makeGroup({ normalizedText: 'y', sampleText: 'Green onion', suggestion: null, alternatives: [] })]),
+    )
+    render(<IngredientCleanup onUnauthorized={vi.fn()} />)
+    fireEvent.click(await screen.findByLabelText(/This is two ingredients/))
+
+    // One guessed name plus an empty prompt row — "Split it" stays disabled
+    // until the second is filled in.
+    expect(screen.getByLabelText(/^Split —/)).toBeDisabled()
+  })
+
+  it('undoes a created ingredient through the same unlink op a plain link uses', async () => {
+    vi.spyOn(api, 'fetchCleanupQueue').mockResolvedValue(
+      makeQueue([makeGroup({ normalizedText: 'z', sampleText: 'Gochujang', suggestion: null, alternatives: [] })]),
+    )
+    const submitOp = vi.spyOn(api, 'submitOp').mockResolvedValue(true)
+
+    render(<IngredientCleanup onUnauthorized={vi.fn()} />)
+    fireEvent.click(await screen.findByLabelText(/Create as a new ingredient/))
+    fireEvent.click(screen.getByLabelText(/^Create Gochujang/))
+
+    fireEvent.click(await screen.findByLabelText(/^Undo/))
+    await waitFor(() => expect(submitOp).toHaveBeenCalledWith('ingredient.unlink_text', { normalizedText: 'z' }))
+  })
+})

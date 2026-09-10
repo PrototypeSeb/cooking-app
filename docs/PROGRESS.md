@@ -4355,3 +4355,239 @@ that shipped, and the live bundle contains both the new `add`-mode string
 ("Nothing by that name yet" / the `Add "…" to the list` button text) and
 the unchanged `out`-mode string ("no bother, add it from the list
 screen") — the deliberate two-mode split held through the build.
+
+---
+
+## Session 9 — three weeks of daily use, ten workstreams (2026-09-10)
+
+Sebastian's first consolidated field report since the app replaced Notion
+outright: six functional defects and four feature requests, filed after
+three weeks of two-person daily use for reference, shopping and cooking.
+He asked for all of it in one session. That knowingly breaks the "one
+roadmap phase per session" working agreement — recorded here rather than
+quietly done, and it cost a mid-session rate limit that killed five
+parallel agents before they wrote a line (see *How this was built*).
+
+### The through-line
+
+**The app could read its data beautifully and barely author it.** There
+was no way to create an ingredient, no way to mark a made component out of
+stock, and no way for the cleanup queue to resolve text naming something
+that did not exist yet. A whole food category — snacks — had no schema
+representation at all. Five new ops close that gap.
+
+### Shipped
+
+**1. The installed PWA lost standalone mode (D-29).** Two days before the
+report, on both phones, with no deploy on either side of it — the last
+commit predated it by two weeks.
+
+The cause was an origin split. The Worker is bound to **two** hostnames:
+`cooking-app-api.smorontablanco.workers.dev` and a custom domain,
+`cooking.sebastianmoronta.com`, added through the Cloudflare dashboard and
+therefore invisible in this repo. Verified live: identical ETags, same
+Worker. `public/manifest.json` had **no `id` field**, so iOS derives web
+app identity from origin + `start_url` — an install anchored to one
+hostname, opened on the other, is a *different app*, loses standalone, and
+paints Safari's chrome over the top and bottom of every screen. Which is
+exactly the screenshot he sent.
+
+Fixed on five fronts: the manifest pins an absolute `id`/`start_url`/
+`scope` to the custom domain; the Worker 301s workers.dev **navigations
+only** (never `/api/*` — a cross-origin redirect drops the first-party
+session cookie and a POST body, which would strand writes still queued in
+the old origin's IndexedDB); `index.html` carries the standardized
+`mobile-web-app-capable` beside the deprecated Apple spelling; `json`
+joins the precache globs, because the manifest was the one asset with no
+cached fallback *and* an invisible failure mode (`not_found_handling:
+"single-page-application"` returns index.html with a **200 and
+`text/html`**, which Safari discards silently as an unparseable manifest);
+and Settings grows an Install panel reporting display mode, origin and SW
+scope, so this is answerable in five seconds next time instead of by
+curling two origins.
+
+**The device half cannot be done from here.** An origin-anchored identity
+cannot be repaired in place — the home-screen icon has to be deleted and
+re-added from `https://cooking.sebastianmoronta.com/`, bare path.
+
+**2. Migration 0009, and a correction to how migrations work on D1.**
+Adds `'Snack'` to `recipes.meal_type`, `'snack'` to
+`meal_plan_entries.slot`, `'split'` plus an `ingredient_ids` column to
+`ingredient_text_rules`, and `ingredients.preferred_brand`.
+
+> **Migration 0002's rebuild recipe does not work, and its opening
+> `PRAGMA foreign_keys = OFF` is a NO-OP on D1.** Verified, not assumed:
+> set it and read it straight back in the same batch and it still reports
+> 1, because SQLite ignores that pragma inside a transaction and D1 wraps
+> every migration in one. 0002 got away with it only because it ran when
+> `recipes` had no referencing rows. It has nine now.
+>
+> Three escape hatches were tried and rejected, all tested against local
+> D1: `defer_foreign_keys` is honored but does not rescue a `DROP TABLE`
+> of a referenced parent (SQLite treats it as an implicit DELETE, which
+> increments the deferred-violation counter, and re-inserting the same ids
+> into a *different table object* never decrements it — dies at COMMIT);
+> `legacy_alter_table` **reads back as 1 but is not honored** — after the
+> rename, `images.recipe_id` said `REFERENCES "recipes_old"(id)`;
+> `writable_schema` is blocked outright with `not authorized: SQLITE_AUTH`.
+
+So 0009 rebuilds `recipes` **and all nine tables referencing it**, in the
+one order that never drops a table anything still points at. All nine are
+leaves — re-verify that before adding a tenth. The column lists were
+**generated from the live remote schema**, not hand-typed, because ten
+hand-copied column lists is ten chances to silently drop a column. Applied
+to local D1 and verified: every row count preserved, `foreign_key_check`
+clean, four triggers restored, both new enum values accepted.
+
+The whole file is one transaction — two failed attempts each rolled back
+completely, leaving `d1_migrations` at 0008 with no debris.
+
+**3. Fridge & Freezer can be marked out of stock.** "Clicking the barbacoa
+item opens up the recipe, which doesn't allow me to change stock status."
+That strip lists component *recipes* and the whole row was one `<Link>`.
+There was also no op that could write `component_stock.in_stock` by hand —
+the sole writer was `plan.set_status` with status 'cooked'. New
+`component.set_stock` (an upsert; `recipe.create` never writes a
+`component_stock` row even for components), and the row is split so the
+title still links while a binary control sits beside it as a **sibling**,
+never nested inside the anchor.
+
+**4. Recipes: one controls pop-up.** Filter, sort and three group-by chips
+wrapped onto a third line on his phone. All three moved into
+`RecipeControlsMenu`; the header is now one control row (search · count ·
+view · controls), measured at 375px. A pop-up, not a bottom sheet, at his
+explicit direction. The badge counts sort and grouping as well as filters —
+that is what stops collapsing three visible controls into one from hiding
+state. `FilterSheet` is deleted; it was the last pre-Blend surface. Cook
+time became discrete chips rather than a range slider over the same six
+steps: §9.3 migrated four Notion buckets, so every cook time in the library
+is one of {25, 45, 90, 150, null}, and a slider implied a continuum the
+data does not have.
+
+**5. Flat plus button.** No circle, no overlap, fifth equal item in the
+rail. `min-h-11` keeps the ≥44px target the fixed 58px box gave for free.
+
+**6. The cleanup queue can create and split.** He worked the backlog from
+151 groups to 26 and hit a wall: what remains is ingredients that do not
+exist, or one line naming two. `ingredient.create_from_text` and
+`ingredient.split_text`, both reversible through the same
+`ingredient.unlink_text` a plain link uses. Both forms carry store and
+aisle, because §6.9b's whole diagnosis is that an unmatched line "has
+nothing to sort by".
+
+`lib/cleanupText.ts` proposes names and is deliberately timid — it strips
+quantities, units, parentheticals, prep notes after a comma, and
+adverb+participle pairs, and **never a bare leading participle**, because
+"Ground Beef", "Diced Tomatoes", "Toasted Sesame Oil" and "Crushed Red
+Pepper" are all real ingredients. A split **copies** amounts across its
+parts rather than dividing them: the source line never said how much of
+each, and inventing a division puts wrong numbers on a grocery list.
+
+**7. An ingredient editor.** `/ingredients/new` and
+`/ingredients/:id/edit`, reachable from a fifth PlusMenu entry and from the
+Pantry row's expanded panel — which previously could not reach store or
+aisle editing at all. `sourcing_type` is labelled in plain language ("Only
+when a recipe needs it" / "Always — it's a staple we restock"), because
+§6.6 says the plumbing never appears on screen and "By Exception" fails the
+Maizah test outright.
+
+> **A real pre-existing data bug, found and fixed in passing:** the two
+> `INSERT INTO ingredients` sites in `import/create-recipe.ts` never wrote
+> a `pantry_state` row, and `getPantry` inner-joins the two — so **every
+> ingredient ever created through `recipe.create` has been invisible on the
+> Pantry screen**. Regression-tested at both call sites. Every new
+> authoring op writes both rows; do not add a sixth that does not.
+
+**8. Snacks, modelled twice (D-31).** `recipes.meal_type = 'Snack'` for
+things you make, `ingredients.ingredient_type = 'Snack'` plus
+`preferred_brand` for things you buy. **79 branded snack ingredients and 20
+snack recipes** researched and seeded (`data/snacks/snack-seed.json` and
+`scripts/load-snacks.ts`, idempotent, verified on local D1: 79/79
+`pantry_state` rows, zero unmatched recipe-ingredient rows).
+
+`preferred_brand` is **null on all 79**. The household's actual favourites
+are not knowable from here, and the app must never claim Maizah likes
+barbecue — he fills them in through the new editor. Every peanut-bearing
+candy was excluded (Reese's, Snickers, Butterfinger, peanut M&Ms, Mazapán,
+and Kaki no Tane, which is sold pre-mixed with peanuts in Japan); tree-nut
+items are kept and honestly tagged, since tree nuts are fine.
+
+`SLOT_MEAL_TYPES.snack = ['Snack', 'Dessert', 'Side']`, which also makes
+Side and Dessert recommendable for the first time — they were eligible for
+no slot at all, correct while nothing could hold them, wrong now.
+
+**9. The planner rebuilt around the lived order.** Search · Current plan ·
+Narrow it down · Dinners · Lunches · Breakfasts · Snacks & Extras · Batch
+prep. The "Narrow it down" card that filled the screen is six tiles, two
+rows of three. Search revives `RecipePickerSheet`, which had been complete,
+tested and call-site-less since the Blend redesign dropped it. Breakfast
+gets suggestion cards under the standing rotation (D-30, a deliberate
+departure from §6.4.1 — a rotation nobody revisits is the calcification
+§6.4.1 itself worried about).
+
+Current plan updates live: `plan.add_entry` is deliberately not applied
+optimistically offline, so freshly-added recipes build a synthetic entry
+overlaid on the fetched plan and deduped once the server catches up — the
+optimistic layer itself is untouched. Snacks & Extras carries both kinds of
+snack with **different add actions**: a recipe fires `plan.add_entry`, a
+pantry snack fires `grocery.add_manual`. A bag of chips is a shopping-list
+item, not a meal.
+
+The reroll pin list is still built at call time and never stored. That
+separation is the Phase 6 fix and it stays fixed.
+
+**10. Preferred brand reaches the aisle.** It renders on the grocery row —
+its own line, not folded into the meta string, because that string answers
+"what is this for" and this answers "which one do I pick up".
+
+### Verified
+
+1239 tests / 73 files green (up from 1097 at the session's spine commit).
+`npm run lint` clean of errors. Build succeeds; **`manifest.json` is now in
+the precache manifest** (27 entries), confirmed in `dist/sw.js`.
+
+**Eye-verified**, not just test-verified, via the fetch-stub harness
+(`blend-preview.html`), extended this session with the snacks endpoint and
+per-slot pick cards. Walked at 375px and 1440px: the Recipes header is two
+rows instead of three with no horizontal overflow; the six tiles hold their
+2×3 grid at both widths; Snacks & Extras renders recipe cards and pantry
+rows with distinct actions; and the Fridge & Freezer row has **one link and
+two 44px buttons with zero nested-button-in-anchor** — the specific invalid
+nesting that made controls unreachable on mobile before.
+
+### Stubbed / not done
+
+- **The remote migration and the deploy did not happen.** Both
+  `npm run db:migrate:remote` and the worktree cleanup were refused by the
+  permission classifier. A verified export of production sits in the
+  session scratchpad at `backup/pre-0009-remote.sql` (233 recipes / 2171
+  recipe_ingredients / 393 ingredients — matching live exactly). **The next
+  session must run the migration, load the snacks, and deploy.**
+- **Images: sourced, not applied.** 147 recipes have no image; only **2** of
+  them have a `source_url`, so the og:image path was never going to carry
+  this. CC search found candidates for **84 of 147 (57%)** — 204 from
+  Wikimedia Commons, 85 from Openverse, 1 og:image.
+  `data/images-sourced/review.html` is a built contact sheet awaiting a
+  human pass. §9.5's quality gate is explicitly a human call ("a generic
+  bowl of pasta standing in for Cacio e Pepe is worse than an honest
+  placeholder"), so nothing auto-approves. The candidate files are 855MB
+  and gitignored.
+- **The equipment filter quietly disappeared from Pick.** It had no tile
+  among the six he named. It still exists server-side as a scoring bonus
+  and is simply never sent from this screen now. A real scope reduction,
+  flagged rather than defaulted — it needs a decision.
+- **The Claude Design pass on the rebuilt Pick screen** has not run. That
+  was always sequenced after the backend, so the design work tweaks
+  something real. Fetch the file live via `DesignSync`; the zip in `docs/`
+  is a stale snapshot.
+- The four stale worktrees are still present. All are behind `main`; the
+  one dirty one held a server-side grocery sort superseded by
+  `clusterByName`'s client-side re-group. Nothing to salvage.
+
+### How this was built
+
+Opus planned; Sonnet agents worked explicitly disjoint file sets on one
+branch. **Five concurrent agents exhausted the session rate limit and all
+five died before writing anything** — the second run used batches of two to
+three, plus two workstreams done directly, and completed. If this pattern
+is used again, three concurrent is the ceiling that actually finished.

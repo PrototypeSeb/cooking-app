@@ -1,12 +1,13 @@
 import type { Slot } from './api'
 
-export const SLOT_ORDER: Slot[] = ['dinner', 'lunch', 'breakfast', 'batch_prep']
+export const SLOT_ORDER: Slot[] = ['dinner', 'lunch', 'breakfast', 'snack', 'batch_prep']
 
 /** Singular, for a control that adds one meal to this slot. */
 export const SLOT_LABELS: Record<Slot, string> = {
   breakfast: 'Breakfast',
   lunch: 'Lunch',
   dinner: 'Dinner',
+  snack: 'Snack',
   batch_prep: 'Batch prep',
 }
 
@@ -15,6 +16,10 @@ export const SLOT_SECTION_LABELS: Record<Slot, string> = {
   breakfast: 'Breakfasts',
   lunch: 'Lunches',
   dinner: 'Dinners',
+  // Not "Snacks" — the section also carries desserts and sides, which are
+  // the two meal types the recommender could previously propose for no slot
+  // at all. See pick/constraints.ts's SLOT_MEAL_TYPES.
+  snack: 'Snacks & Extras',
   batch_prep: 'Batch prep',
 }
 
@@ -37,18 +42,20 @@ export const SLOT_SECTION_LABELS: Record<Slot, string> = {
  * `isComponent` wins over `mealType` deliberately: a component is a thing
  * you make in advance to use later, which is what the batch-prep slot is
  * for, regardless of what meal it eventually ends up in.
+ *
+ * The `'Lunch'`, `'Batch prep'`, `'Batch Prep'` and `'Component'` cases this
+ * used to carry were dead: none of them is a value `recipes.meal_type`
+ * accepts (see MEAL_TYPES in lib/mealTypes.ts, and the schema CHECK it
+ * mirrors), so they could never match and only made the mapping look richer
+ * than it was. Removed rather than left as decoration.
  */
 export function inferSlot(mealType: string | null, isComponent = false): Slot {
   if (isComponent) return 'batch_prep'
   switch (mealType) {
     case 'Breakfast':
       return 'breakfast'
-    case 'Lunch':
-      return 'lunch'
-    case 'Batch prep':
-    case 'Batch Prep':
-    case 'Component':
-      return 'batch_prep'
+    case 'Snack':
+      return 'snack'
     default:
       return 'dinner'
   }

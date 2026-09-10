@@ -209,7 +209,12 @@ const PANTRY = {
 }
 
 const pickCard = (r: (typeof RECIPES)[number], i: number) => ({
-  slot: r.mealType === 'Lunch' ? 'lunch' : r.mealType === 'Batch prep' ? 'batch_prep' : 'dinner',
+  // Session 9: Pick renders a section per slot, so a stub that only
+  // ever emits 'dinner' proves nothing about four of the five new
+  // sections. Cycled deterministically rather than derived from
+  // mealType — this fixture library has no Snack rows, and the point
+  // here is to exercise the layout, not the taxonomy.
+  slot: (['dinner', 'lunch', 'breakfast', 'snack', 'batch_prep'] as const)[i % 5],
   recipeId: r.id,
   slug: r.slug,
   title: r.title,
@@ -353,6 +358,18 @@ const ROUTES: Array<[RegExp, unknown]> = [
   // that reads them — Settings maps straight over both, so a stub missing
   // a key crashes the screen into the ErrorBoundary and reads exactly like
   // an app bug. Same trap as the recipe-detail route noted below.
+  // Session 9: the Snacks & Extras section offers pantry snacks alongside
+  // snack recipes, and the two have different add actions. Without this
+  // route half that section renders as an empty state and proves nothing.
+  [
+    /\/api\/ingredients\/snacks$/,
+    [
+      { ingredientId: 901, name: "Lay's Classic Potato Chips", preferredBrand: "Lay's — Barbecue", defaultStore: 'Food Lion', status: 'out_of_stock' },
+      { ingredientId: 902, name: 'Takis Fuego', preferredBrand: null, defaultStore: 'Compare Foods', status: 'in_stock' },
+      { ingredientId: 903, name: 'Pocky (Chocolate)', preferredBrand: null, defaultStore: 'GMart', status: 'out_of_stock' },
+      { ingredientId: 904, name: 'Dark Chocolate Almonds', preferredBrand: null, defaultStore: "Sam's Club", status: 'low' },
+    ],
+  ],
   [/\/api\/settings$/, { settings: {}, rotation: [] }],
   [/\/api\/cleanup\/unmatched$/, { totals: { groups: 0, lines: 0, suggested: 0, undecided: 0 }, groups: [] }],
 ]

@@ -8,6 +8,7 @@ import {
   type PlanEntry,
   type Slot,
 } from '../lib/api'
+import { SLOT_ORDER, SLOT_SECTION_LABELS } from '../lib/slots'
 import { getCachedPlan, subscribeCacheChanged } from '../lib/offline/cache'
 import { navigate } from '../router'
 import { IconPlus, IconRefresh } from '../components/BlendIcons'
@@ -41,14 +42,6 @@ import { Toast, useToast } from '../components/Toast'
  * moved here as well because "I changed the pool, now make the list match"
  * is the moment you want it, and that moment happens on this screen.
  */
-
-const SLOT_ORDER: Slot[] = ['dinner', 'lunch', 'breakfast', 'batch_prep']
-const SLOT_SECTION_LABELS: Record<Slot, string> = {
-  dinner: 'Dinners',
-  lunch: 'Lunches',
-  breakfast: 'Breakfasts',
-  batch_prep: 'Batch prep',
-}
 
 const FOCUS_RING = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-400 focus-visible:ring-offset-2 focus-visible:ring-offset-neutral-50'
 

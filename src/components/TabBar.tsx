@@ -16,10 +16,14 @@
  *    picking. It's reached from Home's "Manage" and from the pick flow,
  *    both of which land you there with intent. The `plan` route still
  *    lights Home, so the bar never shows nothing selected.
- *  - The centre + is a raised 58px terracotta FAB, overlapping the bar's
- *    top edge by 16px. It opens the "New…" sheet (PlusMenu) rather than
- *    navigating — every create action in the app now lives behind it, from
- *    any screen.
+ *  - The centre + opens the "New…" sheet (PlusMenu) rather than navigating —
+ *    every create action in the app now lives behind it, from any screen.
+ *    Session 9: it used to be a raised 58px terracotta FAB overlapping the
+ *    bar's top edge by 16px; direct user feedback ("no longer looks good,
+ *    overflowing over the bottom rail") flattened it to a fifth equal item
+ *    in the row — a bare orange `IconPlus`, no circle, no overlap. See the
+ *    `onPlus` button below for why it still clears the 44px tap-target
+ *    floor without the fixed box that used to guarantee it.
  *  - The five text glyphs (▤ ▣ ⌂ ▦ ☑) that predate this redesign are gone
  *    in favour of real drawn icons; three of the five rendered as
  *    near-identical filled squares on iOS, which is no signal at all.
@@ -59,16 +63,24 @@ export function TabBar({
           <Tab key={tab.route} tab={tab} active={active === tab.route} groceryCount={groceryCount} />
         ))}
 
-        {/* Raised above the bar's own top edge. `-mt-8` lifts it; the
-            `shadow` is what keeps it reading as floating rather than as a
-            hole punched in the bar. */}
+        {/* Session 9: no longer a raised terracotta FAB overlapping the
+            bar's top edge — direct user feedback that it "no longer looks
+            good." It's now a fifth equal item in the row: same
+            `flex-1`/`rounded-[20px]`/`py-2` box as a `Tab`, just an
+            aria-hidden `IconPlus` with no label underneath (it opens a
+            sheet, not a route, so there's no destination to name in a
+            caption the way "Home"/"Grocery" name one). The outer row's own
+            `items-center` (see the `<div>` above) is what keeps it visually
+            centered against its shorter siblings without needing a fixed
+            height here. `min-h-11` guarantees the ≥44px tap target the FAB
+            used to get for free from its fixed 58px box. */}
         <button
           type="button"
           onClick={onPlus}
           aria-label="New — plan a meal, add an item, mark something out, add a recipe"
-          className="-mt-8 mx-1 flex h-[58px] w-[58px] shrink-0 items-center justify-center rounded-full bg-accent-700 text-white shadow-lg shadow-neutral-900/25 focus-visible:ring-2 focus-visible:ring-accent-400 focus-visible:ring-offset-2 focus-visible:outline-none"
+          className="flex min-h-11 flex-1 items-center justify-center rounded-[20px] py-2 text-accent-700 focus-visible:ring-2 focus-visible:ring-accent-400 focus-visible:ring-offset-2 focus-visible:outline-none"
         >
-          <IconPlus size={28} />
+          <IconPlus size={22} />
         </button>
 
         {TABS.slice(2).map((tab) => (
