@@ -36,7 +36,16 @@
     -->
     <link rel="preload" as="font" type="font/woff2" href="/fonts/figtree-latin.woff2" crossorigin />
     <link rel="preload" as="font" type="font/woff2" href="/fonts/author-600.woff2" crossorigin />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <!--
+      PNG favicons rather than an SVG. The `favicon.svg` this replaces was a
+      purple lightning bolt left over from a project template — it had
+      nothing to do with this app and was the icon every browser tab showed,
+      because an SVG favicon wins over PNGs wherever it is supported.
+      All of these are generated from `assets/app-icon-1024.png` by
+      `npm run icons:build`; don't edit them by hand.
+    -->
+    <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png" />
+    <link rel="icon" type="image/png" sizes="16x16" href="/icons/favicon-16.png" />
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
     <!--
       Both spellings, deliberately. `apple-mobile-web-app-capable` is the

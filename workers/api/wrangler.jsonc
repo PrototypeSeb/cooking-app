@@ -57,7 +57,6 @@
       "!/assets/*",
       "!/fonts/*",
       "!/icons/*",
-      "!/favicon.svg",
       "!/sw.js",
       "!/sw.mjs",
       "!/registerSW.js",
