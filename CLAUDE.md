@@ -4,7 +4,100 @@ Mobile-first PWA replacing a Notion meal-planning system for a two-person
 household. Full spec: `docs/PRD.md` — read the relevant section before
 building a feature. Do not re-derive decisions already logged there (§13).
 
-## Current state (2026-08-26, Quick-add free-text creation)
+## Current state (2026-09-10, Session 9 — NOT YET DEPLOYED)
+
+Read the newest docs/PROGRESS.md entry ("Session 9 — three weeks of daily
+use, ten workstreams"). Ten workstreams off one field report. **Branch
+`session-9-10`; the code is committed but migration 0009 has NOT been
+applied to remote D1 and nothing has been deployed** — both were refused by
+the permission classifier. Finish that first (see "What's left", below).
+
+- **`PRAGMA foreign_keys = OFF` IS A NO-OP ON D1.** Migration 0002 opens
+  with it and its rebuild pattern therefore does not work on a populated
+  table — it only ever succeeded because 0002 ran when `recipes` had no
+  referencing rows. Verified: set the pragma and read it straight back in
+  the same batch and it still reports 1, because SQLite ignores it inside a
+  transaction and D1 wraps every migration in one. `legacy_alter_table`
+  **reads back as 1 but is not honored either** (after a rename,
+  `images.recipe_id` said `REFERENCES "recipes_old"(id)`), and
+  `writable_schema` is blocked with `SQLITE_AUTH`. **Migration 0009 is the
+  pattern that works**: rebuild the parent AND all nine referencing tables,
+  in the one order that never drops a table anything still points at, with
+  the column lists *generated from the live schema* rather than hand-typed.
+  Copy 0009, not 0002.
+- **Snacks are modelled twice, on purpose (D-31).** `recipes.meal_type =
+  'Snack'` is a thing you make; `ingredients.ingredient_type = 'Snack'` +
+  `preferred_brand` is a thing you buy. In the planner's "Snacks & Extras"
+  they sit side by side with **different add actions** — a recipe fires
+  `plan.add_entry`, a pantry snack fires `grocery.add_manual`. Never unify
+  them: planning a bag of Takis into a slot puts it in Home's dinner pool.
+  79 snack ingredients + 20 snack recipes are seeded in
+  `data/snacks/snack-seed.json` via `npm run load:snacks` (idempotent).
+  **`preferred_brand` is null on all 79 and must stay that way until
+  Sebastian fills them in** — the app must never invent that Maizah likes
+  barbecue.
+- **`SLOT_MEAL_TYPES.snack = ['Snack', 'Dessert', 'Side']`** — which is
+  also the first slot Side and Dessert can ever be proposed for. They were
+  eligible for none, which was right when nothing could hold them.
+- **Every ingredient-creating op MUST also write a `pantry_state` row.**
+  `getPantry` inner-joins the two, so an ingredient without one is
+  invisible on the Pantry screen forever. The two `INSERT INTO ingredients`
+  sites in `import/create-recipe.ts` did not, which meant **every**
+  ingredient ever born from `recipe.create` was invisible — fixed and
+  regression-tested this session. Don't add a sixth op that forgets.
+- **`component.set_stock` is deliberately NOT last-write-wins guarded**,
+  matching `rotation.reorder` and the pre-existing writer. `component_stock`
+  has no `updated_at`, and `made_at` is data rather than a write-ordering
+  column and goes NULL on the out-of-stock transition, so a guard can't be
+  expressed consistently in both directions. Reasoned out in its docblock.
+- **A cleanup split COPIES amounts across its parts, never divides them.**
+  The source line never said how much of each; inventing a division puts
+  wrong numbers on a grocery list. `lib/cleanupText.ts` proposes names and
+  is deliberately timid — it **never strips a bare leading participle**,
+  because "Ground Beef", "Diced Tomatoes", "Toasted Sesame Oil" and
+  "Crushed Red Pepper" are all real ingredients.
+- **The Recipes header is one control row now** (search · count · view ·
+  controls). `FilterSheet` is deleted — `RecipeControlsMenu` is a **pop-up,
+  not a bottom sheet**, by direct instruction, and its badge counts sort and
+  grouping as well as filters. That badge is what keeps collapsing three
+  visible controls into one from hiding state; don't drop it back to a
+  filter-only count.
+- **Pick's reroll pin list is still built at call time and never stored.**
+  Re-collapsing it into state is the exact Phase 6 regression. Its "Current
+  plan" section overlays locally-added synthetic entries on the fetched
+  plan because `plan.add_entry` is deliberately not applied optimistically
+  offline — the optimistic layer itself is untouched, and should stay so.
+- **The equipment filter is gone from Pick** and this is a known, flagged
+  scope reduction, not an oversight: the six tiles are the six Sebastian
+  named. `PickRequest.equipment` still works server-side and is simply
+  never sent. Needs a decision (PRD §13, Still open).
+- **D-29: `cooking.sebastianmoronta.com` is the canonical origin.** The
+  Worker 301s workers.dev **navigations only** — never `/api/*`, because a
+  cross-origin redirect drops the session cookie and a POST body and would
+  strand writes queued in the old origin's IndexedDB. The manifest pins an
+  absolute `id`; without one iOS derives app identity from origin +
+  `start_url`, which is what silently un-installed the PWA.
+
+### What's left before this ships
+
+1. `npm run db:migrate:remote` — 0009 against production. A verified export
+   of the pre-migration state is in the session scratchpad
+   (`backup/pre-0009-remote.sql`); take a fresh one if that's gone.
+2. `npm run load:snacks -- --remote`.
+3. `npm run deploy`, then verify: the manifest serves `application/json`
+   with the new `id`, workers.dev 301s, and Settings' Install panel reads
+   correctly.
+4. **Sebastian deletes and re-adds the home-screen icon** from
+   `https://cooking.sebastianmoronta.com/` (bare path). This cannot be
+   fixed from code — an origin-anchored identity can't be repaired in place.
+5. Review `data/images-sourced/review.html` (84 of 147 recipes have CC
+   candidates), save approvals to `data/images-sourced/approved.json`, then
+   `npm run images:source -- apply --remote`.
+6. The Claude Design pass on the rebuilt Pick screen — sequenced after the
+   backend deliberately, so it tweaks something real. Fetch the design file
+   live via `DesignSync`; the zip in `docs/` is a stale snapshot.
+
+## Earlier state (2026-08-26, Quick-add free-text creation)
 
 Read the newest docs/PROGRESS.md entry ("Quick-add can create a
 genuinely new item"). One small, targeted fix:
