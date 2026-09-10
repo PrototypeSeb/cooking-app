@@ -6,6 +6,7 @@ import {
   UnauthorizedError,
   type Pantry as PantryData,
   type PantryCategory,
+  type PantryComponent,
   type PantryItem,
 } from '../lib/api'
 import { shortDateLabel } from '../lib/format'
@@ -167,9 +168,79 @@ function ItemRow({ item, onChanged }: { item: PantryItem; onChanged: () => void 
             <input type="checkbox" checked={item.manualOverride} onChange={toggleOverride} className="h-4 w-4 accent-accent-700" />
             Always put on the list
           </label>
+          {/* Session 9: the one thing this expanded row could never do —
+              Pantry had no path at all to store/aisle/brand/restocking
+              editing (IngredientDetailModal, which owns that, is only ever
+              mounted from Grocery and RecipeDetail). Routes to the same
+              dedicated editor the + menu's "Add an ingredient" creates
+              ingredients with. */}
+          <Link
+            to={`/ingredients/${item.ingredientId}/edit`}
+            className="mt-1 self-start text-[12.5px] font-bold text-accent-800 hover:underline"
+          >
+            Edit ingredient
+          </Link>
         </div>
       )}
     </li>
+  )
+}
+
+/**
+ * Session 9 — Fridge & Freezer's own stock control. Before this, a
+ * component recipe's row was ENTIRELY a `<Link>` to the recipe: there was
+ * no way to mark barbacoa (or any other made-ahead component) used up
+ * without leaving Pantry, and `component_stock.in_stock` had exactly one
+ * writer in the whole app (`plan.set_status` with status 'cooked' — see
+ * `component.set_stock`'s own comment in lib/api.ts). This is the second
+ * writer, and the first one reachable by hand.
+ *
+ * Binary, not tri-state — a component is either made and in the fridge/
+ * freezer or it isn't; there's no "running low" for a whole batch of
+ * barbacoa. Deliberately mirrors ItemRow's ●○ buttons above (same 44x44
+ * box, same sage-fill-vs-outline treatment, same STATUS_GLYPHS glyphs for
+ * in_stock/out_of_stock) rather than inventing a second visual language for
+ * "stocked" on the same screen.
+ *
+ * A sibling of the title `<Link>`, never nested inside it — nesting
+ * interactive elements is invalid HTML and made controls unreachable on
+ * some mobile browsers (the exact bug that pulled `WhyPanel` out of its
+ * parent button; see CLAUDE.md's 2026-08-19 fix-pass entry).
+ */
+function ComponentStockButton({ component, onChanged }: { component: PantryComponent; onChanged: () => void }) {
+  const [busy, setBusy] = useState(false)
+
+  async function setStock(inStock: boolean) {
+    if (inStock === component.inStock) return
+    setBusy(true)
+    const ok = await submitOp('component.set_stock', { recipeId: component.recipeId, inStock })
+    setBusy(false)
+    if (ok) onChanged()
+  }
+
+  return (
+    <div className={`flex shrink-0 gap-1.5 ${busy ? 'opacity-60' : ''}`}>
+      {([true, false] as const).map((inStock) => {
+        const active = component.inStock === inStock
+        return (
+          <button
+            key={String(inStock)}
+            type="button"
+            onClick={() => setStock(inStock)}
+            disabled={busy}
+            aria-pressed={active}
+            aria-label={`${inStock ? 'In stock' : 'Used up'} — ${component.title}`}
+            className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[15px] ${FOCUS_RING} ${
+              active
+                ? 'blend-pop bg-sage-600 font-bold text-white hover:bg-sage-700'
+                : 'border-[1.5px] border-neutral-400 bg-neutral-0 text-neutral-700 hover:bg-neutral-50'
+            }`}
+          >
+            <span aria-hidden>{inStock ? STATUS_GLYPHS.in_stock : STATUS_GLYPHS.out_of_stock}</span>
+          </button>
+        )
+      })}
+    </div>
   )
 }
 
@@ -404,12 +475,19 @@ export function Pantry({ onUnauthorized }: { onUnauthorized: () => void }) {
           {stockedComponents.length > 0 ? (
             <ul className="flex flex-col gap-2">
               {stockedComponents.map((c) => (
-                <li key={c.recipeId}>
-                  <Link to={`/recipes/${c.slug}`} className="flex items-center gap-3 rounded-[22px] bg-neutral-50 py-2 pr-3 pl-2.5 hover:bg-neutral-100">
+                <li key={c.recipeId} className="flex items-center gap-1.5 rounded-[22px] bg-neutral-50 py-2 pr-2 pl-2.5">
+                  {/* Title stays a Link to the recipe — that behaviour was
+                      never the bug, only its exclusivity was. The stock
+                      control is a sibling, not nested inside it. */}
+                  <Link
+                    to={`/recipes/${c.slug}`}
+                    className="flex min-w-0 flex-1 items-center gap-3 rounded-xl py-1 hover:bg-neutral-100"
+                  >
                     <RecipeBlob title={c.title} size={38} />
                     <span className="min-w-0 flex-1 text-[14px] leading-[1.3] font-semibold text-pretty">{c.title}</span>
                     {c.expiresAt && <span className="shrink-0 text-[11px] font-semibold text-neutral-600">keeps to {shortDateLabel(c.expiresAt)}</span>}
                   </Link>
+                  <ComponentStockButton component={c} onChanged={load} />
                 </li>
               ))}
             </ul>

@@ -14,11 +14,15 @@ import { IconClose } from './BlendIcons'
  * always-present control is what let Home drop its biggest button and
  * still get faster to use.
  *
- * The four entries are ordered by how often they actually happen, not by
+ * The entries are ordered by how often they actually happen, not by
  * importance: adding to the list is a daily thing, planning a week is a
  * Saturday thing. "Mark something out of stock" is the one genuinely new
  * capability — it marks the pantry status AND puts the item on the next
  * list in one action, which previously took two screens.
+ *
+ * Session 9 added a fifth entry, "Add an ingredient" — last in the list,
+ * since standing up a brand-new ingredient record (store, brand, when it
+ * goes on the list) happens far less often than any of the other four.
  *
  * `role="dialog"` + `aria-modal` and a labelled backdrop button: the sheet
  * is dismissible by tapping anywhere above it, and that region needs to be
@@ -71,6 +75,15 @@ export function PlusMenu({
       onPick: () => {
         onClose()
         navigate('/add')
+      },
+    },
+    {
+      label: 'Add an ingredient',
+      hint: 'Store, brand, and when it goes on the list',
+      glyph: '▢',
+      onPick: () => {
+        onClose()
+        navigate('/ingredients/new')
       },
     },
   ]

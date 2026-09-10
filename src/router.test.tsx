@@ -47,6 +47,18 @@ describe('parsePath', () => {
   it('falls back to home for an unknown path', () => {
     expect(parsePath('/something-else')).toEqual({ name: 'home' })
   })
+
+  it('parses the new-ingredient path', () => {
+    expect(parsePath('/ingredients/new')).toEqual({ name: 'ingredientNew' })
+  })
+
+  it('parses an ingredient edit path, with a numeric id', () => {
+    expect(parsePath('/ingredients/42/edit')).toEqual({ name: 'ingredientEdit', id: 42 })
+  })
+
+  it('parses an ingredient edit path with a trailing slash', () => {
+    expect(parsePath('/ingredients/42/edit/')).toEqual({ name: 'ingredientEdit', id: 42 })
+  })
 })
 
 /**

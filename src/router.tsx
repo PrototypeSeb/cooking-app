@@ -40,6 +40,12 @@ export type Route =
   | { name: 'settings' }
   | { name: 'add' }
   | { name: 'cleanup' }
+  // Session 9: a dedicated ingredient editor, reachable from the + menu
+  // ('new') and from a Pantry row's expand panel ('edit'). Two route names
+  // rather than one param'd route with an optional id, matching how
+  // 'detail'/'edit' are already split for recipes just above.
+  | { name: 'ingredientNew' }
+  | { name: 'ingredientEdit'; id: number }
 
 export function parsePath(pathname: string): Route {
   // Matched before the plain detail route below — otherwise `/edit` would
@@ -57,6 +63,12 @@ export function parsePath(pathname: string): Route {
   if (pathname.startsWith('/settings')) return { name: 'settings' }
   if (pathname.startsWith('/add')) return { name: 'add' }
   if (pathname.startsWith('/cleanup')) return { name: 'cleanup' }
+  // Matched before the generic '/ingredients' prefix check below, same
+  // reasoning as editMatch above: '/ingredients/new' has no numeric id to
+  // parse, and '/ingredients/:id/edit' does.
+  if (pathname.match(/^\/ingredients\/new\/?$/)) return { name: 'ingredientNew' }
+  const ingredientEditMatch = pathname.match(/^\/ingredients\/(\d+)\/edit\/?$/)
+  if (ingredientEditMatch) return { name: 'ingredientEdit', id: Number(ingredientEditMatch[1]) }
   return { name: 'home' }
 }
 

@@ -60,13 +60,25 @@ describe('TabBar — four tabs and a create button', () => {
 })
 
 describe('PlusMenu', () => {
-  it('offers the four create actions', () => {
+  it('offers the five create actions', () => {
     render(<PlusMenu onClose={vi.fn()} onQuickAdd={vi.fn()} onMarkOut={vi.fn()} />)
 
     expect(screen.getByText('Add to the grocery list')).toBeInTheDocument()
     expect(screen.getByText('Mark something out of stock')).toBeInTheDocument()
     expect(screen.getByText('New meal plan')).toBeInTheDocument()
     expect(screen.getByText('Add a recipe')).toBeInTheDocument()
+    expect(screen.getByText('Add an ingredient')).toBeInTheDocument()
+  })
+
+  it('the new ingredient action navigates (rather than firing a sheet handler) and closes the menu', () => {
+    const onClose = vi.fn()
+    window.history.pushState(null, '', '/home')
+    render(<PlusMenu onClose={onClose} onQuickAdd={vi.fn()} onMarkOut={vi.fn()} />)
+
+    fireEvent.click(screen.getByText('Add an ingredient'))
+
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(window.location.pathname).toBe('/ingredients/new')
   })
 
   it('routes the two sheet actions to their own handlers, not to navigation', () => {

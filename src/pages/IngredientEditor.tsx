@@ -1,0 +1,407 @@
+/**
+ * Session 9 — a dedicated ingredient editor.
+ *
+ * Before this, the only INSERT INTO ingredients anywhere in the app was a
+ * side effect of `recipe.create` / `recipe.replace_ingredients` (see
+ * `ingredient.create`'s own comment in lib/api.ts for why that path never
+ * wrote a `pantry_state` row, so anything it created was invisible to
+ * Pantry forever). And the only in-app EDIT of an ingredient's own record
+ * was `IngredientDetailModal`'s EditPanel — store/aisle/never-buy/merge
+ * only, because that modal is reachable from the grocery list and stayed
+ * deliberately narrow (see that file's header). Category, aliases, and
+ * preferred brand had no editor anywhere. This screen is that editor, and
+ * the first standalone way to *create* an ingredient by hand.
+ *
+ * Two routes, one component: `/ingredients/new` (the + menu's "Add an
+ * ingredient") and `/ingredients/:id/edit` (a Pantry row's expand panel,
+ * and a link from IngredientDetailModal's edit mode) — `ingredientId`
+ * present or absent is what tells the two apart, same shape as
+ * `RecipeDetail`/`EditRecipe` splitting on a slug prop rather than two
+ * separate components with duplicated field markup.
+ *
+ * `sourcing_type` and `manual_override` are explicitly "never visible
+ * during planning or shopping" per §6.6 — but this IS a settings surface,
+ * the same category Pantry's own expanded row already puts `sourcing_type`
+ * and `manual_override` in. So `sourcing_type` gets a real (plain-language)
+ * control below. `manual_override` ("always put on the list") does NOT —
+ * it's keyed to a specific `pantry_state` row that only exists once an
+ * ingredient does, so it stays exactly where it already lives, on Pantry's
+ * own row, rather than growing a second control here that would be
+ * meaningless on the create path.
+ *
+ * The raw enum this screen writes into `sourcing_type` is
+ * `'By Exception' | 'Auto-Trigger'` (0001_initial_schema.sql's CHECK
+ * constraint) — plumbing words, and "By Exception" fails the Maizah test
+ * outright. Mapped to plain language for the two radio options below:
+ *
+ *   'By Exception'   -> "Only when a recipe needs it"
+ *   'Auto-Trigger'   -> "Always — it's a staple we restock"
+ *
+ * `usage_frequency` ("how often we restock") only makes sense once the
+ * staple option is chosen, so its `<select>` is conditionally rendered
+ * rather than always visible and disabled.
+ */
+import { useEffect, useState, type ReactNode } from 'react'
+import {
+  fetchIngredientDetail,
+  fetchPantry,
+  OfflineError,
+  submitOp,
+  UnauthorizedError,
+  type IngredientCreatePayload,
+  type IngredientDetail,
+  type IngredientFields,
+  type IngredientUpdatePayload,
+} from '../lib/api'
+import { STORE_OPTIONS } from '../components/IngredientDetailModal'
+import { navigate } from '../router'
+
+// The server's exact two values — see the module docblock above for the
+// plain-language mapping. Written down once, here, rather than re-typed at
+// each call site.
+const SOURCING_EXCEPTION = 'By Exception'
+const SOURCING_STAPLE = 'Auto-Trigger'
+
+// 0001_initial_schema.sql's `usage_frequency` CHECK constraint, exhaustive.
+const USAGE_FREQUENCIES = ['Daily', 'Weekly', 'Biweekly', 'Monthly', 'Rare'] as const
+
+const inputClass =
+  'w-full rounded-lg border border-neutral-300 bg-neutral-0 px-3 py-2.5 text-base text-neutral-800 placeholder:text-neutral-600 outline-none focus:border-accent-500 focus:ring-2 focus:ring-accent-200'
+// text-base (16px), not text-sm — anything smaller makes iOS Safari zoom
+// the page on focus.
+
+function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+  return (
+    <label className="flex flex-col gap-1.5">
+      <span className="text-xs font-medium tracking-wide text-neutral-600 uppercase">{label}</span>
+      {children}
+      {hint && <span className="text-xs font-normal text-neutral-600 normal-case">{hint}</span>}
+    </label>
+  )
+}
+
+/** Shared chip-list UI for both `aliases` and `groceryLocation` below. */
+function ChipInput({
+  values,
+  onAdd,
+  onRemove,
+  placeholder,
+}: {
+  values: string[]
+  onAdd: (v: string) => void
+  onRemove: (v: string) => void
+  placeholder: string
+}) {
+  const [input, setInput] = useState('')
+  function commit() {
+    const v = input.trim()
+    if (v && !values.includes(v)) onAdd(v)
+    setInput('')
+  }
+  return (
+    <div className="flex flex-col gap-2">
+      {values.length > 0 && (
+        <ul className="flex flex-wrap gap-1.5">
+          {values.map((v) => (
+            <li key={v} className="flex items-center gap-1 rounded-full bg-neutral-100 py-1 pr-1 pl-2.5 text-xs text-neutral-700">
+              {v}
+              <button
+                type="button"
+                onClick={() => onRemove(v)}
+                aria-label={`Remove ${v}`}
+                className="flex h-6 w-6 items-center justify-center rounded-full text-neutral-700 hover:bg-neutral-200"
+              >
+                ✕
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="flex gap-2">
+        <input
+          type="text"
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault()
+              commit()
+            }
+          }}
+          placeholder={placeholder}
+          className={inputClass}
+        />
+        <button
+          type="button"
+          onClick={commit}
+          className="shrink-0 rounded-lg border border-neutral-300 px-3 py-2.5 text-sm font-medium text-neutral-700 hover:border-accent-400 hover:text-accent-700"
+        >
+          Add
+        </button>
+      </div>
+    </div>
+  )
+}
+
+type LoadState = 'loading' | 'ready' | 'offline' | 'error'
+
+export function IngredientEditor({
+  ingredientId,
+  onUnauthorized,
+}: {
+  ingredientId?: number
+  onUnauthorized: () => void
+}) {
+  const isEdit = ingredientId !== undefined
+
+  const [status, setStatus] = useState<LoadState>(isEdit ? 'loading' : 'ready')
+  // What `neverPurchase` was when the record loaded — `ingredient.set_never_purchase`
+  // is a second op, fired only when this actually changed, same guard
+  // IngredientDetailModal's EditPanel already uses.
+  const [initialNeverPurchase, setInitialNeverPurchase] = useState(false)
+
+  const [name, setName] = useState('')
+  const [aliases, setAliases] = useState<string[]>([])
+  const [ingredientType, setIngredientType] = useState('')
+  const [categorySuggestions, setCategorySuggestions] = useState<string[]>([])
+  const [defaultStore, setDefaultStore] = useState('')
+  const [groceryLocation, setGroceryLocation] = useState<string[]>([])
+  const [preferredBrand, setPreferredBrand] = useState('')
+  const [sourcingType, setSourcingType] = useState('')
+  const [usageFrequency, setUsageFrequency] = useState('')
+  const [neverPurchase, setNeverPurchase] = useState(false)
+
+  const [busy, setBusy] = useState(false)
+  const [saveError, setSaveError] = useState<string | null>(null)
+
+  // Category suggestions for the free-text field below — not the full
+  // ingredient master, just the distinct category names Pantry already
+  // groups by (`fetchPantry`'s own `categories[].name`). A failure here
+  // (offline, slow network) just means the field has no suggestions this
+  // session, never a blocking error — this screen has no offline
+  // requirement of its own.
+  useEffect(() => {
+    fetchPantry()
+      .then((p) => setCategorySuggestions(p.categories.map((c) => c.name)))
+      .catch(() => {})
+  }, [])
+
+  useEffect(() => {
+    if (ingredientId === undefined) return
+    let cancelled = false
+    setStatus('loading')
+    fetchIngredientDetail(ingredientId)
+      .then((d: IngredientDetail) => {
+        if (cancelled) return
+        setName(d.name)
+        setAliases(d.aliases)
+        setIngredientType(d.ingredientType ?? '')
+        setDefaultStore(d.defaultStore ?? '')
+        setGroceryLocation(d.groceryLocation)
+        setPreferredBrand(d.preferredBrand ?? '')
+        setSourcingType(d.sourcingType ?? '')
+        setUsageFrequency(d.usageFrequency ?? '')
+        setNeverPurchase(d.neverPurchase)
+        setInitialNeverPurchase(d.neverPurchase)
+        setStatus('ready')
+      })
+      .catch((err) => {
+        if (cancelled) return
+        if (err instanceof UnauthorizedError) onUnauthorized()
+        else if (err instanceof OfflineError) setStatus('offline')
+        else setStatus('error')
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [ingredientId, onUnauthorized])
+
+  async function save() {
+    const trimmedName = name.trim()
+    if (!trimmedName || busy) return
+    setBusy(true)
+    setSaveError(null)
+
+    const fields: IngredientFields = {
+      ingredientType: ingredientType.trim() || null,
+      defaultStore: defaultStore || null,
+      groceryLocation,
+      aliases,
+      preferredBrand: preferredBrand.trim() || null,
+      sourcingType: sourcingType || null,
+      // Only meaningful once "staple" is chosen — cleared rather than sent
+      // stale if the user typed a cadence in, then switched back to
+      // "only when a recipe needs it".
+      usageFrequency: sourcingType === SOURCING_STAPLE ? usageFrequency || null : null,
+    }
+
+    let ok: boolean
+    if (ingredientId !== undefined) {
+      ok = await submitOp('ingredient.update', {
+        ingredientId,
+        name: trimmedName,
+        ...fields,
+      } satisfies IngredientUpdatePayload)
+      if (ok && neverPurchase !== initialNeverPurchase) {
+        ok = (await submitOp('ingredient.set_never_purchase', { ingredientId, neverPurchase })) && ok
+      }
+    } else {
+      ok = await submitOp('ingredient.create', { name: trimmedName, ...fields } satisfies IngredientCreatePayload)
+    }
+
+    setBusy(false)
+    // Pantry is where the new/changed record actually shows up — both
+    // entry points (the + menu and a Pantry row) land here on success.
+    if (ok) navigate('/pantry')
+    else setSaveError("Couldn't save — check your connection and try again.")
+  }
+
+  if (isEdit && status === 'loading') {
+    return <p className="p-8 text-center text-sm font-semibold text-neutral-600">Loading…</p>
+  }
+  if (isEdit && status === 'offline') {
+    return (
+      <div className="mx-auto w-full max-w-3xl px-4 pt-10 pb-28 text-center sm:px-6">
+        <p className="text-sm font-semibold text-neutral-700">Editing an ingredient needs a connection.</p>
+      </div>
+    )
+  }
+  if (isEdit && status === 'error') {
+    return (
+      <div className="flex flex-col items-center gap-4 p-8 text-center">
+        <p className="text-sm font-semibold text-neutral-700">Couldn't load this ingredient. Check your connection and try again.</p>
+      </div>
+    )
+  }
+
+  return (
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 pt-4 pb-10 sm:px-6 lg:max-w-2xl">
+      <h1 className="text-xl font-medium text-neutral-800">{isEdit ? 'Edit ingredient' : 'Add an ingredient'}</h1>
+
+      {saveError && <p className="rounded-lg border border-neutral-200 bg-neutral-50 p-3 text-sm text-neutral-700">{saveError}</p>}
+
+      <Field label="Name">
+        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Ginger" className={inputClass} />
+      </Field>
+
+      <Field label="Also called">
+        <ChipInput
+          values={aliases}
+          onAdd={(v) => setAliases((prev) => [...prev, v])}
+          onRemove={(v) => setAliases((prev) => prev.filter((a) => a !== v))}
+          placeholder="e.g. scallion"
+        />
+      </Field>
+
+      <Field label="Category" hint="Groups it on the Pantry screen.">
+        <input
+          list="ingredient-category-suggestions"
+          value={ingredientType}
+          onChange={(e) => setIngredientType(e.target.value)}
+          placeholder="e.g. Vegetable"
+          className={inputClass}
+        />
+        <datalist id="ingredient-category-suggestions">
+          {categorySuggestions.map((c) => (
+            <option key={c} value={c} />
+          ))}
+        </datalist>
+      </Field>
+
+      <Field label="Where we buy it">
+        <select value={defaultStore} onChange={(e) => setDefaultStore(e.target.value)} className={inputClass}>
+          <option value="">No usual store</option>
+          {STORE_OPTIONS.map((store) => (
+            <option key={store} value={store}>
+              {store}
+            </option>
+          ))}
+        </select>
+      </Field>
+
+      <Field label="Aisle">
+        <ChipInput
+          values={groceryLocation}
+          onAdd={(v) => setGroceryLocation((prev) => [...prev, v])}
+          onRemove={(v) => setGroceryLocation((prev) => prev.filter((a) => a !== v))}
+          placeholder="e.g. Produce"
+        />
+      </Field>
+
+      <Field label="Preferred brand">
+        <input
+          value={preferredBrand}
+          onChange={(e) => setPreferredBrand(e.target.value)}
+          placeholder="e.g. Lay's — Barbecue"
+          className={inputClass}
+        />
+      </Field>
+
+      <fieldset className="flex flex-col gap-2.5">
+        <legend className="mb-0.5 text-xs font-medium tracking-wide text-neutral-600 uppercase">When it goes on the list</legend>
+        <label className="flex items-start gap-2.5 text-sm text-neutral-700">
+          <input
+            type="radio"
+            name="sourcingType"
+            checked={sourcingType === SOURCING_EXCEPTION}
+            onChange={() => setSourcingType(SOURCING_EXCEPTION)}
+            className="mt-0.5 h-4 w-4"
+          />
+          Only when a recipe needs it
+        </label>
+        <label className="flex items-start gap-2.5 text-sm text-neutral-700">
+          <input
+            type="radio"
+            name="sourcingType"
+            checked={sourcingType === SOURCING_STAPLE}
+            onChange={() => setSourcingType(SOURCING_STAPLE)}
+            className="mt-0.5 h-4 w-4"
+          />
+          Always — it's a staple we restock
+        </label>
+        {sourcingType === SOURCING_STAPLE && (
+          <div className="pl-6.5">
+            <Field label="How often we restock">
+              <select value={usageFrequency} onChange={(e) => setUsageFrequency(e.target.value)} className={inputClass}>
+                <option value="">—</option>
+                {USAGE_FREQUENCIES.map((f) => (
+                  <option key={f} value={f}>
+                    {f}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          </div>
+        )}
+      </fieldset>
+
+      {/* Edit-only: `ingredient.set_never_purchase` needs a real
+          `ingredientId`, which doesn't exist yet on the create path — see
+          the module docblock. Same copy as IngredientDetailModal's
+          EditPanel, deliberately, so the two surfaces agree. */}
+      {isEdit && (
+        <label className="flex items-start gap-2.5">
+          <input type="checkbox" checked={neverPurchase} onChange={(e) => setNeverPurchase(e.target.checked)} className="mt-0.5 h-4 w-4" />
+          <span className="text-sm text-neutral-700">
+            Never buy this
+            <span className="block text-xs text-neutral-600">Drops it from grocery lists and hides it from the Pantry screen.</span>
+          </span>
+        </label>
+      )}
+
+      <div className="flex items-center gap-3">
+        <button
+          type="button"
+          onClick={save}
+          disabled={busy || !name.trim()}
+          className="rounded-lg bg-accent-700 px-4 py-2.5 text-sm font-medium text-white hover:bg-accent-800 disabled:opacity-50"
+        >
+          {busy ? 'Saving…' : isEdit ? 'Save changes' : 'Add ingredient'}
+        </button>
+        <button type="button" onClick={() => navigate('/pantry')} className="py-2.5 text-sm text-neutral-600 hover:underline">
+          Cancel
+        </button>
+      </div>
+    </div>
+  )
+}
