@@ -33,7 +33,36 @@
   "assets": {
     "directory": "../../dist",
     "binding": "ASSETS",
-    "not_found_handling": "single-page-application"
+    "not_found_handling": "single-page-application",
+
+    // Without this, D-29's canonical-origin redirect silently does nothing.
+    // Cloudflare's asset layer answers any request that matches an asset —
+    // including `/manifest.json` and, via `not_found_handling`, the SPA
+    // fallback for every client route — *before* the Worker's fetch handler
+    // is invoked at all. So `canonicalRedirect` only ever ran for `/api/*`
+    // and `/images/*`, which are exactly the paths it deliberately skips.
+    // Caught in post-deploy verification: the manifest and `/recipes` both
+    // returned 200 from the workers.dev host instead of 301.
+    //
+    // Deliberately a rule list rather than `true`. §8.4a makes weak-network
+    // performance the bar for new work, and routing every hashed asset,
+    // font and icon through a Worker hop adds latency to exactly the
+    // requests that should stay on the fastest path. Only documents and the
+    // manifest need the Worker; the negative rules keep everything else on
+    // the asset layer. Over-matching is harmless if a path is missed — the
+    // handler's last line falls through to `env.ASSETS.fetch(request)` —
+    // so this is a performance boundary, not a correctness one.
+    "run_worker_first": [
+      "/*",
+      "!/assets/*",
+      "!/fonts/*",
+      "!/icons/*",
+      "!/favicon.svg",
+      "!/sw.js",
+      "!/sw.mjs",
+      "!/registerSW.js",
+      "!/workbox-*.js"
+    ]
   },
 
   // Nightly backup (§8.5): export D1 to JSON, write to R2. 08:00 UTC ≈
