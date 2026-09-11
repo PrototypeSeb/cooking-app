@@ -261,7 +261,7 @@ export function IngredientEditor({
   }
   if (isEdit && status === 'offline') {
     return (
-      <div className="mx-auto w-full max-w-3xl px-4 pt-10 pb-28 text-center sm:px-6">
+      <div className="mx-auto w-full max-w-3xl px-4 pt-10 pb-28 text-center sm:px-6 lg:pt-8 lg:pb-10">
         <p className="text-sm font-semibold text-neutral-700">Editing an ingredient needs a connection.</p>
       </div>
     )
@@ -275,7 +275,13 @@ export function IngredientEditor({
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 pt-4 pb-10 sm:px-6 lg:max-w-2xl">
+    // `pb-28` reserves room for the fixed TabBar (its own height plus the
+    // safe-area home-indicator strip it pads itself with) — the same
+    // reservation every other mobile screen makes. Without it this form's
+    // Save / Cancel row renders *underneath* the bar and can't be tapped,
+    // which is exactly what shipped. `lg:pb-10` drops it again above
+    // `lg:`, where TabBar is `lg:hidden` and DesktopNav is a side rail.
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 pt-4 pb-28 sm:px-6 lg:max-w-2xl lg:pt-8 lg:pb-10">
       <h1 className="text-xl font-medium text-neutral-800">{isEdit ? 'Edit ingredient' : 'Add an ingredient'}</h1>
 
       {saveError && <p className="rounded-lg border border-neutral-200 bg-neutral-50 p-3 text-sm text-neutral-700">{saveError}</p>}

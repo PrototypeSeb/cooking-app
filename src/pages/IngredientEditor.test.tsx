@@ -56,6 +56,20 @@ describe('IngredientEditor — create mode', () => {
     expect(screen.getByRole('button', { name: 'Add ingredient' })).not.toBeDisabled()
   })
 
+  // Regression: this screen shipped with `pb-10`, so on a phone its Save /
+  // Cancel row rendered underneath the fixed TabBar and could not be
+  // tapped at all. jsdom loads no CSS, so there is no computed padding to
+  // assert on — the class token is the only observable, and a sub-24
+  // one is the bug. Every other mobile screen reserves pb-24/pb-28.
+  it('reserves bottom room for the fixed TabBar so the save row is reachable on a phone', async () => {
+    const { container } = render(<IngredientEditor onUnauthorized={noop} />)
+    await screen.findByRole('heading', { name: 'Add an ingredient' })
+    const page = container.firstElementChild as HTMLElement
+    const mobilePb = page.className.match(/(?:^|\s)pb-(\d+)/)
+    expect(mobilePb).not.toBeNull()
+    expect(Number(mobilePb![1])).toBeGreaterThanOrEqual(24)
+  })
+
   it('submits ingredient.create with the entered fields and navigates to /pantry', async () => {
     const submitOp = vi.spyOn(api, 'submitOp').mockResolvedValue(true)
     const router = await import('../router')
