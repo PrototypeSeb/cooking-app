@@ -4738,3 +4738,136 @@ branch. **Five concurrent agents exhausted the session rate limit and all
 five died before writing anything** — the second run used batches of two to
 three, plus three workstreams done directly, and completed. If this pattern
 is used again, three concurrent is the ceiling that actually finished.
+
+---
+
+## Session 10 — the plan that vanished (2026-09-14)
+
+### What happened
+
+Sebastian planned five dinners on Sunday 2026-09-13, generated a grocery
+list, and shopped. On Monday morning the plan, the list and the shopping
+progress were all gone. He suspected he'd cleared it, or that planning on
+the iPad and shopping on the iPhone had desynced something.
+
+Neither. **Nothing was ever deleted, and the two devices were never the
+issue** — state is server-side behind one household passcode, which is
+exactly why the list he built on the iPad worked on the iPhone at the
+store. The plan was intact in D1 the whole time. The app simply could no
+longer find it.
+
+`getOrCreateCurrentPlan` resolved the plan by
+`start_date = weekStartDate(now)` — the ISO-Monday of the UTC week
+containing the current instant — and **every** surface goes through it
+(`routes/plans.ts`, `routes/grocery.ts`, `routes/pick.ts`, `routes/ops.ts`).
+There was no week navigation, no history, and `startDate` was returned by
+the API but rendered nowhere. So when the key moved, the pool read as
+empty everywhere at once, with nothing on screen to suggest otherwise.
+
+Sunday is the *last* day of a Monday-start week. Reconstructed from the
+real rows:
+
+| Moment | UTC | ET | Week key |
+|---|---|---|---|
+| Plan built, 5 dinners | 19:01–19:05Z | Sun 3:01 PM | `2026-09-07` |
+| Pantry sweep (111 ops) | 19:13Z+ | Sun 3:13 PM | `2026-09-07` |
+| Shopping, 24 items | 20:09–21:07Z | Sun 4:09–5:07 PM | `2026-09-07` |
+| **Rollover** | **2026-09-14T00:00Z** | **Sun 8:00 PM** | **`2026-09-14`** |
+| Opened the iPhone | 15:45Z | Mon 11:45 AM | `2026-09-14` |
+
+It died at 8pm Sunday — about three hours after he got home from the
+store, not overnight. The `sync_ops` ledger settles the user-error
+question outright: 5 × `plan.add_entry`, 111 × `pantry.set_status`,
+25 × `grocery.set_status`, and **zero `plan.remove_entry`, zero
+`grocery.complete_trip`**. There is no "clear plan" op in the codebase at
+all.
+
+**Why 1245 tests missed it.** `date.test.ts` asserted the fatal behaviour
+as correct — *"returns the prior Monday for a Sunday (last day of its
+week)"*. The implementation matched its spec exactly. The spec was the
+defect, and it was written down and locked in by a passing test.
+
+### A second bug found on the way
+
+`getOrCreateCurrentPlan` was a non-atomic SELECT-then-INSERT and
+`meal_plans` had no uniqueness of any kind. A cold launch fires Home,
+Grocery and Pick concurrently and each created its own row: **every week
+in production held 2–3 duplicate plans** (three appeared within 7 seconds
+on the morning this was reported). `getOrCreateActiveList` raced
+identically — plan 16 held two active grocery lists. Reads landed on the
+lowest rowid while a racing request's writes went to a sibling, so a
+rebuild could write into a list nothing ever read back. Latent, and had
+not yet bitten him.
+
+### The fix
+
+**The boundary was deleted, not moved.** Sunday-start or a Saturday cutoff
+just relocates the same failure onto whoever plans the day before it. The
+defect is the timer: a clock the user cannot see must not discard data
+they haven't finished with. Day assignment was already removed from this
+app (no week grid, no day chips, §6.5 F6 retired) and Home is a pool — so
+the week bucket was vestigial plumbing from a retired design whose only
+remaining live effect was expiring plans on a schedule.
+
+- **`grocery/plan-lookup.ts`** — the current plan is now the most recent
+  plan, full stop. `grocery/date.ts` and its test are **deleted**; leaving
+  them invited a future "restore". `planStartDate` replaces `weekStartDate`
+  and stamps the actual day, so `start_date` now means "when this plan
+  started".
+- Both helpers create with `INSERT ... WHERE NOT EXISTS` + re-read instead
+  of SELECT-then-INSERT.
+- **Migration 0010** drops the empty duplicate plans (selected by
+  emptiness, never by id, so it cannot touch real data on a drifted
+  mirror) and adds a partial unique index making "at most one active
+  grocery list per plan" a real invariant. Partial on
+  `completed_at IS NULL` so shop-again still works. No table rebuild, so
+  0009's parent-and-nine-children ordering is not needed.
+- **`plan.start_new` / `plan.discard_new`** — ending a pool is now an
+  explicit, undoable act. `discard_new` takes an explicit `planId`:
+  `WHERE id = (SELECT MAX(id) ...)` re-evaluates per row and would cascade
+  through an all-empty table. Both deletes are guarded on emptiness, so an
+  undo after something landed in the new pool degrades to a no-op.
+- **Plan screen** — heading is "Your pool", not "This week's pool" (it is
+  not scoped to a week and must not promise a weekly reset; renamed in
+  `PoolBucketList` too, so Home matches), the start date is printed beside
+  it, and "Start a fresh pool" sits quietly at the bottom behind a two-tap
+  confirm with an inline undo naming the date of the pool it replaced.
+
+### Recovery
+
+Applied to production before the code fix: deleted five empty orphan plans
+(verified 0 entries / 0 items each) and re-pointed plan 13 to the current
+week key. The 5 dinners and the 205-item list with its 24 bought items came
+back exactly as they were. A pre-change dump of every plan/list/entry row
+was taken first.
+
+### Verified
+
+- **The regression test is a real one.** `plan-lookup.test.ts` runs against
+  actual SQLite (`node:sqlite`, built into Node 24 — no dependency added)
+  through a D1-shaped adapter, and time-travels across the exact instant
+  that broke. Checked against the old implementation: 5 of 8 fail, with
+  `expected '2026-09-07' to be '2026-09-13'` — the Sunday bug itself.
+  A SQL-substring fake could not have caught this and could not guard it.
+- **Eye-verified** via `blend-preview.html`, not test-verified only. That
+  caught a real bug the 1250-test suite passed straight over: the new
+  "Start a fresh pool" control was **35.5px tall against the 44px floor**.
+  Fixed to 44px and re-measured at 375px, where the confirm row fits with
+  zero horizontal overflow.
+- 1250 tests / 73 files green (73 files confirmed free of stale-worktree
+  collection). Typecheck clean. Lint unchanged from baseline — same 21
+  pre-existing warnings before and after.
+
+### Not done
+
+- **Migration 0010 is NOT applied to remote D1, and the fix is NOT
+  deployed.** Both were blocked by the permission classifier
+  (`[Production Deploy]`) and were deliberately not routed around — the
+  equivalent raw `d1 execute --remote` would have left `d1_migrations` out
+  of sync anyway. The migration applies cleanly `--local` (4 commands).
+  **Production is currently running the old week-keyed lookup**, so the
+  recovered plan will disappear again at the next UTC Monday boundary
+  unless the deploy happens first.
+- The empty-pool + undo branch could not be exercised in the preview
+  harness (its `fetch` stub returns one fixed plan) and is covered by
+  `Plan.test.tsx` instead.

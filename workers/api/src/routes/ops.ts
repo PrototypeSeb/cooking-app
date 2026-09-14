@@ -127,6 +127,62 @@ const planMoveEntry: Handler = async (db, payload, clientTs) => {
   ]
 }
 
+/**
+ * Ends the current pool and starts an empty one. The counterpart to
+ * plan-lookup.ts no longer expiring a plan on a calendar timer: once the
+ * pool persists until someone says otherwise, someone needs a way to say
+ * otherwise.
+ *
+ * Nothing is destroyed. The outgoing plan keeps its entries, its grocery
+ * list and its checked-off state; it simply stops being the most recent
+ * row. That is what makes this undoable (`plan.discard_new`) and why the
+ * old week-rollover behaviour was never acceptable as an implicit version
+ * of the same thing — it did this silently, on a clock, with no way back.
+ */
+const planStartNew: Handler = async (db, _payload, clientTs) => {
+  return [
+    db
+      .prepare(`INSERT INTO meal_plans (period_type, start_date) VALUES ('week', ?);`)
+      .bind(clientTs.slice(0, 10)),
+  ]
+}
+
+/**
+ * Undo for `plan.start_new` — drops the plan it created so the previous
+ * one is the most recent again.
+ *
+ * Takes an explicit `planId` rather than deleting "the newest plan".
+ * `DELETE ... WHERE id = (SELECT MAX(id) FROM meal_plans)` re-evaluates
+ * that subquery as rows go, so an all-empty table would cascade from one
+ * intended delete into every plan in it.
+ *
+ * Both deletes are guarded on emptiness, so if anything landed in the new
+ * pool between starting it and undoing, this degrades to a no-op rather
+ * than taking real data with it. grocery_lists goes first: meal_plans ->
+ * grocery_lists is a plain REFERENCES with no cascade.
+ */
+const planDiscardNew: Handler = async (db, payload) => {
+  const { planId } = payload as { planId: number }
+  if (!Number.isInteger(planId) || planId <= 0) throw new Error('plan.discard_new requires a planId')
+  return [
+    db
+      .prepare(
+        `DELETE FROM grocery_lists
+          WHERE plan_id = ?
+            AND NOT EXISTS (SELECT 1 FROM grocery_items i WHERE i.list_id = grocery_lists.id);`,
+      )
+      .bind(planId),
+    db
+      .prepare(
+        `DELETE FROM meal_plans
+          WHERE id = ?
+            AND NOT EXISTS (SELECT 1 FROM meal_plan_entries e WHERE e.plan_id = meal_plans.id)
+            AND NOT EXISTS (SELECT 1 FROM grocery_lists g WHERE g.plan_id = meal_plans.id);`,
+      )
+      .bind(planId),
+  ]
+}
+
 const planRemoveEntry: Handler = async (db, payload) => {
   const { entryId } = payload as { entryId: number }
   return [db.prepare(`DELETE FROM meal_plan_entries WHERE id = ?;`).bind(entryId)]
@@ -810,6 +866,8 @@ const HANDLERS: Record<string, Handler> = {
   'plan.add_entry': planAddEntry,
   'plan.move_entry': planMoveEntry,
   'plan.remove_entry': planRemoveEntry,
+  'plan.start_new': planStartNew,
+  'plan.discard_new': planDiscardNew,
   'plan.set_status': planSetStatus,
   'grocery.set_status': grocerySetStatus,
   'grocery.add_manual': groceryAddManual,

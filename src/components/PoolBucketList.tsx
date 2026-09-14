@@ -6,7 +6,7 @@ import { IconArrowRight } from './BlendIcons'
 import { RecipeBlob } from './RecipePlaceholderArt'
 
 /**
- * "This week's pool" bucket list — extracted from Home.tsx (Blend draft 3)
+ * "Your pool" bucket list — extracted from Home.tsx (Blend draft 3)
  * with session 9's Pick reorg, so Pick's new "Current plan" section can
  * show the exact same live view of the plan without duplicating the bucket
  * switch, the row shape, or the cap. See Home.tsx's own header for the two
@@ -75,7 +75,7 @@ function PoolRow({ entry }: { entry: PlanEntry }) {
  */
 export function PoolBucketList({
   entries,
-  heading = "This week's pool",
+  heading = 'Your pool',
   limit = HOME_POOL_LIMIT,
 }: {
   entries: PlanEntry[]

@@ -643,6 +643,8 @@ export type OpType =
   | 'plan.move_entry'
   | 'plan.remove_entry'
   | 'plan.set_status'
+  | 'plan.start_new'
+  | 'plan.discard_new'
   | 'grocery.set_status'
   | 'grocery.add_manual'
   | 'grocery.set_amount'

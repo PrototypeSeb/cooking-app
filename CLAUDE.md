@@ -4,7 +4,48 @@ Mobile-first PWA replacing a Notion meal-planning system for a two-person
 household. Full spec: `docs/PRD.md` — read the relevant section before
 building a feature. Do not re-derive decisions already logged there (§13).
 
-## Current state (2026-09-10, Session 9 — deployed, version `cd811778`)
+## Current state (2026-09-14, Session 10 — NOT deployed)
+
+Read the newest docs/PROGRESS.md entry ("Session 10 — the plan that
+vanished"). A Sunday meal plan, its 205-item grocery list and 24
+checked-off items all went blank at 8pm that evening. Nothing was deleted
+and the iPad/iPhone split was irrelevant — the plan was keyed to the ISO
+week containing the moment it was made, and Sunday is the *last* day of a
+Monday-start week, so the key moved at the next UTC midnight and no UI
+could reach the old one.
+
+- **THE PLAN IS NO LONGER SCOPED TO A WEEK, AND THE BOUNDARY WAS DELETED
+  RATHER THAN MOVED.** `getOrCreateCurrentPlan` returns the most recent
+  plan. Do not "fix" the Sunday case by shifting the week start — any
+  boundary relocates the same data loss onto whoever plans the day before
+  it. `grocery/date.ts`'s `weekStartDate` is **deleted on purpose**, along
+  with its test, which had asserted the fatal Sunday behaviour as correct
+  and is why 1245 passing tests never saw this. A pool ends when someone
+  taps "Start a fresh pool" (`plan.start_new`, undoable via
+  `plan.discard_new`), never on a clock.
+- **`plan.discard_new` takes an explicit `planId` and that is load-
+  bearing.** `DELETE ... WHERE id = (SELECT MAX(id) FROM meal_plans)`
+  re-evaluates the subquery per row and would walk an all-empty table.
+- **Find-or-create is atomic now** (`INSERT ... WHERE NOT EXISTS` +
+  re-read). The old SELECT-then-INSERT raced on every cold launch — Home,
+  Grocery and Pick fire together — and left 2–3 duplicate `meal_plans`
+  rows for every week in production. Migration 0010 cleans those up and
+  makes "at most one active grocery list per plan" a partial unique index.
+  Under "most recent plan wins" an empty duplicate created after the real
+  plan would outrank it, so this is now a correctness requirement, not
+  tidiness.
+- **"This week's pool" is now "Your pool"** in `PoolBucketList` (Home) and
+  `Plan.tsx`. The old copy promised a weekly reset that no longer happens.
+- **NOT DEPLOYED, AND MIGRATION 0010 IS NOT ON REMOTE D1** — both blocked
+  by the permission classifier as a production deploy. The 2026-09-14
+  recovery (five empty orphan plans deleted, plan 13 re-pointed to the
+  current week key) IS applied to production, so the plan is visible
+  again — **but production still runs the old week-keyed lookup, so it
+  will vanish again at the next UTC Monday boundary until the deploy
+  happens.** `npm run deploy` + `wrangler d1 migrations apply
+  cooking-app-db --remote`.
+
+## Earlier state (2026-09-10, Session 9 — deployed, version `cd811778`)
 
 Read the newest docs/PROGRESS.md entry ("Session 9 — three weeks of daily
 use, ten workstreams"), including its "Ship" and "Second pass" sections.

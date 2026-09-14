@@ -99,11 +99,14 @@ function toDateString(d: Date): string {
 
 /**
  * The current Monday–Sunday, as 'YYYY-MM-DD' strings, for the §6.7 day
- * picker. Local-calendar based (not UTC, unlike the server's
- * weekStartDate) — these are days a household experiences in its own
- * timezone, not instants that need to agree with the server's boundary
- * calculation; assignedDate is stored and rendered as an opaque date
- * string either way.
+ * picker. Local-calendar based — these are days a household experiences
+ * in its own timezone; assignedDate is stored and rendered as an opaque
+ * date string either way.
+ *
+ * Vestigial: day assignment was removed from the app (PRD §6.5 F6 retired)
+ * and nothing calls this. The server no longer has a week boundary at all —
+ * see grocery/plan-lookup.ts for why that calculation was deleted rather
+ * than moved.
  */
 export function currentWeekDates(now: Date = new Date()): string[] {
   const day = now.getDay() // 0 = Sunday .. 6 = Saturday

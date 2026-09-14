@@ -111,7 +111,7 @@ describe('PoolBucketList — bucketing', () => {
   it('defaults to "This week\'s pool" when no heading is given', () => {
     render(<PoolBucketList entries={[]} />)
 
-    expect(screen.getByRole('heading', { name: "This week's pool" })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Your pool' })).toBeInTheDocument()
   })
 })
 

@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Plan } from './Plan'
 import * as api from '../lib/api'
+import { shortDateLabel } from '../lib/format'
 import type { Plan as PlanType, PlanEntry } from '../lib/api'
 
 /**
@@ -92,7 +93,7 @@ describe('Plan — the pool, grouped by meal type', () => {
     expect(await screen.findByText(/Couldn't load your pool/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Reload' }))
 
-    await waitFor(() => expect(screen.getByRole('heading', { name: "This week's pool" })).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Your pool' })).toBeInTheDocument())
     expect(screen.queryByText(/Couldn't load your pool/)).not.toBeInTheDocument()
     expect(fetchPlan).toHaveBeenCalledTimes(2)
   })
@@ -170,3 +171,99 @@ describe('Plan — the cooked toggle', () => {
   })
 })
 
+
+/**
+ * Session 10 — the pool no longer expires on a UTC week boundary (see
+ * grocery/plan-lookup.ts for the incident). These cover the two things
+ * that change on this screen as a result: the pool says which pool it is,
+ * and ending one is a deliberate, reversible act rather than a clock tick.
+ *
+ * The undo branch is here rather than in the blend-preview harness because
+ * that harness's `fetch` stub returns one fixed plan, so it can render the
+ * confirm and the submit but never the empty pool that follows.
+ */
+describe('Plan — starting a fresh pool', () => {
+  it('shows which pool you are looking at', async () => {
+    vi.spyOn(api, 'fetchPlan').mockResolvedValue(makePlan([entry({ recipeTitle: 'Pool Dinner' })]))
+
+    render(<Plan onUnauthorized={vi.fn()} />)
+
+    // Built from the same helper the screen uses: shortDateLabel goes
+    // through toLocaleDateString, so "Aug 17" vs "17 Aug" depends on where
+    // the suite runs, and a hardcoded string would pass only here.
+    expect(await screen.findByText(`Started ${shortDateLabel('2026-08-17')}`)).toBeInTheDocument()
+  })
+
+  it('asks before ending a pool, and does nothing if you back out', async () => {
+    vi.spyOn(api, 'fetchPlan').mockResolvedValue(makePlan([entry({ recipeTitle: 'Pool Dinner' })]))
+    const submitOp = vi.spyOn(api, 'submitOp').mockResolvedValue(true)
+
+    render(<Plan onUnauthorized={vi.fn()} />)
+    expect(await screen.findByText('Pool Dinner')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start a fresh pool' }))
+    expect(screen.getByText('Start a fresh pool?')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+
+    expect(submitOp).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Start a fresh pool' })).toBeInTheDocument()
+  })
+
+  it('starts a fresh pool on confirm', async () => {
+    vi.spyOn(api, 'fetchPlan').mockResolvedValue(makePlan([entry({ recipeTitle: 'Pool Dinner' })]))
+    const submitOp = vi.spyOn(api, 'submitOp').mockResolvedValue(true)
+
+    render(<Plan onUnauthorized={vi.fn()} />)
+    expect(await screen.findByText('Pool Dinner')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start a fresh pool' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Start fresh' }))
+
+    await waitFor(() => expect(submitOp).toHaveBeenCalledWith('plan.start_new', {}))
+  })
+
+  it('offers a way back to the pool it replaced, naming the date', async () => {
+    const fetchPlan = vi
+      .spyOn(api, 'fetchPlan')
+      .mockResolvedValueOnce(makePlan([entry({ recipeTitle: 'Pool Dinner' })]))
+      // What the server returns once `plan.start_new` has been applied.
+      .mockResolvedValue({ planId: 2, startDate: '2026-09-14', entries: [], freezer: [] })
+    const submitOp = vi.spyOn(api, 'submitOp').mockResolvedValue(true)
+
+    render(<Plan onUnauthorized={vi.fn()} />)
+    expect(await screen.findByText('Pool Dinner')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start a fresh pool' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Start fresh' }))
+
+    // The empty pool names the one it replaced rather than reading as loss.
+    const undo = await screen.findByRole('button', { name: `Undo — back to the pool from ${shortDateLabel('2026-08-17')}` })
+
+    fireEvent.click(undo)
+
+    await waitFor(() => expect(submitOp).toHaveBeenCalledWith('plan.discard_new', { planId: 2 }))
+    expect(fetchPlan).toHaveBeenCalled()
+  })
+
+  it('keeps the undo available when the discard fails', async () => {
+    vi.spyOn(api, 'fetchPlan')
+      .mockResolvedValueOnce(makePlan([entry({ recipeTitle: 'Pool Dinner' })]))
+      .mockResolvedValue({ planId: 2, startDate: '2026-09-14', entries: [], freezer: [] })
+    const submitOp = vi.spyOn(api, 'submitOp').mockResolvedValueOnce(true).mockResolvedValue(false)
+
+    render(<Plan onUnauthorized={vi.fn()} />)
+    expect(await screen.findByText('Pool Dinner')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start a fresh pool' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Start fresh' }))
+
+    const undoName = `Undo — back to the pool from ${shortDateLabel('2026-08-17')}`
+    fireEvent.click(await screen.findByRole('button', { name: undoName }))
+
+    await waitFor(() => expect(submitOp).toHaveBeenCalledWith('plan.discard_new', { planId: 2 }))
+    // Still offered: a failed undo that removes its own affordance strands
+    // the pool it was meant to bring back.
+    expect(await screen.findByRole('button', { name: undoName })).toBeInTheDocument()
+  })
+})

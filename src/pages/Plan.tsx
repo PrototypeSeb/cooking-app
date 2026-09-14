@@ -9,6 +9,8 @@ import {
   type Slot,
 } from '../lib/api'
 import { SLOT_ORDER, SLOT_SECTION_LABELS } from '../lib/slots'
+import { shortDateLabel } from '../lib/format'
+import { isOnline, subscribeOnline } from '../lib/offline/network-status'
 import { getCachedPlan, subscribeCacheChanged } from '../lib/offline/cache'
 import { navigate } from '../router'
 import { IconPlus, IconRefresh } from '../components/BlendIcons'
@@ -35,6 +37,16 @@ import { Toast, useToast } from '../components/Toast'
  * package.json rather than removed as a side effect of a design change,
  * since removing a dependency is the user's call to make.
  *
+ * THE POOL NO LONGER EXPIRES (2026-09-14). It used to be resolved by the
+ * ISO-Monday of the current UTC week, so it silently emptied itself at a
+ * week boundary nobody could see — see grocery/plan-lookup.ts for the
+ * incident and why the boundary was deleted rather than moved. Two visible
+ * consequences here: the heading is 'Your pool' rather than "This week's
+ * pool" (it is not scoped to a week and must not promise a weekly reset),
+ * and the start date is printed beside it so the pool you are looking at is
+ * always identifiable. Ending a pool is now an explicit action at the
+ * bottom of this screen, undoable for the rest of the visit.
+ *
  * The two footer actions come straight from the canvas and are the two
  * things you actually do after reviewing a pool: get more meals into it,
  * or push it through to a shopping list. "Rebuild list" is the same
@@ -55,6 +67,18 @@ export function Plan({ onUnauthorized }: { onUnauthorized: () => void }) {
   // rest of this visit, matching Grocery's no-expiry convention, but
   // doesn't try to survive a full reload.
   const [removedUndo, setRemovedUndo] = useState<RemovedPlanEntry[]>([])
+  // Two-tap confirm for "start fresh" rather than a modal — the action is
+  // rare and consequential but not destructive (nothing is deleted), so an
+  // inline second tap is proportionate.
+  const [confirmingFresh, setConfirmingFresh] = useState(false)
+  // The plan `plan.start_new` just created, and the date of the one it
+  // replaced. Held for the rest of this visit so the now-empty pool can
+  // offer a way back, the same no-expiry convention as removedUndo.
+  const [discardable, setDiscardable] = useState<{ planId: number; previousStartDate: string } | null>(null)
+  // Subscribed rather than read at render: a bare `isOnline()` call would
+  // leave the control stuck disabled after the connection came back, until
+  // some unrelated state change happened to re-render this screen.
+  const [online, setOnline] = useState(isOnline)
   const { message, flash } = useToast()
 
   const load = useCallback(() => {
@@ -81,6 +105,8 @@ export function Plan({ onUnauthorized }: { onUnauthorized: () => void }) {
     })
   }, [load])
 
+  useEffect(() => subscribeOnline(setOnline), [])
+
   function handleRemoved(removed: RemovedPlanEntry) {
     setRemovedUndo((prev) => [...prev, removed])
     flash(`Took ${removed.title} out of the pool`)
@@ -90,6 +116,45 @@ export function Plan({ onUnauthorized }: { onUnauthorized: () => void }) {
     setRemovedUndo((prev) => prev.filter((r) => r !== removed))
     const ok = await submitOp('plan.add_entry', { recipeId: removed.recipeId, slot: removed.slot, assignedDate: removed.assignedDate })
     if (ok) load()
+  }
+
+  async function handleStartFresh() {
+    if (!plan) return
+    setConfirmingFresh(false)
+    const previousStartDate = plan.startDate
+    const ok = await submitOp('plan.start_new', {})
+    if (!ok) {
+      flash("Couldn't start a fresh pool — try again")
+      return
+    }
+    // Read back rather than trusting a local guess: the undo needs the id
+    // the server actually assigned, and `plan.start_new` is deliberately
+    // not applied optimistically (offline/optimistic.ts falls through to
+    // the unchanged plan for unknown op types).
+    try {
+      const fresh = await fetchPlan()
+      setPlan(fresh)
+      setDiscardable({ planId: fresh.planId, previousStartDate })
+      setRemovedUndo([])
+      flash('Started a fresh pool')
+    } catch (err) {
+      if (err instanceof UnauthorizedError) onUnauthorized()
+      else load()
+    }
+  }
+
+  async function handleUndoFresh() {
+    if (!discardable) return
+    const target = discardable
+    setDiscardable(null)
+    const ok = await submitOp('plan.discard_new', { planId: target.planId })
+    if (ok) {
+      load()
+      flash('Back to your previous pool')
+    } else {
+      setDiscardable(target)
+      flash("Couldn't undo — try again")
+    }
   }
 
   async function handleRebuild() {
@@ -152,7 +217,16 @@ export function Plan({ onUnauthorized }: { onUnauthorized: () => void }) {
 
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-3.5 px-3.5 pt-1.5 pb-28 sm:px-6 lg:max-w-4xl lg:pt-8 lg:pb-10">
-      <h1 className="text-[27px] leading-[1.05]">This week's pool</h1>
+      {/* The start date is shown, not hidden, and that is the point. The
+          pool used to be silently replaced whenever the UTC week rolled
+          over, which read as data loss because nothing on screen ever said
+          which pool you were looking at (see grocery/plan-lookup.ts). It no
+          longer rolls over on its own — but if it ever does change, it
+          should be legible here rather than inferred from an empty list. */}
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+        <h1 className="text-[27px] leading-[1.05]">Your pool</h1>
+        <p className="text-xs font-bold text-neutral-600">Started {shortDateLabel(plan.startDate)}</p>
+      </div>
 
       {/* The two actions sit ABOVE the sections rather than below them.
           This screen is arrived at with one of two intentions — "add more"
@@ -205,9 +279,59 @@ export function Plan({ onUnauthorized }: { onUnauthorized: () => void }) {
       })}
 
       {total === 0 && removedUndo.length === 0 && (
-        <p className="rounded-[30px] bg-neutral-0 p-6 text-center text-[13px] font-semibold text-neutral-700 shadow-sm shadow-neutral-900/8">
-          Nothing in the pool yet. "Add more" above walks you through a week's worth.
-        </p>
+        <div className="flex flex-col items-center gap-3 rounded-[30px] bg-neutral-0 p-6 text-center shadow-sm shadow-neutral-900/8">
+          <p className="text-[13px] font-semibold text-neutral-700">
+            Nothing in the pool yet. "Add more" above walks you through a week's worth.
+          </p>
+          {discardable && (
+            <button
+              type="button"
+              onClick={handleUndoFresh}
+              className={`inline-flex min-h-11 items-center justify-center rounded-full bg-neutral-200 px-5 text-[13px] font-bold text-neutral-800 hover:bg-neutral-300 ${FOCUS_RING}`}
+            >
+              Undo — back to the pool from {shortDateLabel(discardable.previousStartDate)}
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Quiet, and at the bottom: the counterpart to a pool that no longer
+          expires by itself. Rare enough that it must not compete with "Add
+          more" and "Rebuild list" at the top, deliberate enough that it
+          needs to exist at all. Hidden while the pool is already empty and
+          un-started — there is nothing to end. */}
+      {(total > 0 || discardable === null) && (
+        <div className="flex justify-center pt-1">
+          {confirmingFresh ? (
+            <div className="flex items-center gap-2">
+              <span className="text-[13px] font-semibold text-neutral-700">Start a fresh pool?</span>
+              <button
+                type="button"
+                onClick={handleStartFresh}
+                className={`inline-flex min-h-11 items-center justify-center rounded-full bg-accent-700 px-4 text-[13px] font-bold text-white hover:bg-accent-800 ${FOCUS_RING}`}
+              >
+                Start fresh
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmingFresh(false)}
+                className={`inline-flex min-h-11 items-center justify-center rounded-full bg-neutral-200 px-4 text-[13px] font-bold text-neutral-800 hover:bg-neutral-300 ${FOCUS_RING}`}
+              >
+                Cancel
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setConfirmingFresh(true)}
+              disabled={!online}
+              title={online ? undefined : 'Needs a connection'}
+              className={`inline-flex min-h-11 items-center justify-center rounded-full px-4 text-[13px] font-bold text-neutral-700 underline underline-offset-4 hover:text-neutral-900 disabled:no-underline disabled:opacity-40 ${FOCUS_RING}`}
+            >
+              Start a fresh pool
+            </button>
+          )}
+        </div>
       )}
 
       <Toast message={message} />

@@ -194,7 +194,7 @@ function WhyPanel({ item, onShowIngredient }: { item: GroceryItem; onShowIngredi
       </span>
       {item.source === 'staple' && (
         <span className="text-[12.5px] leading-[1.45] font-semibold text-neutral-700">
-          A staple you're usually stocked on — not tied to anything in this week's pool.
+          A staple you're usually stocked on — not tied to anything in your pool.
         </span>
       )}
       {item.source === 'manual' && <span className="text-[12.5px] leading-[1.45] font-semibold text-neutral-700">Added by hand.</span>}

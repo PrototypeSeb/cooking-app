@@ -6,6 +6,8 @@ const OP_LABELS: Record<string, string> = {
   'plan.move_entry': 'Move meal',
   'plan.remove_entry': 'Remove meal',
   'plan.set_status': 'Mark cooked/skipped',
+  'plan.start_new': 'Start a fresh pool',
+  'plan.discard_new': 'Undo starting a fresh pool',
   'grocery.set_status': 'Grocery item update',
   'grocery.add_manual': 'Add grocery item',
   'grocery.set_amount': 'Edit amount',

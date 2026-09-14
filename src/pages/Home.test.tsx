@@ -55,7 +55,7 @@ describe('Home — the pool section', () => {
   it('renders the fetched plan entries under "This week\'s pool"', async () => {
     mount([entry({ id: 1, recipeTitle: 'A Dinner', slot: 'dinner' })])
 
-    expect(await screen.findByRole('heading', { name: "This week's pool" })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Your pool' })).toBeInTheDocument()
     expect(screen.getByText('A Dinner')).toBeInTheDocument()
   })
 })
@@ -71,7 +71,7 @@ describe('Home — what the redesign removed', () => {
   it('has no "Pick this week\'s meals" button — that moved to the + menu', async () => {
     mount([entry()])
 
-    await screen.findByRole('heading', { name: "This week's pool" })
+    await screen.findByRole('heading', { name: 'Your pool' })
     expect(screen.queryByRole('button', { name: /Pick this week/ })).not.toBeInTheDocument()
   })
 })

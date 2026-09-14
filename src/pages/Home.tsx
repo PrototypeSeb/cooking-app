@@ -14,7 +14,7 @@ import { Toast, useToast } from '../components/Toast'
 /**
  * §6.1 Home, rebuilt for Blend draft 3.
  *
- * Three sections, in this order: this week's pool, the grocery list, then
+ * Three sections, in this order: the meal pool, the grocery list, then
  * fridge & freezer. That order is the redesign's argument in one screen —
  * what the household is eating this week is the reason the app exists.
  *
@@ -38,7 +38,7 @@ import { Toast, useToast } from '../components/Toast'
  * moved out to `components/PoolBucketList.tsx` so Pick's new "Current
  * plan" section could show the exact same live view without a second copy
  * to drift from this one. Home just supplies the entries and, implicitly
- * via that component's default, the "This week's pool" heading.
+ * via that component's default, the "Your pool" heading.
  *
  * WHAT LEFT, and why none of it is an oversight:
  *  - The "Tonight" callout. Day assignment is gone from the app entirely.
