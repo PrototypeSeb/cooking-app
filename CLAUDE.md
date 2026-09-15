@@ -4,7 +4,94 @@ Mobile-first PWA replacing a Notion meal-planning system for a two-person
 household. Full spec: `docs/PRD.md` — read the relevant section before
 building a feature. Do not re-derive decisions already logged there (§13).
 
-## Current state (2026-09-14, Session 10 — NOT deployed)
+## Current state (2026-09-15, Session 11)
+
+Read the newest docs/PROGRESS.md entry ("Session 11 — the pantry was eating
+the grocery list, plus a cleanup hub"). Three things shipped together: the
+real cause of "items missing from my list", a hand-built meal-plan rework,
+and a fill-in-what's-missing hub in Settings. **Session 10's fix went out
+with it** — see the Ship note at the bottom of this section.
+
+- **§6.5 STEP 3 PARTITIONS, IT DOES NOT DELETE (D-35).** An ingredient the
+  pantry says is `in_stock` used to be filtered out inside
+  `buildMealDrivenLines` and never reached `grocery_items` at all. That is
+  why four ingredients of a planned shawarma component went missing with no
+  trace. **165 ingredients carry an `in_stock` flag inherited unaudited
+  from the Notion import**, so the subtraction is wrong often and was
+  invisible always. Covered lines now land on the list flagged
+  `pantry_covered` (migration 0011) in Grocery's collapsed "Already in your
+  pantry" section. `never_purchase` still drops silently, deliberately —
+  that is a standing decision, not an inference; `isPantryExcluded`'s
+  docblock spells out why the two must not be unified.
+- **"Actually, I'm out" fires `pantry.set_status` ALONE** — not QuickAdd's
+  `out`-mode pair. A companion `grocery.add_manual` would duplicate the
+  line the next rebuild computes as needed. `getGroceryList` re-derives the
+  flag against current pantry state on every read (`stillCovered`) instead,
+  and that re-derivation is **one-directional**: a row can stop being
+  covered, but nothing can start covering a row the rebuild computed as
+  needed, or marking something in stock mid-trip would pull it off the list
+  you are holding.
+- **NO OP REGENERATES THE GROCERY LIST**, and that is by design.
+  `rebuildGroceryList` is reachable only from the two Rebuild buttons — a
+  rebuild is slow and deletes every `needed` row. Grocery now names the
+  planned meals the list was never built against (detected by
+  `grocery_item_sources` attribution, never by timestamp —
+  `grocery_items.updated_at` moves on every check-off).
+- **The component walk is a bounded queue with a cycle guard.** It used to
+  read links only where `recipe_id` was a planned meal, so a
+  component-of-a-component was unreachable by construction. Zero rows hit
+  this in production, which is why it looked right for a year.
+- **The planner has three sections: Dinners · Other Meals · Batch prep.**
+  The merge is PRESENTATIONAL ONLY — the request still asks per slot, the
+  response still labels each card with its own slot, and `plan.add_entry`
+  still writes the real slot. A test asserts that; a snack writing the
+  wrong slot would quietly break Home's bucketing.
+- **Pantry snacks are gone from the planner.** They fire
+  `grocery.add_manual`, not `plan.add_entry`, and never belonged in a meal
+  planner. The one-off grocery search at the bottom of the board
+  (`QuickAddSearch`, shared with the QuickAdd sheet) is where they went.
+- **Batch prep lists what the pool already requires**, from `/api/plan`,
+  under the same D4 conditions the grocery generator uses so the two can
+  never disagree. An already-planned component **stays on the list marked
+  planned** — that state is the answer to "do I need to prep anything
+  else?", so filtering it out would remove the point.
+- **"New meal plan" opens `NewPlanPrompt` before `/pick`.** It used to add
+  to whatever pool was there, which was fine only while the pool reset
+  weekly. Skipped entirely when the pool is empty; the rebuild is a
+  checkbox because it is the one half that cannot be undone.
+- **The duplicate-ingredient classifier is tuned for PRECISION and
+  currently returns zero pairs on production data. That is correct, not
+  broken.** An earlier three-tier version returned 160 pairs against the
+  real 486-row table and almost none were duplicates ("Avocado"/"Avocado
+  Oil", "Bacon"/"Turkey Bacon", "Milk"/"Almond Milk"). Adding a word to an
+  ingredient name usually makes it a different ingredient, and the action
+  on offer is a hard delete with no undo (D-27). Stripping parentheticals
+  looked like the fix and was worse — it collapsed Tomato (Big)/(Cherry)/
+  (Roma) into one. **Re-measure against the real table before loosening any
+  threshold**, and read the note in `routes/duplicates.ts` first.
+- **The staples pass and the pantry-covered section are a matched pair.**
+  Marking a staple in stock also hides it from meal-driven lists — the
+  exact mechanism that hid the shawarma spices. The pass is only safe
+  because covered lines are now visible. Do not weaken one without
+  reconsidering the other. (Offered the `sourcing_type → By Exception`
+  alternative, Sebastian chose the smaller one-tap pass; that remains
+  available as a second action per row.)
+- **`/gaps` decides which checks count in the UI, not on the server.** All
+  seven are computed for every recipe. Components are exempt from photo /
+  cuisine / source / meal-type but **never** from no-ingredients — that one
+  is a real fault, since the generator walks such a component and
+  contributes nothing silently.
+- **`workers/api/` is NOT typechecked by `npm run build`.** `tsc -b` covers
+  only the three client tsconfigs. Its own tsconfig has ~40 pre-existing
+  type errors in test files plus one in `ops.ts:815`. Run `npx tsc --noEmit
+  -p workers/api/tsconfig.json` by hand when touching Worker code.
+- **`docs/PRD.md` was amended this session** and is accurate again — §6.1,
+  §6.7, §5.2, §6.9, §6.11b, §8.1, §8.4, §10, and §13 (D-5/D-16/D-17/D-25
+  marked superseded; **D-33**, **D-34**, **D-35** added). The mis-citation
+  "PRD §6.5 F6" for day assignment was wrong in all six places it appeared,
+  source files included; it is §6.7 F7.
+
+## Earlier state (2026-09-14, Session 10 — deployed with Session 11)
 
 Read the newest docs/PROGRESS.md entry ("Session 10 — the plan that
 vanished"). A Sunday meal plan, its 205-item grocery list and 24
