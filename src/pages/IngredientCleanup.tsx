@@ -1,12 +1,18 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
   fetchCleanupQueue,
+  fetchDuplicateIngredients,
+  fetchPantry,
   OfflineError,
   searchIngredients,
   submitOp,
   UnauthorizedError,
   type CleanupGroup,
   type CleanupQueue,
+  type DuplicateIngredientView,
+  type DuplicateKind,
+  type DuplicatePair,
+  type DuplicateQueue,
   type IngredientSearchResult,
 } from '../lib/api'
 import { Link } from '../router'
@@ -74,6 +80,12 @@ type ResolvedState =
   | { kind: 'created'; name: string }
   | { kind: 'split'; names: string[] }
 
+/** Stable identity for a pair across renders — the server returns them
+ * ordered, so the id pair is enough and does not need sorting. */
+function pairKey(p: DuplicatePair): string {
+  return `${p.a.ingredientId}-${p.b.ingredientId}`
+}
+
 /** One editable ingredient-to-be. `id` set means "link to this existing
  * row"; `id` null means "create it with these fields". */
 interface DraftIngredient {
@@ -82,12 +94,23 @@ interface DraftIngredient {
   name: string
   defaultStore: string | null
   aisle: string
+  /**
+   * `ingredients.ingredient_type` — the Pantry screen's category, added
+   * 2026-09-14. Without it every ingredient created from this queue
+   * landed with a NULL type, which `routes/pantry.ts` renders under
+   * "Other" forever, and it also made a created row ineligible to ever be
+   * a pantry snack (routes/plans.ts filters on `ingredient_type =
+   * 'Snack'`). A field that is invisible at creation and awkward to fix
+   * afterwards is exactly the kind of gap this whole screen exists to
+   * close.
+   */
+  ingredientType: string
 }
 
 let draftKeySeq = 0
 function draftFrom(name: string, id: number | null = null): DraftIngredient {
   draftKeySeq += 1
-  return { key: `d${draftKeySeq}`, id, name, defaultStore: null, aisle: '' }
+  return { key: `d${draftKeySeq}`, id, name, defaultStore: null, aisle: '', ingredientType: '' }
 }
 
 const FIELD_CLASS =
@@ -157,10 +180,137 @@ function DraftFields({
             aria-label={`Aisle — ${labelSuffix}`}
             className={`${FIELD_CLASS} min-h-11 flex-1`}
           />
+          {/* Free text with suggestions, matching IngredientEditor's own
+              Category field rather than a fixed list: the categories are
+              whatever the imported data already uses, and a closed list
+              would make a genuinely new one impossible to add here. */}
+          <input
+            type="text"
+            list="cleanup-category-suggestions"
+            value={draft.ingredientType}
+            onChange={(e) => onChange({ ...draft, ingredientType: e.target.value })}
+            placeholder="Pantry category (optional)"
+            aria-label={`Pantry category — ${labelSuffix}`}
+            className={`${FIELD_CLASS} min-h-11 flex-1`}
+          />
         </div>
       )}
       {draft.id !== null && <p className="text-xs text-neutral-700">Links to the existing “{draft.name}”.</p>}
     </div>
+  )
+}
+
+/**
+ * Near-duplicate ingredient MASTER rows, and the merge that fixes them.
+ *
+ * DIFFERENT PROBLEM FROM THE QUEUE ABOVE, which links unmatched recipe
+ * TEXT to a record. This compares records to each other. It exists now
+ * because both members of the household can create an ingredient — from
+ * Quick-add, from the recipe editor, and from this screen's own "Create as
+ * new" — so duplicates arrive one at a time, and `ingredient.merge` was
+ * only ever reachable from IngredientDetailModal, mounted from Grocery and
+ * RecipeDetail. Nothing in the app would ever have shown you two similar
+ * rows side by side.
+ *
+ * TWO-STEP CONFIRM, ALWAYS, INCLUDING FOR AN IDENTICAL PAIR. The merge is
+ * a hard DELETE of the source row with no undo (D-27; D-28 covers why its
+ * writes are exempt from last-write-wins). The direction is pre-chosen —
+ * the more-used row survives, since that is the one the recipes point at —
+ * but it is stated in the confirm rather than assumed, and "the other way"
+ * is one tap away.
+ */
+function DuplicatePairCard({
+  pair,
+  merged,
+  busy,
+  onMerge,
+}: {
+  pair: DuplicatePair
+  merged: boolean
+  busy: boolean
+  onMerge: (keep: DuplicateIngredientView, drop: DuplicateIngredientView) => void
+}) {
+  const [confirming, setConfirming] = useState<{ keep: DuplicateIngredientView; drop: DuplicateIngredientView } | null>(null)
+
+  const KIND_LABEL: Record<DuplicateKind, string> = {
+    identical: 'Same name',
+    contained: 'Same thing, one is more specific',
+  }
+
+  if (merged) {
+    return (
+      <li className="rounded-xl border border-neutral-200 bg-neutral-50 p-3">
+        <p className="text-sm font-medium text-neutral-700">Merged into “{pair.a.name}”.</p>
+      </li>
+    )
+  }
+
+  const use = (i: DuplicateIngredientView) => `${i.usageCount} recipe${i.usageCount === 1 ? '' : 's'}`
+
+  return (
+    <li className="flex flex-col gap-2 rounded-xl border border-neutral-200 bg-neutral-0 p-3">
+      <span className="text-[10.5px] font-extrabold tracking-[0.1em] text-neutral-600">{KIND_LABEL[pair.kind].toUpperCase()}</span>
+      <div className="flex flex-col gap-1">
+        {[pair.a, pair.b].map((i) => (
+          <Link
+            key={i.ingredientId}
+            to={`/ingredients/${i.ingredientId}/edit`}
+            className="flex min-h-11 items-center justify-between gap-2 rounded-lg bg-neutral-50 px-3 py-2 hover:bg-neutral-100"
+          >
+            <span className="min-w-0 flex-1 truncate text-sm font-medium text-neutral-800">{i.name}</span>
+            <span className="shrink-0 text-xs font-semibold text-neutral-600">
+              {use(i)}
+              {i.ingredientType ? ` · ${i.ingredientType}` : ''}
+            </span>
+          </Link>
+        ))}
+      </div>
+
+      {confirming === null ? (
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => setConfirming({ keep: pair.a, drop: pair.b })}
+            className="inline-flex min-h-11 items-center rounded-full bg-neutral-200 px-3.5 text-xs font-bold text-neutral-900 hover:bg-neutral-300 disabled:opacity-50"
+          >
+            Merge into “{pair.a.name}”
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => setConfirming({ keep: pair.b, drop: pair.a })}
+            className="inline-flex min-h-11 items-center rounded-full px-3.5 text-xs font-bold text-neutral-700 hover:bg-neutral-100 disabled:opacity-50"
+          >
+            The other way
+          </button>
+        </div>
+      ) : (
+        <div className="flex flex-col gap-2 rounded-lg bg-accent-50 p-3">
+          <p className="text-xs leading-[1.5] font-semibold text-accent-900">
+            “{confirming.drop.name}” will be deleted and its {use(confirming.drop)} moved onto “{confirming.keep.name}”. This
+            cannot be undone.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => onMerge(confirming.keep, confirming.drop)}
+              className="inline-flex min-h-11 items-center rounded-full bg-accent-700 px-3.5 text-xs font-bold text-white hover:bg-accent-800 disabled:opacity-50"
+            >
+              Yes, merge them
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfirming(null)}
+              className="inline-flex min-h-11 items-center rounded-full px-3.5 text-xs font-bold text-neutral-700 hover:bg-neutral-100"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+    </li>
   )
 }
 
@@ -522,6 +672,17 @@ function GroupCard({
 
 export function IngredientCleanup({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [queue, setQueue] = useState<CleanupQueue | undefined>(undefined)
+  // Its own request and its own failure mode: a duplicates outage must not
+  // take the unmatched-text queue (the screen's main job) with it, so this
+  // stays out of `load`'s catch chain and degrades to "no section".
+  const [duplicates, setDuplicates] = useState<DuplicateQueue | null>(null)
+  const [mergedPairs, setMergedPairs] = useState<Set<string>>(new Set())
+  const [mergeBusy, setMergeBusy] = useState(false)
+  const [dupVisible, setDupVisible] = useState(BATCH_SIZE)
+  // The real category vocabulary, taken from what the pantry already uses
+  // rather than a hardcoded list — same source as IngredientEditor's own
+  // Category field, so the two can't drift into two vocabularies.
+  const [categorySuggestions, setCategorySuggestions] = useState<string[]>([])
   const [offline, setOffline] = useState(false)
   const [error, setError] = useState(false)
   // Keyed by normalizedText — a group resolved (linked or never-buy) stays
@@ -539,6 +700,14 @@ export function IngredientCleanup({ onUnauthorized }: { onUnauthorized: () => vo
     setSkipped(new Set())
     setReadyVisible(BATCH_SIZE)
     setDecisionVisible(BATCH_SIZE)
+    setDupVisible(BATCH_SIZE)
+    setMergedPairs(new Set())
+    fetchDuplicateIngredients()
+      .then(setDuplicates)
+      .catch(() => setDuplicates(null))
+    fetchPantry()
+      .then((p) => setCategorySuggestions(p.categories.map((c) => c.name)))
+      .catch(() => setCategorySuggestions([]))
     fetchCleanupQueue()
       .then(setQueue)
       .catch((err) => {
@@ -598,6 +767,19 @@ export function IngredientCleanup({ onUnauthorized }: { onUnauthorized: () => vo
     setSkipped((prev) => new Set(prev).add(group.normalizedText))
   }
 
+  /**
+   * D-27/D-28: a hard delete with no undo, deliberately exempt from
+   * last-write-wins. The pair is marked merged locally rather than
+   * refetched — recomputing 76k comparisons after every merge would make
+   * a run of them crawl, and the row it would return is gone anyway.
+   */
+  async function handleMerge(pair: DuplicatePair, keep: DuplicateIngredientView, drop: DuplicateIngredientView) {
+    setMergeBusy(true)
+    const ok = await submitOp('ingredient.merge', { sourceId: drop.ingredientId, targetId: keep.ingredientId })
+    setMergeBusy(false)
+    if (ok) setMergedPairs((prev) => new Set(prev).add(pairKey(pair)))
+  }
+
   /** Aisle is a single free-text field here but `grocery_location` is a JSON
    * array — one aisle is the realistic case at creation time, and the full
    * chip editor lives on the ingredient editor screen. */
@@ -606,6 +788,10 @@ export function IngredientCleanup({ onUnauthorized }: { onUnauthorized: () => vo
       name: draft.name.trim(),
       defaultStore: draft.defaultStore,
       groceryLocation: draft.aisle.trim() === '' ? [] : [draft.aisle.trim()],
+      // Null rather than '' when blank: `ingredient_type` is nullable and
+      // an empty string would be a third state meaning the same thing,
+      // which routes/pantry.ts's `?? UNCATEGORIZED` would then miss.
+      ingredientType: draft.ingredientType.trim() || null,
     }
   }
 
@@ -671,13 +857,17 @@ export function IngredientCleanup({ onUnauthorized }: { onUnauthorized: () => vo
 
   const total = queue.totals.groups
   const sortedCount = Object.keys(resolved).length
+  const dupPairs = (duplicates?.pairs ?? []).filter((p) => !mergedPairs.has(pairKey(p)))
   const pct = total > 0 ? Math.round((sortedCount / total) * 100) : 0
 
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-4 pt-4 pb-24 sm:px-6 lg:pt-8 lg:pb-10">
       <div className="flex items-center justify-between">
         <h1 className="text-xl font-medium text-neutral-800">Ingredient cleanup</h1>
-        <Link to="/settings" className="text-sm font-medium text-accent-800 hover:underline">
+        {/* min-h-11: this measured 20px — a pre-existing miss from Phase 8
+            that blend-preview caught this session. It is the only way back
+            off this screen other than the tab bar. */}
+        <Link to="/settings" className="inline-flex min-h-11 items-center text-sm font-medium text-accent-800 hover:underline">
           Settings
         </Link>
       </div>
@@ -775,6 +965,48 @@ export function IngredientCleanup({ onUnauthorized }: { onUnauthorized: () => vo
           </section>
         </>
       )}
+
+      {dupPairs.length > 0 && (
+        <section className="flex flex-col gap-3">
+          <div className="flex flex-col gap-1">
+            <h2 className="text-sm font-medium text-neutral-800">Possible duplicates · {dupPairs.length}</h2>
+            <p className="text-xs leading-[1.5] text-neutral-600">
+              Two ingredient records that look like the same thing. Merging deletes one of them for good.
+            </p>
+          </div>
+          <ul className="flex flex-col gap-2">
+            {dupPairs.slice(0, dupVisible).map((pair) => (
+              <DuplicatePairCard
+                key={pairKey(pair)}
+                pair={pair}
+                merged={mergedPairs.has(pairKey(pair))}
+                busy={mergeBusy}
+                onMerge={(keep, drop) => handleMerge(pair, keep, drop)}
+              />
+            ))}
+          </ul>
+          {dupPairs.length > dupVisible && (
+            <button
+              type="button"
+              onClick={() => setDupVisible((n) => n + BATCH_SIZE)}
+              className="self-center rounded-full border border-neutral-300 px-4 py-2.5 text-sm font-medium text-neutral-700 hover:border-accent-400 hover:text-accent-700"
+            >
+              Show {BATCH_SIZE} more
+            </button>
+          )}
+          {duplicates?.truncated && (
+            <p className="text-center text-xs text-neutral-600">
+              Only the strongest matches are listed — more will appear as these are cleared.
+            </p>
+          )}
+        </section>
+      )}
+
+      <datalist id="cleanup-category-suggestions">
+        {categorySuggestions.map((c) => (
+          <option key={c} value={c} />
+        ))}
+      </datalist>
     </div>
   )
 }

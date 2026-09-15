@@ -223,6 +223,11 @@ const GROCERY = {
   ],
 }
 
+// Session 11: `sourcingType` was 'Grocery' for every fixture — a value the
+// schema doesn't even allow (`sourcing_type` is 'By Exception' |
+// 'Auto-Trigger' | NULL). It made the staples pass render an empty state
+// forever, which proves nothing. Now it's derived: anything out of stock
+// is an Auto-Trigger staple, which is the shape of the real backlog.
 const pantryItem = (name: string, status: string, store: string, freq: string, probablyOut = false, preferredBrand: string | null = null) => ({
   ingredientId: Math.floor(Math.random() * 100000),
   name,
@@ -230,7 +235,7 @@ const pantryItem = (name: string, status: string, store: string, freq: string, p
   lastPurchasedAt: '2026-07-28T00:00:00Z',
   lastAuditedAt: null,
   manualOverride: false,
-  sourcingType: 'Grocery',
+  sourcingType: status === 'in_stock' ? 'By Exception' : 'Auto-Trigger',
   usageFrequency: freq,
   defaultStore: store,
   // Session 9: the expand panel shows this, and the grocery row shows it
@@ -452,8 +457,61 @@ const ROUTES: Array<[RegExp, unknown]> = [
     ],
   ],
   [/\/api\/settings$/, { settings: {}, rotation: [] }],
-  [/\/api\/cleanup\/unmatched$/, { totals: { groups: 0, lines: 0, suggested: 0, undecided: 0 }, groups: [] }],
+  [/\/api\/cleanup\/unmatched$/, { totals: { groups: 0, lines: 0, suggested: 0, undecided: 0 }, groups: [] }],  // Session 11 — Settings' "fill in what's missing" hub. All three exist
+  // so the screens behind it render against something rather than their
+  // empty states, which is the whole point of this harness.
+  [
+    /\/api\/cleanup\/duplicates$/,
+    {
+      totals: { pairs: 2, identical: 1 },
+      truncated: false,
+      pairs: [
+        {
+          kind: 'identical',
+          a: { ingredientId: 1, name: 'Scallions', ingredientType: 'Vegetable', defaultStore: 'Food Lion', neverPurchase: false, usageCount: 12 },
+          b: { ingredientId: 2, name: 'Scallion', ingredientType: null, defaultStore: null, neverPurchase: false, usageCount: 1 },
+        },
+        {
+          kind: 'contained',
+          a: { ingredientId: 3, name: 'Olive Oil', ingredientType: 'Oil', defaultStore: 'Food Lion', neverPurchase: false, usageCount: 30 },
+          b: { ingredientId: 4, name: 'Extra Virgin Olive Oil', ingredientType: 'Oil', defaultStore: null, neverPurchase: false, usageCount: 2 },
+        },
+      ],
+    },
+  ],
+  [
+    /\/api\/recipes\/gaps$/,
+    {
+      totals: { photo: 3, steps: 2, source: 2, mealType: 2, cuisine: 1, cookTime: 0, ingredients: 1 },
+      recipes: [
+        {
+          recipeId: 1,
+          slug: RECIPES[0].slug,
+          title: RECIPES[0].title,
+          isComponent: false,
+          gaps: { photo: true, steps: true, source: true, mealType: true, cuisine: false, cookTime: false, ingredients: false },
+        },
+        {
+          recipeId: 2,
+          slug: RECIPES[1].slug,
+          title: RECIPES[1].title,
+          isComponent: false,
+          gaps: { photo: true, steps: false, source: false, mealType: false, cuisine: false, cookTime: false, ingredients: false },
+        },
+        {
+          // A component: exempt from photo/cuisine/source/mealType, but a
+          // component with no ingredients is a real fault and must show.
+          recipeId: 3,
+          slug: 'chicken-stock',
+          title: 'Batch Chicken Stock (Frozen Quarts)',
+          isComponent: true,
+          gaps: { photo: true, steps: true, source: true, mealType: true, cuisine: true, cookTime: false, ingredients: true },
+        },
+      ],
+    },
+  ],
 ]
+
 
 const originalFetch = window.fetch.bind(window)
 window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {

@@ -1097,6 +1097,74 @@ export async function fetchCleanupQueue(): Promise<CleanupQueue> {
   return res.json()
 }
 
+// ── Session 11: the rest of Settings' "what's missing" hub ──────────────
+//
+// Three separate questions that used to have no screen at all:
+//   - which ingredient MASTER rows duplicate each other (below),
+//   - which recipes are missing a photo/steps/source/field (gaps),
+//   - which staples are sitting in a status nobody has ever audited
+//     (no new endpoint — Pantry's own response already carries it).
+//
+// None of them is read-through-cached and none is offline-queueable: this
+// is desk work, not shopping. §8.4's non-negotiable is untouched.
+
+/** Mirrors routes/duplicates.ts. A third "overlapping" tier existed
+ * briefly and was removed after measuring it against the real table — see
+ * that file for the 160-false-positives story. */
+export type DuplicateKind = 'identical' | 'contained'
+
+export interface DuplicateIngredientView {
+  ingredientId: number
+  name: string
+  ingredientType: string | null
+  defaultStore: string | null
+  neverPurchase: boolean
+  /** How many recipe_ingredients rows point at it — which side of a merge
+   * should survive. The server lists the more-used row first. */
+  usageCount: number
+}
+
+export interface DuplicatePair {
+  kind: DuplicateKind
+  a: DuplicateIngredientView
+  b: DuplicateIngredientView
+}
+
+export interface DuplicateQueue {
+  totals: { pairs: number; identical: number }
+  truncated: boolean
+  pairs: DuplicatePair[]
+}
+
+export async function fetchDuplicateIngredients(): Promise<DuplicateQueue> {
+  const res = await apiFetch('/api/cleanup/duplicates', undefined, SLOW_READ_TIMEOUT_MS)
+  if (!res.ok) throw new Error('Failed to load possible duplicates')
+  return res.json()
+}
+
+/** The seven checks. Order is the order they render in. */
+export const RECIPE_GAP_KEYS = ['photo', 'steps', 'source', 'mealType', 'cuisine', 'cookTime', 'ingredients'] as const
+export type RecipeGapKey = (typeof RECIPE_GAP_KEYS)[number]
+
+export interface RecipeGapRow {
+  recipeId: number
+  slug: string
+  title: string
+  isComponent: boolean
+  gaps: Record<RecipeGapKey, boolean>
+}
+
+export interface RecipeGapQueue {
+  recipes: RecipeGapRow[]
+  totals: Record<RecipeGapKey, number>
+}
+
+export async function fetchRecipeGaps(): Promise<RecipeGapQueue> {
+  const res = await apiFetch('/api/recipes/gaps', undefined, SLOW_READ_TIMEOUT_MS)
+  if (!res.ok) throw new Error('Failed to load the recipe gaps')
+  return res.json()
+}
+
 // Registered once, at module load — queue.ts can't import fetchPlan/
 // fetchGroceryList directly (it already exports enqueueOp, which this file
 // imports; importing back would be a cycle), so it takes a reconciler

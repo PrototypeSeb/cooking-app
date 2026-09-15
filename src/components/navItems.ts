@@ -25,7 +25,9 @@ export const TABS: Array<{ route: Route['name']; path: string; label: string; Ic
  * reachable (for creation) from the + menu on every other screen. */
 export function activeTab(current: Route['name']): Route['name'] {
   if (current === 'detail' || current === 'edit' || current === 'add') return 'library'
-  if (current === 'plan' || current === 'pick' || current === 'settings' || current === 'cleanup') return 'home'
-  if (current === 'ingredientNew' || current === 'ingredientEdit') return 'pantry'
+  if (current === 'plan' || current === 'pick' || current === 'settings' || current === 'cleanup' || current === 'gaps') return 'home'
+  // The staples pass is pantry work — it writes pantry_state and nothing
+  // else — so it lights Pantry rather than Home like its Settings sibling.
+  if (current === 'ingredientNew' || current === 'ingredientEdit' || current === 'staples') return 'pantry'
   return current
 }
