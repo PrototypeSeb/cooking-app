@@ -3,7 +3,8 @@ import { fetchGroceryList, fetchPlan, UnauthorizedError, type FreezerItem, type 
 import { getCachedGroceryList, getCachedPlan, subscribeCacheChanged } from '../lib/offline/cache'
 import { shortDateLabel } from '../lib/format'
 import { locationTint } from '../lib/grocery-groups'
-import { Link } from '../router'
+import { readPickSession } from '../lib/pickSession'
+import { Link, navigate } from '../router'
 import { IconArrowRight, IconPlus, IconSettings } from '../components/BlendIcons'
 import { PoolBucketList } from '../components/PoolBucketList'
 import { QuickAdd } from '../components/QuickAdd'
@@ -90,6 +91,9 @@ export function Home({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [preview, setPreview] = useState<Array<{ id: number; name: string; aisle: string | null }>>([])
   const [error, setError] = useState(false)
   const [quickAddOpen, setQuickAddOpen] = useState(false)
+  // Lazy initialiser, not an effect: this decides whether a row renders at
+  // all, and reading it a tick late would pop the row in after paint.
+  const [pickSession] = useState(readPickSession)
   const { message, flash } = useToast()
   const now = useMemo(() => new Date(), [])
 
@@ -178,6 +182,35 @@ export function Home({ onUnauthorized }: { onUnauthorized: () => void }) {
           <IconSettings />
         </Link>
       </header>
+
+      {/* The way back into a half-built planner board (2026-09-14). Pick
+          already persisted its session across navigation, but nothing
+          outside Pick offered to return to it — leave via the tab bar and
+          the board was still there, unreachable, with the + menu's "New
+          meal plan" the only route back in. That entry point should mean
+          "start something", not "resume", which is why resuming gets its
+          own control here instead.
+
+          Read once on mount rather than subscribed: sessionStorage fires
+          no events in the tab that wrote it, and Home remounts on every
+          visit anyway (App renders one route at a time). */}
+      {pickSession && (
+        <button
+          type="button"
+          onClick={() => navigate('/pick')}
+          className={`flex items-center justify-between gap-3 rounded-[24px] bg-sage-100 px-4 py-3 text-left hover:bg-sage-200 ${FOCUS_RING}`}
+        >
+          <span className="flex min-w-0 flex-col gap-0.5">
+            <span className="font-display text-[15px] font-semibold">Back to planning</span>
+            <span className="text-[11.5px] font-semibold text-neutral-700">
+              {pickSession.addedCount === 0
+                ? 'Your suggestions are still there'
+                : `${pickSession.addedCount} added so far`}
+            </span>
+          </span>
+          <IconArrowRight />
+        </button>
+      )}
 
       <PoolBucketList entries={plan.entries} />
 

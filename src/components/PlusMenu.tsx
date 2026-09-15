@@ -41,10 +41,14 @@ export function PlusMenu({
   onClose,
   onQuickAdd,
   onMarkOut,
+  onNewPlan,
 }: {
   onClose: () => void
   onQuickAdd: () => void
   onMarkOut: () => void
+  /** Opens NewPlanPrompt rather than navigating straight to /pick — see
+   * that component for why "New meal plan" now asks a question first. */
+  onNewPlan: () => void
 }) {
   const actions: PlusAction[] = [
     {
@@ -63,10 +67,7 @@ export function PlusMenu({
       label: 'New meal plan',
       hint: 'Build the week from suggestions',
       glyph: '✦',
-      onPick: () => {
-        onClose()
-        navigate('/pick')
-      },
+      onPick: onNewPlan,
     },
     {
       label: 'Add a recipe',

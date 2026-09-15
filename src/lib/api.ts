@@ -320,11 +320,33 @@ export interface FreezerItem {
   heroImageKey: string | null
 }
 
+/**
+ * A component that a meal already in the pool requires and that isn't
+ * currently in stock — D4's condition, computed server-side so the planner
+ * and the grocery generator can never disagree about what's needed.
+ *
+ * `alreadyPlanned` is a state, not a filter: seeing that the one component
+ * this week needs is already in batch prep is the reassurance the list
+ * exists to give, and is what tells you whether to prep anything else.
+ */
+export interface RequiredComponent {
+  recipeId: number
+  slug: string
+  title: string
+  keepsDays: number | null
+  heroImageKey: string | null
+  /** Titles of the planned meals asking for it. */
+  forMeals: string[]
+  alreadyPlanned: boolean
+}
+
 export interface Plan {
   planId: number
   startDate: string
   entries: PlanEntry[]
   freezer: FreezerItem[]
+  /** Optional so a plan cached by an older build still parses — `?? []`. */
+  requiredComponents?: RequiredComponent[]
 }
 
 /**

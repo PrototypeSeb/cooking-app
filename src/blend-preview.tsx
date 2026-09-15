@@ -69,6 +69,29 @@ const PLAN = {
       warnings: i === 2 ? ['solo_lunch_only'] : [],
     }
   }),
+  // Session 11: what the pool already requires, surfaced in the planner's
+  // Batch prep section. One already planned and one not, so both states
+  // are eye-verifiable.
+  requiredComponents: [
+    {
+      recipeId: 204,
+      slug: 'shawarma-chicken',
+      title: 'Shawarma-Spiced Chicken (Marinated Freezer Bags)',
+      keepsDays: null,
+      heroImageKey: null,
+      forMeals: ['Blackstone Chicken Shawarma Plate'],
+      alreadyPlanned: false,
+    },
+    {
+      recipeId: 209,
+      slug: 'tzatziki',
+      title: 'Tzatziki (Fridge Batch)',
+      keepsDays: 7,
+      heroImageKey: null,
+      forMeals: ['Blackstone Chicken Shawarma Plate', 'Chicken Souvlaki Plate'],
+      alreadyPlanned: true,
+    },
+  ],
   freezer: [
     { recipeId: 14, slug: 'chicken-stock', title: 'Batch Chicken Stock (Frozen Quarts)', expiresAt: '2026-09-02', heroImageKey: null },
     { recipeId: 15, slug: 'ginger-scallion', title: 'Ginger Scallion Sauce', expiresAt: '2026-08-24', heroImageKey: null },
@@ -140,8 +163,62 @@ const GROCERY = {
       status: 'needed',
       skipReason: null,
       substitutedIngredientName: null,
-      pantryStatus: 'low',
+      pantryStatus: 'in_stock',
       sources: [],
+    },
+  ],
+  // Session 11: §6.5 step 3 made visible. These used to be DELETED during
+  // generation and never reached the client at all — the bug that hid four
+  // of a planned component's ingredients. Two rows so the "for <meal>"
+  // attribution and the multi-meal case are both on screen.
+  pantryCovered: [
+    {
+      id: 95,
+      ingredientId: 302,
+      name: 'Turmeric',
+      amountTotal: 1,
+      unit: 'tsp',
+      source: 'from_component',
+      pantryCovered: true,
+      store: 'Food Lion',
+      aisle: 'Middle Aisles',
+      isSpecialtyStore: false,
+      status: 'needed',
+      skipReason: null,
+      substitutedIngredientName: null,
+      preferredBrand: null,
+      pantryStatus: 'in_stock',
+      sources: [
+        {
+          recipeId: 204,
+          recipeTitle: 'Shawarma-Spiced Chicken (Marinated Freezer Bags)',
+          recipeSlug: 'shawarma-chicken',
+          amount: 1,
+          unit: 'tsp',
+          assignedDate: null,
+        },
+      ],
+    },
+    {
+      id: 96,
+      ingredientId: 262,
+      name: 'Extra Virgin Olive Oil',
+      amountTotal: null,
+      unit: null,
+      source: 'from_meal',
+      pantryCovered: true,
+      store: 'Food Lion',
+      aisle: 'Middle Aisles',
+      isSpecialtyStore: false,
+      status: 'needed',
+      skipReason: null,
+      substitutedIngredientName: null,
+      preferredBrand: null,
+      pantryStatus: 'in_stock',
+      sources: [
+        { recipeId: 1, recipeTitle: RECIPES[0].title, recipeSlug: RECIPES[0].slug, amount: null, unit: null, assignedDate: null },
+        { recipeId: 2, recipeTitle: RECIPES[1].title, recipeSlug: RECIPES[1].slug, amount: null, unit: null, assignedDate: null },
+      ],
     },
   ],
 }
@@ -174,7 +251,7 @@ const PANTRY = {
       items: [
         pantryItem('Bell Pepper, Red (Large)', 'in_stock', 'Food Lion', 'Weekly', false, "Nature's Own — organic"),
         pantryItem('Broccolini (not Broccoli Rabe)', 'out_of_stock', 'Food Lion', 'Weekly'),
-        pantryItem('Scallions', 'low', 'Food Lion', 'Weekly', true),
+        pantryItem('Scallions', 'out_of_stock', 'Food Lion', 'Weekly', true),
         pantryItem('Sweet Potatoes (Garnet)', 'out_of_stock', 'Food Lion', 'Monthly'),
       ],
     },
@@ -186,7 +263,7 @@ const PANTRY = {
       probablyOut: 0,
       items: [
         pantryItem('Unsweetened Coconut Milk', 'out_of_stock', 'GMart', 'Weekly'),
-        pantryItem('Gochujang (Sunchang, mild)', 'low', 'GMart', 'Monthly'),
+        pantryItem('Gochujang (Sunchang, mild)', 'out_of_stock', 'GMart', 'Monthly'),
         pantryItem('Toasted Sesame Oil', 'out_of_stock', 'GMart', 'Weekly'),
         pantryItem('Jasmine Rice', 'in_stock', "Sam's Club", 'Weekly'),
       ],
@@ -197,7 +274,7 @@ const PANTRY = {
       low: 1,
       outOfStock: 0,
       probablyOut: 0,
-      items: [pantryItem('Unsweetened Full-Fat Greek Yogurt', 'in_stock', 'Food Lion', 'Weekly'), pantryItem('Salted Cultured Butter', 'low', 'Food Lion', 'Weekly')],
+      items: [pantryItem('Unsweetened Full-Fat Greek Yogurt', 'in_stock', 'Food Lion', 'Weekly'), pantryItem('Salted Cultured Butter', 'out_of_stock', 'Food Lion', 'Weekly')],
     },
   ],
   overdue: [
@@ -371,7 +448,7 @@ const ROUTES: Array<[RegExp, unknown]> = [
       { ingredientId: 901, name: "Lay's Classic Potato Chips", preferredBrand: "Lay's — Barbecue", defaultStore: 'Food Lion', status: 'out_of_stock' },
       { ingredientId: 902, name: 'Takis Fuego', preferredBrand: null, defaultStore: 'Compare Foods', status: 'in_stock' },
       { ingredientId: 903, name: 'Pocky (Chocolate)', preferredBrand: null, defaultStore: 'GMart', status: 'out_of_stock' },
-      { ingredientId: 904, name: 'Dark Chocolate Almonds', preferredBrand: null, defaultStore: "Sam's Club", status: 'low' },
+      { ingredientId: 904, name: 'Dark Chocolate Almonds', preferredBrand: null, defaultStore: "Sam's Club", status: 'out_of_stock' },
     ],
   ],
   [/\/api\/settings$/, { settings: {}, rotation: [] }],

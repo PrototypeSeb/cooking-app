@@ -65,7 +65,7 @@ function parseJsonArray(text: string | null): string[] {
 export async function getPlan(db: D1Database): Promise<Response> {
   const plan = await getOrCreateCurrentPlan(db)
 
-  const [entries, entryIngredients, rules, freezer] = await Promise.all([
+  const [entries, entryIngredients, rules, freezer, required] = await Promise.all([
     db
       .prepare(
         `SELECT e.id, e.recipe_id, e.assigned_date, e.slot, e.position, e.status, e.auto_added,
@@ -104,6 +104,37 @@ export async function getPlan(db: D1Database): Promise<Response> {
           ORDER BY r.title;`,
       )
       .all<FreezerRow>(),
+    // What the meals already in the pool require, so the planner can answer
+    // "if I'm batch-prepping anyway, what else is this week asking for?"
+    // without opening each recipe. Same D4 conditions the grocery
+    // generator uses (is_required = 1, plus the expiry-aware stock check)
+    // so the two screens can never disagree about what's needed.
+    //
+    // `already_planned` is what stops this from nagging about something
+    // the user has already added to batch prep — it is a state on the row,
+    // not a filter, because a component that IS planned is exactly the
+    // reassurance the list exists to give.
+    db
+      .prepare(
+        `SELECT c.id, c.slug, c.title, c.keeps_days,
+                GROUP_CONCAT(DISTINCT m.title) AS for_meals,
+                (SELECT r2_key FROM images WHERE recipe_id = c.id AND is_hero = 1 LIMIT 1) AS hero_image_key,
+                EXISTS (SELECT 1 FROM meal_plan_entries pe WHERE pe.plan_id = e.plan_id AND pe.recipe_id = c.id
+                          AND pe.status != 'skipped') AS already_planned
+           FROM meal_plan_entries e
+           JOIN recipe_components rc ON rc.recipe_id = e.recipe_id AND rc.is_required = 1
+           JOIN recipes c ON c.id = rc.component_recipe_id
+          WHERE e.plan_id = ? AND e.status != 'skipped'
+            AND NOT EXISTS (
+              SELECT 1 FROM component_stock cs
+               WHERE cs.recipe_id = c.id AND cs.in_stock = 1
+                 AND (cs.expires_at IS NULL OR cs.expires_at >= date('now'))
+            )
+          GROUP BY c.id
+          ORDER BY c.title;`,
+      )
+      .bind(plan.id)
+      .all<RequiredComponentRow>(),
   ])
 
   const ingredientsByEntry = new Map<number, RuleIngredient[]>()
@@ -143,7 +174,29 @@ export async function getPlan(db: D1Database): Promise<Response> {
       expiresAt: f.expires_at,
       heroImageKey: f.hero_image_key,
     })),
+    requiredComponents: required.results.map((r) => ({
+      recipeId: r.id,
+      slug: r.slug,
+      title: r.title,
+      keepsDays: r.keeps_days,
+      heroImageKey: r.hero_image_key,
+      // GROUP_CONCAT's separator is ',' with no space — split rather than
+      // ship the raw string so the client decides how to render a list of
+      // three meal titles on a phone.
+      forMeals: r.for_meals === null ? [] : r.for_meals.split(','),
+      alreadyPlanned: r.already_planned === 1,
+    })),
   })
+}
+
+interface RequiredComponentRow {
+  id: number
+  slug: string
+  title: string
+  keeps_days: number | null
+  for_meals: string | null
+  hero_image_key: string | null
+  already_planned: number
 }
 
 export interface IngredientSearchRow {

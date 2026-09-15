@@ -61,7 +61,7 @@ describe('TabBar — four tabs and a create button', () => {
 
 describe('PlusMenu', () => {
   it('offers the five create actions', () => {
-    render(<PlusMenu onClose={vi.fn()} onQuickAdd={vi.fn()} onMarkOut={vi.fn()} />)
+    render(<PlusMenu onClose={vi.fn()} onQuickAdd={vi.fn()} onMarkOut={vi.fn()} onNewPlan={vi.fn()} />)
 
     expect(screen.getByText('Add to the grocery list')).toBeInTheDocument()
     expect(screen.getByText('Mark something out of stock')).toBeInTheDocument()
@@ -73,7 +73,7 @@ describe('PlusMenu', () => {
   it('the new ingredient action navigates (rather than firing a sheet handler) and closes the menu', () => {
     const onClose = vi.fn()
     window.history.pushState(null, '', '/home')
-    render(<PlusMenu onClose={onClose} onQuickAdd={vi.fn()} onMarkOut={vi.fn()} />)
+    render(<PlusMenu onClose={onClose} onQuickAdd={vi.fn()} onMarkOut={vi.fn()} onNewPlan={vi.fn()} />)
 
     fireEvent.click(screen.getByText('Add an ingredient'))
 
@@ -84,7 +84,7 @@ describe('PlusMenu', () => {
   it('routes the two sheet actions to their own handlers, not to navigation', () => {
     const onQuickAdd = vi.fn()
     const onMarkOut = vi.fn()
-    render(<PlusMenu onClose={vi.fn()} onQuickAdd={onQuickAdd} onMarkOut={onMarkOut} />)
+    render(<PlusMenu onClose={vi.fn()} onQuickAdd={onQuickAdd} onMarkOut={onMarkOut} onNewPlan={vi.fn()} />)
 
     fireEvent.click(screen.getByText('Add to the grocery list'))
     expect(onQuickAdd).toHaveBeenCalledTimes(1)
@@ -95,10 +95,29 @@ describe('PlusMenu', () => {
 
   it('is dismissible by the backdrop, which is a real control', () => {
     const onClose = vi.fn()
-    render(<PlusMenu onClose={onClose} onQuickAdd={vi.fn()} onMarkOut={vi.fn()} />)
+    render(<PlusMenu onClose={onClose} onQuickAdd={vi.fn()} onMarkOut={vi.fn()} onNewPlan={vi.fn()} />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Close' }))
 
     expect(onClose).toHaveBeenCalled()
+  })
+})
+
+describe('PlusMenu — New meal plan asks before it starts', () => {
+  // It used to navigate straight to /pick, which never started anything
+  // new: it added to whatever pool was already there. Since Session 10
+  // deleted the weekly reset, a pool persists until someone ends it, so
+  // this is the only place in the app where "start a new week" is on the
+  // path people actually take. See NewPlanPrompt.
+  it('hands off to the prompt instead of navigating', () => {
+    const onNewPlan = vi.fn()
+    const onClose = vi.fn()
+    window.history.pushState(null, '', '/home')
+    render(<PlusMenu onClose={onClose} onQuickAdd={vi.fn()} onMarkOut={vi.fn()} onNewPlan={onNewPlan} />)
+
+    fireEvent.click(screen.getByText('New meal plan'))
+
+    expect(onNewPlan).toHaveBeenCalledTimes(1)
+    expect(window.location.pathname).toBe('/home')
   })
 })

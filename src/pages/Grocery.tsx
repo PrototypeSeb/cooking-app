@@ -219,7 +219,11 @@ function PantryCoveredRow({ item, onChanged }: { item: GroceryItem; onChanged: (
     <li className="flex items-center gap-3 rounded-[22px] bg-neutral-50 px-3.5 py-2.5">
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="truncate text-[14px] font-bold text-neutral-800">{item.name}</span>
-        {meals !== '' && <span className="truncate text-[11.5px] font-semibold text-neutral-600">for {meals}</span>}
+        {/* Two lines, not `truncate`: real recipe titles are long ("Sheet-Pan
+            Gochujang Salmon with Broccolini") and a single clipped line hid
+            the fact that a SECOND meal also wanted the item — which is the
+            one thing this row is here to tell you. */}
+        {meals !== '' && <span className="line-clamp-2 text-[11.5px] font-semibold text-neutral-600">for {meals}</span>}
       </span>
       <button
         type="button"

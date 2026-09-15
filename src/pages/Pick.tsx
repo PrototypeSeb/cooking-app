@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   fetchPickOptions,
   fetchPlan,
-  fetchSnackIngredients,
   imageUrl,
   OfflineError,
   requestPick,
@@ -16,15 +15,17 @@ import {
   type PickResult,
   type PickSlot,
   type RecipeSummary,
+  type RequiredComponent,
   type Slot,
-  type SnackIngredient,
 } from '../lib/api'
 import { getCachedPlan, subscribeCacheChanged } from '../lib/offline/cache'
+import { PICK_SESSION_STORAGE_KEY } from '../lib/pickSession'
 import { SLOT_LABELS, SLOT_ORDER, SLOT_SECTION_LABELS } from '../lib/slots'
 import { PickFilterTiles } from '../components/PickFilterTiles'
 import { PoolBucketList } from '../components/PoolBucketList'
+import { QuickAddSearch } from '../components/QuickAdd'
 import { RecipePickerSheet } from '../components/RecipePickerSheet'
-import { IconArrowLeft, IconCart, IconCheck, IconGrid, IconPlus, IconRefresh, IconRows } from '../components/BlendIcons'
+import { IconArrowLeft, IconCheck, IconGrid, IconPlus, IconRefresh, IconRows } from '../components/BlendIcons'
 import { RecipeBlob, RecipeTile } from '../components/RecipePlaceholderArt'
 import { Toast, useToast } from '../components/Toast'
 import { canGoBack, Link, navigate } from '../router'
@@ -102,6 +103,32 @@ const SECTION_COUNTS: Record<PickSlot, number> = {
   batch_prep: 2,
 }
 
+/**
+ * How the board GROUPS its five slots into sections (2026-09-14).
+ *
+ * The slots themselves are unchanged — the request still asks for lunches
+ * and breakfasts separately, the response still labels each card with its
+ * own slot, and `plan.add_entry` still writes the real slot, so a
+ * breakfast is still a breakfast in the pool. This is purely how the board
+ * is drawn.
+ *
+ * Why: five sections meant five headings to scroll past for what is really
+ * one question ("what are we eating this week?") plus two footnotes.
+ * Merging lunch/breakfast/snack into "Other Meals" also makes the planner
+ * agree with `PoolBucketList`'s Dinners / Other Meals / Batch Prep, which
+ * is what Home and this screen's own "Current plan" already show — so the
+ * board and the pool it feeds finally read the same way.
+ *
+ * Batch prep stays its own section deliberately: it answers a different
+ * question ("what do I need to make ahead?"), and it carries the
+ * required-component list, which nothing else does.
+ */
+const PICK_SECTIONS: ReadonlyArray<{ key: string; label: string; slots: PickSlot[] }> = [
+  { key: 'dinner', label: 'Dinners', slots: ['dinner'] },
+  { key: 'other', label: 'Other Meals', slots: ['lunch', 'breakfast', 'snack'] },
+  { key: 'batch_prep', label: 'Batch prep', slots: ['batch_prep'] },
+]
+
 const REASON_LABELS: Record<string, string> = {
   cuisine: 'Cuisine you picked',
   useUp: 'Uses what you have',
@@ -128,7 +155,12 @@ const EFFORT_LABELS: Record<string, string> = { low: 'Quick', medium: 'Medium', 
 // and `addedEntries`/`addedSnackIds` are new — a stale v1/v2 blob restoring
 // into this screen would be missing fields `loadPersistedPickSession`'s
 // spread-over-defaults already handles gracefully.
-const PICK_SESSION_STORAGE_KEY = 'cooking-app:pick-session:v3'
+// The key itself lives in lib/pickSession.ts, which Home also reads to
+// offer the way back into an in-progress board. Bumped to v4 there
+// (2026-09-14) when `addedSnackIds` left this shape along with the
+// pantry-snack list, which moved out of the planner entirely — a bag of
+// Takis is a grocery item, and the inline "Anything else for the list?"
+// search at the bottom of this screen is where it belongs now.
 
 type PersistedPickSession = {
   cuisines: string[]
@@ -145,7 +177,6 @@ type PersistedPickSession = {
    * comment above `mergedPlanEntries` for why this exists instead of
    * widening the offline optimistic patch. */
   addedEntries: PlanEntry[]
-  addedSnackIds: number[]
   acceptedNudge: boolean
   nudgeDismissed: boolean
 }
@@ -161,7 +192,6 @@ const DEFAULT_PICK_SESSION: PersistedPickSession = {
   excluded: [],
   added: [],
   addedEntries: [],
-  addedSnackIds: [],
   acceptedNudge: false,
   nudgeDismissed: false,
 }
@@ -274,7 +304,11 @@ function SuggestionCard({
         </RecipeTile>
       </Link>
       <div className="flex flex-1 flex-col gap-1.5 px-3 pt-2.5 pb-3">
-        <Link to={`/recipes/${card.slug}`} className="text-[13.5px] leading-[1.28] font-bold text-pretty">
+        {/* `flex items-center min-h-11` for the tap floor: a title short
+            enough to fit one line measured 35px. The card's own "Add to
+            plan" button is the primary action, but this link is how you
+            get to the recipe to decide, so it has to be hittable. */}
+        <Link to={`/recipes/${card.slug}`} className="flex min-h-11 items-center text-[13.5px] leading-[1.28] font-bold text-pretty">
           {card.title}
         </Link>
         <span className="text-[11.5px] font-semibold text-neutral-600">{meta}</span>
@@ -360,44 +394,74 @@ function SuggestionRow({
   )
 }
 
-/** A pantry snack row — visually distinct from a recipe suggestion on
- * purpose: the cart icon and "grocery list" wording signal that tapping
- * this fires `grocery.add_manual`, not `plan.add_entry`. See `addSnack`'s
- * comment on Pick itself for why the two can't share a button. */
-function PantrySnackRow({
-  snack,
+/**
+ * What the meals already in the pool require and that isn't in stock.
+ *
+ * WHY IT SITS IN BATCH PREP. Asked for directly: "if I selected Blackstone
+ * Souvlaki Plate, I want to see the shawarma marinated chicken in that
+ * section. This helps me decide if I want to batch prep something else, or
+ * if I'm happy just batch prepping the item I plan on eating that week."
+ * Before this, the only place a required component surfaced during
+ * planning was AddToPlanSheet's one-shot prompt at the moment of adding
+ * the meal — answer "not now" and it never came back.
+ *
+ * An already-planned component stays ON the list rather than being
+ * filtered out, marked as planned. That state is the answer to the
+ * question being asked: seeing that the week's one requirement is already
+ * covered is what tells you there is nothing else to prep.
+ *
+ * The add fires the same `plan.add_entry` with `slot: 'batch_prep'` and
+ * `autoAdded: true` that AddToPlanSheet's prompt does — deliberately no
+ * new write path, same as the rest of guided pick (routes/pick.ts's
+ * header).
+ */
+function NeededComponents({
+  items,
   added,
   busy,
   onAdd,
 }: {
-  snack: SnackIngredient
-  added: boolean
+  items: RequiredComponent[]
+  added: number[]
   busy: boolean
-  onAdd: () => void
+  onAdd: (component: RequiredComponent) => void
 }) {
-  const meta = [snack.preferredBrand, snack.defaultStore].filter(Boolean).join(' · ')
-
   return (
-    <li className="flex items-center gap-3 rounded-[22px] bg-neutral-50 py-2 pr-2 pl-3">
-      <span aria-hidden="true" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent-100 text-accent-800">
-        <IconCart size={16} />
-      </span>
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="font-display text-[14px] leading-[1.3] font-semibold text-pretty">{snack.name}</span>
-        <span className="text-[11px] font-semibold text-neutral-600">{meta || 'From the pantry'}</span>
-      </span>
-      <button
-        type="button"
-        onClick={onAdd}
-        disabled={busy || added}
-        aria-label={added ? `${snack.name} is on the grocery list` : `Add ${snack.name} to the grocery list`}
-        className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white disabled:opacity-70 ${
-          added ? 'bg-sage-700 hover:bg-sage-800' : 'bg-accent-700 hover:bg-accent-800'
-        } ${FOCUS_RING}`}
-      >
-        {added ? <IconCheck size={18} strokeWidth={3.2} /> : <IconPlus size={18} strokeWidth={3.2} />}
-      </button>
-    </li>
+    <div className="flex flex-col gap-1.5">
+      <p className="px-1 text-[10.5px] font-extrabold tracking-[0.08em] text-accent-800">NEEDED FOR WHAT YOU'VE PLANNED</p>
+      <ul className="flex flex-col gap-2">
+        {items.map((c) => {
+          const isPlanned = c.alreadyPlanned || added.includes(c.recipeId)
+          const meals = c.forMeals.join(', ')
+          return (
+            <li key={c.recipeId} className="flex items-center gap-3 rounded-[22px] bg-accent-50 py-2 pr-2 pl-3">
+              {/* The whole two-line block is the link, with vertical
+                  padding taking it to the 44px tap floor. A link around
+                  the title alone measured 18px tall in blend-preview —
+                  which is the kind of thing that harness exists to catch
+                  and the test suite cannot see. */}
+              <Link to={`/recipes/${c.slug}`} className="flex min-h-11 min-w-0 flex-1 flex-col justify-center gap-0.5 py-1">
+                <span className="font-display truncate text-[14px] leading-[1.3] font-semibold">{c.title}</span>
+                <span className="truncate text-[11px] font-semibold text-neutral-600">
+                  {meals === '' ? 'Needed this week' : `for ${meals}`}
+                </span>
+              </Link>
+              <button
+                type="button"
+                onClick={() => onAdd(c)}
+                disabled={busy || isPlanned}
+                aria-label={isPlanned ? `${c.title} is already in batch prep` : `Add ${c.title} to batch prep`}
+                className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white disabled:opacity-70 ${
+                  isPlanned ? 'bg-sage-700' : 'bg-accent-700 hover:bg-accent-800'
+                } ${FOCUS_RING}`}
+              >
+                {isPlanned ? <IconCheck size={18} strokeWidth={3.2} /> : <IconPlus size={18} strokeWidth={3.2} />}
+              </button>
+            </li>
+          )
+        })}
+      </ul>
+    </div>
   )
 }
 
@@ -433,7 +497,7 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [excluded, setExcluded] = useState<number[]>(initialSession.excluded)
   const [added, setAdded] = useState<number[]>(initialSession.added)
   const [addedEntries, setAddedEntries] = useState<PlanEntry[]>(initialSession.addedEntries)
-  const [addedSnackIds, setAddedSnackIds] = useState<number[]>(initialSession.addedSnackIds)
+
 
   const [acceptedNudge, setAcceptedNudge] = useState(initialSession.acceptedNudge)
   const [nudgeDismissed, setNudgeDismissed] = useState(initialSession.nudgeDismissed)
@@ -449,7 +513,7 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
   // entries on top of whatever `fetchPlan` last returned — deduped by
   // recipeId once the real fetch catches up.
   const [plan, setPlan] = useState<PlanApiType | undefined>(undefined)
-  const [snacks, setSnacks] = useState<SnackIngredient[]>([])
+
 
   const mergedPlanEntries = useMemo(() => {
     const known = new Set((plan?.entries ?? []).map((e) => e.recipeId))
@@ -488,7 +552,6 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
         excluded,
         added,
         addedEntries,
-        addedSnackIds,
         acceptedNudge,
         nudgeDismissed,
       }
@@ -498,7 +561,7 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
       // broken screen; losing persistence for this session is a minor
       // regression, not a crash.
     }
-  }, [cuisines, slots, maxCookTime, useUp, onSpecial, avoid, result, excluded, added, addedEntries, addedSnackIds, acceptedNudge, nudgeDismissed])
+  }, [cuisines, slots, maxCookTime, useUp, onSpecial, avoid, result, excluded, added, addedEntries, acceptedNudge, nudgeDismissed])
 
   const loadOptions = useCallback(() => {
     setError(null)
@@ -512,12 +575,6 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
   }, [onUnauthorized])
 
   useEffect(loadOptions, [loadOptions])
-
-  useEffect(() => {
-    fetchSnackIngredients()
-      .then(setSnacks)
-      .catch(() => setSnacks([]))
-  }, [])
 
   useEffect(() => {
     fetchPlan()
@@ -635,10 +692,10 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
 
   /** A section's own reroll: pins every card OUTSIDE that slot, excludes
    * every card currently IN it, so only that section's suggestions change. */
-  async function rerollSection(slot: PickSlot) {
+  async function rerollSection(slots: PickSlot[]) {
     if (result === null) return
-    const inSection = result.cards.filter((c) => c.slot === slot)
-    const pinned = result.cards.filter((c) => c.slot !== slot).map((c) => ({ slot: c.slot, recipeId: c.recipeId }))
+    const inSection = result.cards.filter((c) => slots.includes(c.slot))
+    const pinned = result.cards.filter((c) => !slots.includes(c.slot)).map((c) => ({ slot: c.slot, recipeId: c.recipeId }))
     const nextExcluded = [...excluded, ...inSection.map((c) => c.recipeId)]
     setExcluded(nextExcluded)
     await run({ locked: pinned, exclude: nextExcluded, seed: Math.floor(Math.random() * 1_000_000) })
@@ -700,19 +757,36 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
   }
 
   /**
-   * A pantry snack (an `ingredients` row people buy, not cook) is a
-   * shopping-list item, not a meal — it fires `grocery.add_manual`, never
-   * `plan.add_entry`. Planning a bag of chips into a slot would make
-   * Home's pool read like the household is sitting down to a dinner of
-   * Takis. Payload shape matches QuickAdd's linked-ingredient add exactly.
+   * Adds a required component to batch prep — the same `plan.add_entry`
+   * with `slot: 'batch_prep'` and `autoAdded: true` that AddToPlanSheet's
+   * one-shot prompt fires (ops.ts:111 documents why accepting that prompt
+   * deliberately has no op of its own).
    */
-  async function addSnack(snack: SnackIngredient) {
+  async function addComponent(component: RequiredComponent) {
     setBusy(true)
-    const ok = await submitOp('grocery.add_manual', { listId: null, ingredientId: snack.ingredientId })
+    const ok = await submitOp('plan.add_entry', {
+      recipeId: component.recipeId,
+      slot: 'batch_prep',
+      assignedDate: null,
+      autoAdded: true,
+    })
     setBusy(false)
     if (ok) {
-      setAddedSnackIds((prev) => [...prev, snack.ingredientId])
-      flash(`Added ${snack.name} to the grocery list`)
+      setAdded((prev) => [...prev, component.recipeId])
+      setAddedEntries((prev) => [
+        ...prev,
+        syntheticEntry({
+          recipeId: component.recipeId,
+          slug: component.slug,
+          title: component.title,
+          heroImageKey: component.heroImageKey,
+          mealType: null,
+          cuisine: null,
+          cookTimeMinutes: null,
+          slot: 'batch_prep',
+        }),
+      ])
+      flash(`Added ${component.title} to batch prep`)
     }
   }
 
@@ -793,34 +867,41 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
   }
 
   const filterCount = cuisines.length + slots.length + (maxCookTime !== null ? 1 : 0) + useUp.length + onSpecial.length + avoid.length
-  const totalAdded = added.length + addedSnackIds.length
+  const totalAdded = added.length
 
-  function slotSection(slot: PickSlot) {
-    const cards = cardsBySlot.get(slot) ?? []
-    const requested = requestedCountFor(slot)
-    const shortfalls = (result?.shortfalls ?? []).filter((s) => s.slot === slot)
-    const isBreakfast = slot === 'breakfast'
-    const isSnack = slot === 'snack'
-    const hasRotation = isBreakfast && (result?.breakfasts.length ?? 0) > 0
-    const hasNudge = isBreakfast && result?.nudge != null && !nudgeDismissed
-    const hasPantrySnacks = isSnack && snacks.length > 0
+  /**
+   * Components the pool already requires. Merged with anything added this
+   * session so a just-added one flips to "planned" without waiting for the
+   * plan refetch, same reason `addedEntries` exists.
+   */
+  const neededComponents = plan?.requiredComponents ?? []
 
-    // Breakfast's rotation/nudge and the snack section's pantry items come
-    // from their own server-side logic, not the ranked `cards` list — they
-    // render regardless of whether suggestions were asked for. Everything
-    // else only shows once something was actually requested.
-    if (requested === 0 && cards.length === 0 && !hasRotation && !hasNudge && !hasPantrySnacks) return null
+  function pickSection(def: (typeof PICK_SECTIONS)[number]) {
+    const cards = def.slots.flatMap((s) => cardsBySlot.get(s) ?? [])
+    const requested = def.slots.reduce((n, s) => n + requestedCountFor(s), 0)
+    const shortfalls = (result?.shortfalls ?? []).filter((s) => def.slots.includes(s.slot))
+    const carriesBreakfast = def.slots.includes('breakfast')
+    const isBatchPrep = def.key === 'batch_prep'
+    const hasRotation = carriesBreakfast && (result?.breakfasts.length ?? 0) > 0
+    const hasNudge = carriesBreakfast && result?.nudge != null && !nudgeDismissed
+    const hasNeededComponents = isBatchPrep && neededComponents.length > 0
+
+    // Breakfast's rotation/nudge and batch prep's required-component list
+    // come from their own server-side logic, not the ranked `cards` list —
+    // they render regardless of whether suggestions were asked for.
+    // Everything else only shows once something was actually requested.
+    if (requested === 0 && cards.length === 0 && !hasRotation && !hasNudge && !hasNeededComponents) return null
 
     return (
-      <section key={slot} className="flex flex-col gap-2.5 rounded-[26px] bg-neutral-0 p-3 shadow-sm shadow-neutral-900/8">
+      <section key={def.key} className="flex flex-col gap-2.5 rounded-[26px] bg-neutral-0 p-3 shadow-sm shadow-neutral-900/8">
         <div className="flex items-center justify-between gap-2 px-1">
-          <h2 className="text-[19px]">{SLOT_SECTION_LABELS[slot]}</h2>
+          <h2 className="text-[19px]">{def.label}</h2>
           {requested > 0 && (
             <button
               type="button"
-              onClick={() => rerollSection(slot)}
+              onClick={() => rerollSection(def.slots)}
               disabled={busy}
-              aria-label={`Reroll ${SLOT_SECTION_LABELS[slot]}`}
+              aria-label={`Reroll ${def.label}`}
               className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-neutral-50 text-neutral-700 hover:bg-neutral-100 disabled:opacity-50 ${FOCUS_RING}`}
             >
               <IconRefresh size={16} strokeWidth={2.9} />
@@ -828,7 +909,9 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
           )}
         </div>
 
-        {isBreakfast && hasRotation && (
+        {hasNeededComponents && <NeededComponents items={neededComponents} added={added} busy={busy} onAdd={addComponent} />}
+
+        {carriesBreakfast && hasRotation && (
           <div className="flex flex-col gap-1.5">
             {/* §6.4.1: breakfasts are deliberately never asked about for
                 the rotation itself — it fills in on its own. */}
@@ -843,7 +926,7 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
           </div>
         )}
 
-        {isBreakfast && hasNudge && (
+        {carriesBreakfast && hasNudge && (
           <div className="flex flex-col gap-2 rounded-[22px] bg-sage-100 p-3">
             <p className="text-[10.5px] font-extrabold tracking-[0.1em] text-sage-900">SOMETHING NEW FOR BREAKFAST?</p>
             <p className="text-[15px] font-bold">{result!.nudge!.title}</p>
@@ -889,19 +972,8 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
 
         {requested > 0 && cards.length === 0 && !busy && (
           <p className="px-1.5 text-[13px] font-semibold text-neutral-600">
-            Nothing matches for {SLOT_SECTION_LABELS[slot].toLowerCase()} — loosen a filter, or clear them all above.
+            Nothing matches for {def.label.toLowerCase()} — loosen a filter, or clear them all above.
           </p>
-        )}
-
-        {isSnack && hasPantrySnacks && (
-          <div className="flex flex-col gap-1.5">
-            <p className="px-1 text-[10.5px] font-extrabold tracking-[0.08em] text-neutral-600">FROM THE PANTRY</p>
-            <ul className="flex flex-col gap-2">
-              {snacks.map((s) => (
-                <PantrySnackRow key={s.ingredientId} snack={s} added={addedSnackIds.includes(s.ingredientId)} busy={busy} onAdd={() => addSnack(s)} />
-              ))}
-            </ul>
-          </div>
         )}
       </section>
     )
@@ -1000,7 +1072,7 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
         <span className="text-xs font-bold text-sage-800">{totalAdded} added</span>
       </div>
 
-      {SLOT_ORDER.map((slot) => slotSection(slot))}
+      {PICK_SECTIONS.map((def) => pickSection(def))}
 
       <button
         type="button"
@@ -1010,6 +1082,23 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
         Done — {totalAdded} added
         <IconCheck size={19} />
       </button>
+
+      {/* Below the confirmation bar on purpose, and deliberately NOT inside
+          it: this adds to the GROCERY LIST, not to the plan, so it must
+          not read as part of the "Done — N added" count above it. Asked
+          for directly — "it's natural for us to plan for other one-off
+          items at the same time as the meal plan". It is also where the
+          pantry-snack list went: a bag of crisps was never a meal, and
+          scrolling a hundred of them inside a meal planner was the
+          complaint that started this.
+
+          Not auto-focused (see QuickAddSearch): grabbing focus here would
+          throw up the keyboard and jump the scroll every time the planner
+          loads. */}
+      <section className="flex flex-col gap-1.5 rounded-[26px] bg-neutral-0 pt-3 pb-1 shadow-sm shadow-neutral-900/8">
+        <p className="px-4 text-[10.5px] font-extrabold tracking-[0.08em] text-neutral-600">ANYTHING ELSE FOR THE LIST?</p>
+        <QuickAddSearch clearOnAdd onAdded={flash} />
+      </section>
 
       <Toast message={message} />
     </div>

@@ -9,6 +9,7 @@ import { ErrorBoundary } from './components/ErrorBoundary'
 import { Home } from './pages/Home'
 import { canGoBack, navigate, RouterProvider, useRoute } from './router'
 import { useGroceryNeededCount } from './lib/useGroceryCount'
+import { NewPlanPrompt } from './components/NewPlanPrompt'
 import { PlusMenu } from './components/PlusMenu'
 import { QuickAdd, type QuickAddMode } from './components/QuickAdd'
 import { Toast, useToast } from './components/Toast'
@@ -168,6 +169,7 @@ function AppShell({ onUnauthorized }: { onUnauthorized: () => void }) {
   // mounted underneath updates itself via its cache subscription, with no
   // callback plumbing from here down.
   const [plusOpen, setPlusOpen] = useState(false)
+  const [newPlanOpen, setNewPlanOpen] = useState(false)
   const [sheetMode, setSheetMode] = useState<QuickAddMode | null>(null)
   const { message, flash } = useToast()
   // Keyed so switching screens always mounts a fresh boundary — a crash on
@@ -218,8 +220,13 @@ function AppShell({ onUnauthorized }: { onUnauthorized: () => void }) {
             setPlusOpen(false)
             setSheetMode('out')
           }}
+          onNewPlan={() => {
+            setPlusOpen(false)
+            setNewPlanOpen(true)
+          }}
         />
       )}
+      {newPlanOpen && <NewPlanPrompt onClose={() => setNewPlanOpen(false)} />}
       {sheetMode && (
         <QuickAdd
           mode={sheetMode}
