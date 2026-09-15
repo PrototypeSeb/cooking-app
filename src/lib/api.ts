@@ -527,6 +527,13 @@ export interface GroceryList {
    * (IndexedDB survives a deploy) still parses — read it as `?? []`.
    */
   pantryCovered?: GroceryItem[]
+  /**
+   * Planned meals this list has never been built against. Non-empty means
+   * the pool has moved on since the last rebuild — no op regenerates the
+   * list, so this is ordinary rather than exceptional. Optional for the
+   * same older-cache reason as above.
+   */
+  unbuiltMeals?: string[]
 }
 
 async function refreshGroceryList(): Promise<GroceryList> {

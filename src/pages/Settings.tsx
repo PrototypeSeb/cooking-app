@@ -302,7 +302,7 @@ export function Settings({ onUnauthorized }: { onUnauthorized: () => void }) {
         <h2 className="text-sm font-medium text-neutral-800">Breakfast rotation</h2>
         {/* neutral-600, not -500: -500 measured ~3.7:1 against this card
             background, under WCAG AA's 4.5:1. */}
-        <p className="text-xs text-neutral-600">These fill in automatically each week. No weekly decision needed.</p>
+        <p className="text-xs text-neutral-600">These fill in automatically whenever you plan. No decision needed.</p>
 
         {data.rotation.length === 0 && removedRotation.length === 0 ? (
           <p className="text-sm text-neutral-600">Nothing in the rotation yet — add a few below.</p>

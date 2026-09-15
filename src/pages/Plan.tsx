@@ -19,12 +19,14 @@ import { SkeletonBlock, SkeletonText } from '../components/Skeleton'
 import { Toast, useToast } from '../components/Toast'
 
 /**
- * "This week's pool" — the screen formerly called Plan, rebuilt for Blend
- * (2026-08-18).
+ * "Your pool" — the screen formerly called Plan, rebuilt for Blend
+ * (2026-08-18), and no longer scoped to a week at all (Session 10; see
+ * grocery/plan-lookup.ts for why the boundary was deleted rather than
+ * moved).
  *
  * THE CHANGE, stated plainly because it contradicts a shipped spec: the
  * seven-day drag-and-drop week grid is gone, along with day assignment as
- * a user-facing idea. PRD §6.5 F6 ("Week view — drag and drop recipes onto
+ * a user-facing idea. PRD §6.7 F7 ("Week view — drag and drop recipes onto
  * days") is retired by direct user decision this session. What's left is
  * the pool the PRD always said was the real model — §6.1's own words, "a
  * *list*, not a calendar... the whole pool is visible at once so a meal can

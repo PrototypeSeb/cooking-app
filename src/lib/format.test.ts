@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { currentWeekDates, dayChipLabel, formatAmount, isToday } from './format'
+import { formatAmount, isToday } from './format'
 
 describe('formatAmount', () => {
   it('renders common cooking fractions as glyphs', () => {
@@ -41,22 +41,6 @@ describe('formatAmount', () => {
   })
 })
 
-describe('dayChipLabel', () => {
-  it('renders a short weekday label for an assigned date', () => {
-    expect(dayChipLabel('2026-08-11')).toBe('Tue')
-  })
-
-  it('is not shifted by a negative-UTC-offset timezone', () => {
-    // 2026-08-09 is a Sunday — a UTC-parsed Date in a US timezone would
-    // print Saturday instead if this used `new Date('2026-08-09')`.
-    expect(dayChipLabel('2026-08-09')).toBe('Sun')
-  })
-
-  it('returns a neutral label for a meal still floating in the pool', () => {
-    expect(dayChipLabel(null)).toBe('Unassigned')
-  })
-})
-
 describe('isToday', () => {
   it('is true when the assigned date matches the given now', () => {
     expect(isToday('2026-08-06', new Date(2026, 7, 6, 9, 0))).toBe(true)
@@ -71,15 +55,3 @@ describe('isToday', () => {
   })
 })
 
-describe('currentWeekDates', () => {
-  it('returns 7 consecutive dates starting Monday', () => {
-    const dates = currentWeekDates(new Date(2026, 7, 6)) // Thursday, Aug 6 2026
-    expect(dates).toEqual(['2026-08-03', '2026-08-04', '2026-08-05', '2026-08-06', '2026-08-07', '2026-08-08', '2026-08-09'])
-  })
-
-  it('anchors to the same Monday when given that week\'s Sunday', () => {
-    const dates = currentWeekDates(new Date(2026, 7, 9)) // Sunday
-    expect(dates[0]).toBe('2026-08-03')
-    expect(dates[6]).toBe('2026-08-09')
-  })
-})

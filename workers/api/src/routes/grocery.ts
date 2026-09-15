@@ -332,7 +332,7 @@ export async function getGroceryList(db: D1Database): Promise<Response> {
   const plan = await getOrCreateCurrentPlan(db)
   const list = await getOrCreateActiveList(db, plan.id)
 
-  const [listStatus, itemsRes, sourcesRes, pantryRes] = await Promise.all([
+  const [listStatus, itemsRes, sourcesRes, pantryRes, unbuiltRes] = await Promise.all([
     getActiveListStatus(db, list.id),
     db
       .prepare(
@@ -364,6 +364,46 @@ export async function getGroceryList(db: D1Database): Promise<Response> {
       status: string
       manual_override: number
     }>(),
+    /**
+     * Planned meals this list has never been built against.
+     *
+     * NO OP REGENERATES THE GROCERY LIST — not `plan.add_entry`, not any
+     * of the others; `rebuildGroceryList` is reachable only from the two
+     * Rebuild buttons (index.ts's single POST route). That is a
+     * deliberate design (a rebuild is slow and deletes every `needed`
+     * row, so it must not fire on a tap), but it means adding a meal and
+     * not pressing Rebuild produces a list that silently does not include
+     * it — which is the second half of what was reported as "items I
+     * didn't see on my list".
+     *
+     * Detected by attribution rather than by timestamp: a recipe in the
+     * plan with no `grocery_item_sources` row on this list was never part
+     * of a build. Timestamps would have needed a new column, and
+     * `grocery_items.updated_at` moves every time something is checked
+     * off, so a mid-trip tap would have cleared the warning.
+     *
+     * Known false positive, accepted: a planned recipe whose every
+     * ingredient is flagged never-purchase, or which has no ingredients
+     * at all, contributes no sources and so always reads as unbuilt. Both
+     * are rare, both are surfaced elsewhere (the recipe-gaps screen finds
+     * the second), and the cost is a hint suggesting a rebuild that would
+     * change nothing.
+     */
+    db
+      .prepare(
+        `SELECT r.title
+           FROM meal_plan_entries e
+           JOIN recipes r ON r.id = e.recipe_id
+          WHERE e.plan_id = ? AND e.status != 'skipped'
+            AND NOT EXISTS (
+              SELECT 1 FROM grocery_item_sources s
+                JOIN grocery_items gi ON gi.id = s.grocery_item_id
+               WHERE gi.list_id = ? AND s.recipe_id = e.recipe_id
+            )
+          ORDER BY r.title;`,
+      )
+      .bind(plan.id, list.id)
+      .all<{ title: string }>(),
   ])
 
   const sourcesByItem = new Map<number, SourceRow[]>()
@@ -433,5 +473,7 @@ export async function getGroceryList(db: D1Database): Promise<Response> {
      * See migration 0011.
      */
     pantryCovered: items.filter((i) => i.pantryCovered),
+    /** Titles of planned meals this list has never been built against. */
+    unbuiltMeals: unbuiltRes.results.map((r) => r.title),
   })
 }

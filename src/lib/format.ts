@@ -44,21 +44,6 @@ export function formatAmount(amount: number): string {
   return rounded.toString()
 }
 
-const DAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
-
-/**
- * §6.1's day chip — "Tue" for an assigned meal, or a neutral label for
- * one still floating in the pool. Parses the date string's own calendar
- * components rather than going through `new Date('YYYY-MM-DD')` (which
- * parses as UTC midnight and can print the *previous* day in a
- * negative-UTC-offset timezone) — the plan's dates are calendar dates,
- * not instants, so this must never be timezone-sensitive.
- */
-export function dayChipLabel(assignedDate: string | null): string {
-  if (assignedDate === null) return 'Unassigned'
-  const [year, month, day] = assignedDate.split('-').map(Number)
-  return DAY_LABELS[new Date(year, month - 1, day).getDay()]
-}
 
 /**
  * "2 Sep" — the short form Blend uses for a freezer item's keeps-until
@@ -97,20 +82,3 @@ function toDateString(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
-/**
- * The current Monday–Sunday, as 'YYYY-MM-DD' strings, for the §6.7 day
- * picker. Local-calendar based — these are days a household experiences
- * in its own timezone; assignedDate is stored and rendered as an opaque
- * date string either way.
- *
- * Vestigial: day assignment was removed from the app (PRD §6.5 F6 retired)
- * and nothing calls this. The server no longer has a week boundary at all —
- * see grocery/plan-lookup.ts for why that calculation was deleted rather
- * than moved.
- */
-export function currentWeekDates(now: Date = new Date()): string[] {
-  const day = now.getDay() // 0 = Sunday .. 6 = Saturday
-  const diffToMonday = day === 0 ? -6 : 1 - day
-  const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() + diffToMonday)
-  return Array.from({ length: 7 }, (_, i) => toDateString(new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + i)))
-}

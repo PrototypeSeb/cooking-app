@@ -427,7 +427,7 @@ Draft 3 specifics that are easy to undo by accident:
 And from the first pass, still load-bearing:
 
 - **Day assignment is gone from the app**, by direct user decision. No week
-  grid, no day chips, no "Tonight". PRD §6.5 F6 is retired. `plan.move_entry`
+  grid, no day chips, no "Tonight". PRD §6.7 F7 is retired. `plan.move_entry`
   and `assigned_date` still exist server-side; nothing in the client uses
   them. `@dnd-kit/core` is now an unused dependency, left in deliberately.
 - **Three colors deliberately differ from the canvas**, because the canvas

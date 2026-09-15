@@ -22,7 +22,7 @@
  * relocate the same failure onto whoever plans the day before it. The
  * defect is the timer itself: a clock the user cannot see must not discard
  * data they haven't finished with. Day assignment was deliberately removed
- * from this app (no week grid, no day chips, PRD §6.5 F6 retired) and Home
+ * from this app (no week grid, no day chips, PRD §6.7 F7 retired) and Home
  * is a pool — so the week bucket was vestigial plumbing from a retired
  * design whose only remaining effect was expiring plans on a schedule.
  *

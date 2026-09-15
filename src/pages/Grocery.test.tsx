@@ -712,3 +712,44 @@ describe('Grocery — pantry-covered section', () => {
     expect(screen.queryByRole('button', { name: /Already in your pantry/ })).toBeNull()
   })
 })
+
+/**
+ * The second half of the reported missing-items bug: NO op regenerates the
+ * grocery list. Adding a meal and not pressing Rebuild leaves it off the
+ * list with nothing saying so.
+ */
+describe('Grocery — meals the list was never built against', () => {
+  it('names the meal and offers a rebuild', async () => {
+    vi.spyOn(api, 'fetchGroceryList').mockResolvedValue(makeList({ unbuiltMeals: ['Blackstone Chicken Shawarma Plate'] }))
+    render(<Grocery onUnauthorized={vi.fn()} />)
+
+    expect(await screen.findByText(/Blackstone Chicken Shawarma Plate is in your pool but isn't on this list yet/)).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Rebuild the list' })).toBeTruthy()
+  })
+
+  it('summarises several without listing all of them', async () => {
+    vi.spyOn(api, 'fetchGroceryList').mockResolvedValue(
+      makeList({ unbuiltMeals: ['A', 'B', 'C', 'D', 'E'] }),
+    )
+    render(<Grocery onUnauthorized={vi.fn()} />)
+
+    expect(await screen.findByText(/5 meals in your pool aren't on this list yet: A, B, C, and 2 more/)).toBeTruthy()
+  })
+
+  it('says nothing when the list is in step with the pool', async () => {
+    vi.spyOn(api, 'fetchGroceryList').mockResolvedValue(makeList({ unbuiltMeals: [] }))
+    render(<Grocery onUnauthorized={vi.fn()} />)
+
+    await screen.findByText('Bacon')
+    expect(screen.queryByRole('button', { name: 'Rebuild the list' })).toBeNull()
+  })
+
+  it('says nothing once the trip is finished', async () => {
+    vi.spyOn(api, 'fetchGroceryList').mockResolvedValue(
+      makeList({ unbuiltMeals: ['Something'], completedAt: '2026-09-14T10:00:00Z' }),
+    )
+    render(<Grocery onUnauthorized={vi.fn()} />)
+
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Rebuild the list' })).toBeNull())
+  })
+})

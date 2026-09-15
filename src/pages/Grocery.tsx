@@ -794,6 +794,7 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
   // `?? []` because a list cached by an older build (IndexedDB survives a
   // deploy) has no such key at all.
   const coveredItems = list.pantryCovered ?? []
+  const unbuiltMeals = list.unbuiltMeals ?? []
 
   const neededStaples = list.staples.filter((i) => i.status === 'needed')
   const resolvedStaples = list.staples.filter((i) => i.status !== 'needed')
@@ -927,6 +928,34 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
               Dismiss
             </button>
           </div>
+        </div>
+      )}
+
+      {/* No op regenerates the list — `rebuildGroceryList` is reachable only
+          from this screen's own button and Plan's. That is deliberate (a
+          rebuild is slow and deletes every `needed` row), but it means
+          adding a meal and not pressing Rebuild silently leaves it off the
+          list, which is half of what was reported as missing items. Naming
+          the meals rather than saying "the list may be out of date": the
+          specific titles are what make it obvious whether it matters right
+          now. Not shown while a rebuild is in flight, and not shown at all
+          once the trip is finished. */}
+      {unbuiltMeals.length > 0 && !rebuilding && list.completedAt === null && (
+        <div className="flex flex-col gap-2 rounded-[26px] bg-sage-100 p-4 text-[13px] font-semibold text-sage-900">
+          <p className="leading-[1.5]">
+            {unbuiltMeals.length === 1
+              ? `${unbuiltMeals[0]} is in your pool but isn't on this list yet.`
+              : `${unbuiltMeals.length} meals in your pool aren't on this list yet: ${unbuiltMeals.slice(0, 3).join(', ')}${
+                  unbuiltMeals.length > 3 ? `, and ${unbuiltMeals.length - 3} more` : ''
+                }.`}
+          </p>
+          <button
+            type="button"
+            onClick={handleRebuild}
+            className="inline-flex min-h-11 w-fit items-center rounded-full bg-neutral-0 px-3.5 text-xs font-bold text-sage-900 hover:bg-sage-50"
+          >
+            Rebuild the list
+          </button>
         </div>
       )}
 

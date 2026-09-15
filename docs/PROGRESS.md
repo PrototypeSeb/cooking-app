@@ -2920,7 +2920,7 @@ was deliberately removed" before assuming anything below is an oversight.
 
 Blend's thesis is **"a pool of meals, not a calendar."** Its Plan screen has
 no days on it at all. The app had a seven-day drag-and-drop week grid
-(PRD §6.5 F6), day chips, and a "Tonight" callout on Home.
+(PRD §6.7 F7), day chips, and a "Tonight" callout on Home.
 
 Offered three options — keep the grid and restyle it, put it behind a
 toggle, or drop it entirely — Sebastian chose **drop it entirely**. So:
@@ -2938,7 +2938,7 @@ toggle, or drop it entirely — Sebastian chose **drop it entirely**. So:
   `package.json` — removing a dependency is the user's call, not a side
   effect of a design change.
 
-PRD §6.5 F6 is retired by this decision, and §6.1's "Tonight callout" with
+PRD §6.7 F7 is retired by this decision, and §6.1's "Tonight callout" with
 it. §6.1's *other* claim — "a *list*, not a calendar… the whole pool is
 visible at once so a meal can be cooked out of order without re-planning" —
 is what the app now actually is.
@@ -4805,7 +4805,7 @@ not yet bitten him.
 just relocates the same failure onto whoever plans the day before it. The
 defect is the timer: a clock the user cannot see must not discard data
 they haven't finished with. Day assignment was already removed from this
-app (no week grid, no day chips, §6.5 F6 retired) and Home is a pool — so
+app (no week grid, no day chips, §6.7 F7 retired) and Home is a pool — so
 the week bucket was vestigial plumbing from a retired design whose only
 remaining live effect was expiring plans on a schedule.
 

@@ -189,7 +189,7 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
       .catch((err) => {
         if (err instanceof UnauthorizedError) onUnauthorized()
         // fetchRecipeDetail already tried the offline cache (populated for
-        // this week's planned recipes only, §8.4) before rejecting — this
+        // the recipes in the pool only, §8.4) before rejecting — this
         // means genuinely nothing cached for this one, not a real failure.
         else if (err instanceof OfflineError) setError('offline')
         else setError('other')
@@ -201,7 +201,7 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
   if (error === 'offline') {
     return (
       <p className="p-6 text-center text-sm text-neutral-700">
-        This recipe isn't available offline — only this week's planned recipes are cached for the store.
+        This recipe isn't available offline — only the recipes in your pool are cached for the store.
       </p>
     )
   }
