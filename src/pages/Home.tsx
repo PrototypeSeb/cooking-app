@@ -90,6 +90,15 @@ export function Home({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [neededCount, setNeededCount] = useState<number | null>(null)
   const [preview, setPreview] = useState<Array<{ id: number; name: string; aisle: string | null }>>([])
   const [error, setError] = useState(false)
+  /**
+   * Purely so the retry button can acknowledge the tap. Reported as "a
+   * Reload button that doesn't do anything": when the underlying request
+   * is failing persistently — a 500, say — `load()` clears the error,
+   * re-requests, and sets it straight back, all within one frame. Nothing
+   * on screen changed, so the button read as dead when it was in fact
+   * working exactly as written and reporting the truth.
+   */
+  const [retrying, setRetrying] = useState(false)
   const [quickAddOpen, setQuickAddOpen] = useState(false)
   // Lazy initialiser, not an effect: this decides whether a row renders at
   // all, and reading it a tick late would pop the row in after paint.
@@ -98,9 +107,16 @@ export function Home({ onUnauthorized }: { onUnauthorized: () => void }) {
   const now = useMemo(() => new Date(), [])
 
   const load = useCallback(() => {
-    setError(false)
+    // `error` is deliberately NOT cleared here. Clearing it up front drops
+    // straight to the loading skeleton, and when the request is failing
+    // persistently the whole cycle finishes inside a frame — so the error
+    // card flashed to a skeleton and back and the retry button read as
+    // dead. Keeping the card up, with the button saying "Trying…", means
+    // the tap is visibly acknowledged whether or not it succeeds.
+    setRetrying(true)
     Promise.all([fetchPlan(), fetchGroceryList()])
       .then(([p, g]) => {
+        setError(false)
         setPlan(p)
         const needed = g.items.filter((i) => i.status === 'needed')
         setNeededCount(needed.length)
@@ -110,6 +126,7 @@ export function Home({ onUnauthorized }: { onUnauthorized: () => void }) {
         if (err instanceof UnauthorizedError) onUnauthorized()
         else setError(true)
       })
+      .finally(() => setRetrying(false))
   }, [onUnauthorized])
 
   useEffect(() => {
@@ -140,10 +157,21 @@ export function Home({ onUnauthorized }: { onUnauthorized: () => void }) {
   if (error) {
     return (
       <div className="flex flex-col items-center gap-4 p-8 text-center">
-        <p className="text-sm font-semibold text-neutral-700">Couldn't load your week.</p>
-        <button type="button" onClick={load} className="rounded-full bg-neutral-200 px-5 py-3 text-sm font-bold text-neutral-800 hover:bg-neutral-300">
-          Reload
+        {/* "your week" was stale copy — the pool has not been scoped to a
+            week since Session 10. */}
+        <p className="text-sm font-semibold text-neutral-700">Couldn't load your pool.</p>
+        <button
+          type="button"
+          onClick={load}
+          disabled={retrying}
+          className="min-h-11 rounded-full bg-neutral-200 px-5 py-3 text-sm font-bold text-neutral-800 hover:bg-neutral-300 disabled:opacity-60"
+        >
+          {retrying ? 'Trying…' : 'Try again'}
         </button>
+        <p className="max-w-xs text-xs leading-[1.5] font-semibold text-neutral-600">
+          If this keeps happening, your pool and grocery list are safe on the server — nothing here is stored only on this
+          device.
+        </p>
       </div>
     )
   }
@@ -158,7 +186,7 @@ export function Home({ onUnauthorized }: { onUnauthorized: () => void }) {
       <div
         className="mx-auto flex w-full max-w-3xl flex-col gap-[18px] px-3.5 pt-1.5 pb-28 sm:px-6 lg:max-w-4xl lg:pt-8 lg:pb-10"
         aria-busy="true"
-        aria-label="Loading your week"
+        aria-label="Loading your pool"
       >
         <SkeletonText className="h-8 w-56" />
         <SkeletonBlock className="h-64 w-full" />

@@ -114,6 +114,14 @@ export async function getPlan(db: D1Database): Promise<Response> {
     // the user has already added to batch prep — it is a state on the row,
     // not a filter, because a component that IS planned is exactly the
     // reassurance the list exists to give.
+    //
+    // `recipes m` is the MEAL and `recipes c` is the COMPONENT — the same
+    // table joined twice, which is why both aliases are needed. Shipping
+    // this without the `m` join made the whole query fail with `no such
+    // column: m.title`, taking /api/plan to a 500 and every screen that
+    // reads it (Home, Plan, Pick) with it. See plans.sql.test.ts, added
+    // because neither the unit tests (fake D1, no SQL execution) nor the
+    // preview harness (stubs this endpoint) could catch it.
     db
       .prepare(
         `SELECT c.id, c.slug, c.title, c.keeps_days,
@@ -122,6 +130,7 @@ export async function getPlan(db: D1Database): Promise<Response> {
                 EXISTS (SELECT 1 FROM meal_plan_entries pe WHERE pe.plan_id = e.plan_id AND pe.recipe_id = c.id
                           AND pe.status != 'skipped') AS already_planned
            FROM meal_plan_entries e
+           JOIN recipes m ON m.id = e.recipe_id
            JOIN recipe_components rc ON rc.recipe_id = e.recipe_id AND rc.is_required = 1
            JOIN recipes c ON c.id = rc.component_recipe_id
           WHERE e.plan_id = ? AND e.status != 'skipped'

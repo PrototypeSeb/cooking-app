@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Home } from './Home'
 import * as api from '../lib/api'
@@ -73,5 +73,43 @@ describe('Home — what the redesign removed', () => {
 
     await screen.findByRole('heading', { name: 'Your pool' })
     expect(screen.queryByRole('button', { name: /Pick this week/ })).not.toBeInTheDocument()
+  })
+})
+
+/**
+ * Reported 2026-09-15 as "a Reload button that doesn't do anything". It was
+ * calling `load()` correctly; with the request failing persistently the
+ * whole clear-retry-fail cycle finished inside one frame, so nothing on
+ * screen ever changed and the button read as dead.
+ */
+describe('Home — the error state acknowledges a retry', () => {
+  it('re-requests when tapped, and says so while it is trying', async () => {
+    const fetchPlan = vi.spyOn(api, 'fetchPlan').mockRejectedValue(new Error('500'))
+    const fetchGrocery = vi.spyOn(api, 'fetchGroceryList').mockRejectedValue(new Error('500'))
+
+    render(<Home onUnauthorized={vi.fn()} />)
+
+    const button = await screen.findByRole('button', { name: 'Try again' })
+    expect(fetchPlan).toHaveBeenCalledTimes(1)
+
+    // BOTH have to hang for the in-flight label to be observable:
+    // `Promise.all` settles on the first rejection, so one fast failure
+    // ends the attempt regardless of what the other is doing.
+    const hang = () => new Promise<never>(() => {})
+    fetchPlan.mockImplementation(hang)
+    fetchGrocery.mockImplementation(hang)
+    fireEvent.click(button)
+
+    expect(await screen.findByRole('button', { name: 'Trying…' })).toBeDisabled()
+    expect(fetchPlan).toHaveBeenCalledTimes(2)
+  })
+
+  it('no longer calls the pool a week', async () => {
+    vi.spyOn(api, 'fetchPlan').mockRejectedValue(new Error('500'))
+    vi.spyOn(api, 'fetchGroceryList').mockRejectedValue(new Error('500'))
+
+    render(<Home onUnauthorized={vi.fn()} />)
+
+    expect(await screen.findByText(/Couldn't load your pool/)).toBeTruthy()
   })
 })
