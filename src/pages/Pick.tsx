@@ -27,7 +27,7 @@ import { RecipePickerSheet } from '../components/RecipePickerSheet'
 import { IconArrowLeft, IconCart, IconCheck, IconGrid, IconPlus, IconRefresh, IconRows } from '../components/BlendIcons'
 import { RecipeBlob, RecipeTile } from '../components/RecipePlaceholderArt'
 import { Toast, useToast } from '../components/Toast'
-import { Link, navigate } from '../router'
+import { canGoBack, Link, navigate } from '../router'
 
 /**
  * §6.4 guided pick — "the flow Notion structurally could not offer" —
@@ -716,6 +716,22 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
     }
   }
 
+  /**
+   * Leaves the board WITHOUT clearing the session — the opposite of
+   * `finish()`. Prefers real in-app history so arriving here from Plan's
+   * "Add more" lands back on the pool rather than skipping past it to
+   * Home; falls back to Home for a cold launch straight into /pick (the
+   * + menu's own navigation counts as history, so that path goes back to
+   * wherever the menu was opened from).
+   *
+   * The in-progress board survives in sessionStorage either way, and
+   * Home's "Back to planning" row is what makes that recoverable.
+   */
+  function goBack() {
+    if (canGoBack()) window.history.back()
+    else navigate('/home')
+  }
+
   async function finish() {
     if (result?.nudge && acceptedNudge) {
       await submitOp('plan.add_entry', { recipeId: result.nudge.recipeId, slot: 'breakfast', assignedDate: null })
@@ -896,7 +912,7 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
       <div className="flex items-center gap-2.5">
         <button
           type="button"
-          onClick={() => navigate('/home')}
+          onClick={goBack}
           aria-label="Back"
           className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-neutral-200 text-neutral-700 hover:bg-neutral-300 ${FOCUS_RING}`}
         >

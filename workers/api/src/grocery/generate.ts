@@ -99,12 +99,53 @@ export interface GeneratedLine {
   amountTotal: number | null
   unit: string | null
   source: 'from_meal' | 'from_component' | 'staple'
+  /**
+   * True (2026-09-14) when a planned meal genuinely asked for this line but
+   * the pantry says we already have it. Such a line is NOT a shopping line
+   * — routes/grocery.ts serves it in its own collapsed section — but it is
+   * a real row with real `sources`, so the shopper can see which meal
+   * wanted it and say "actually, I'm out". See `isPantryExcluded`.
+   *
+   * Deliberately a FLAG rather than a fifth `source` value: `source`
+   * records where a line came from (still true — it came from a meal or a
+   * component) and this records what we currently believe about the
+   * pantry. Keeping them separate also meant migration 0011 is one ADD
+   * COLUMN instead of a rebuild of `grocery_items`, which holds live
+   * checked-off shopping state and has nine-table-rebuild hazards on D1
+   * (CLAUDE.md, C-1). Never true on a staple line — a staple is already
+   * defined as something the pantry says is out.
+   */
+  pantryCovered: boolean
   store: string
   aisle: string
   sources: GrocerySource[] // empty for staple lines — no single recipe to attribute
 }
 
-/** Step 3: excluded when in_stock and not manually overridden onto the list. */
+/**
+ * Step 3: covered by the pantry when in_stock and not manually overridden
+ * onto the list.
+ *
+ * WHAT CHANGED, 2026-09-14, and why it matters more than it looks. This
+ * predicate used to DELETE the line — `ingredientRowsToContributions`
+ * filtered on it and the ingredient simply never appeared. That is how a
+ * planned meal could ask for turmeric, cinnamon, Greek yogurt and lemon
+ * and none of the four reached the shopper: the pantry said we had them.
+ * Often true, but 165 ingredients carry an `in_stock` flag inherited from
+ * the Notion migration that nobody has ever audited, and the shopper had
+ * no way at all to tell "we already have it" from "the app lost it".
+ *
+ * So this is now a PARTITION, not a filter. The line is still built, still
+ * carries its `grocery_item_sources` attribution (which meal wanted it),
+ * and still lands on the list — just as `source = 'pantry_covered'`, which
+ * routes/grocery.ts serves in its own collapsed section rather than in the
+ * aisles. See `buildMealDrivenLines`.
+ *
+ * Note the deliberate asymmetry with `isNeverPurchased`, which still drops
+ * silently. "We have it right now" is the app's inference off a stale flag
+ * and must be visible and reversible; "we never buy this" is an explicit
+ * standing decision the household already made, and re-surfacing it every
+ * rebuild would just be nagging.
+ */
 function isPantryExcluded(ingredientId: number | null, pantry: Map<number, PantryEntry>): boolean {
   if (ingredientId === null) return false // display-text-only lines have no pantry row — never excluded (§5.3)
   const entry = pantry.get(ingredientId)
@@ -138,15 +179,22 @@ function isNeverPurchased(ingredientId: number | null, displayText: string | nul
   return input.neverPurchaseTexts.has(normalizeForMatch(displayText ?? ''))
 }
 
+/**
+ * Splits a recipe's rows into the ones to buy and the ones the pantry says
+ * we already have. Never-purchase rows fall out of both — see
+ * `isPantryExcluded`'s note on why those two behave differently.
+ */
 function ingredientRowsToContributions(
   rows: RecipeIngredientRow[],
   source: 'from_meal' | 'from_component',
   assignedDate: string | null,
   input: GenerateInput,
-): Contribution[] {
-  return rows
-    .filter((row) => !isPantryExcluded(row.ingredientId, input.pantry) && !isNeverPurchased(row.ingredientId, row.displayText, input))
-    .map((row) => ({
+): { needed: Contribution[]; covered: Contribution[] } {
+  const needed: Contribution[] = []
+  const covered: Contribution[] = []
+  for (const row of rows) {
+    if (isNeverPurchased(row.ingredientId, row.displayText, input)) continue
+    const contribution: Contribution = {
       recipeId: row.recipeId,
       source,
       ingredientId: row.ingredientId,
@@ -154,7 +202,11 @@ function ingredientRowsToContributions(
       amount: row.amount,
       unit: row.unit,
       assignedDate,
-    }))
+    }
+    if (isPantryExcluded(row.ingredientId, input.pantry)) covered.push(contribution)
+    else needed.push(contribution)
+  }
+  return { needed, covered }
 }
 
 function resolveStoreAisle(ingredientId: number | null, ingredientMeta: Map<number, IngredientMeta>): { store: string; aisle: string } {
@@ -173,15 +225,45 @@ function isEarlierDate(candidate: string | null, current: string | null): boolea
   return candidate < current
 }
 
+/**
+ * Component recursion depth cap. A component requiring a component is
+ * legal in the schema (`recipe_components.recipe_id` has no is_component
+ * check on the PARENT side) and there are zero such rows in production
+ * today — which is exactly why the single-level walk this replaced looked
+ * correct for a year. Two levels is already beyond anything the library
+ * models; the cap exists so a cycle or a pathological chain degrades into
+ * a bounded walk rather than hanging a rebuild.
+ */
+const MAX_COMPONENT_DEPTH = 5
+
 export function buildMealDrivenLines(input: GenerateInput): GeneratedLine[] {
   const contributions: Contribution[] = []
+  const coveredContributions: Contribution[] = []
   /** componentRecipeId → earliest assigned_date among the meals requiring it. */
   const neededComponents = new Map<number, string | null>()
+
+  function take(rows: RecipeIngredientRow[], source: 'from_meal' | 'from_component', assignedDate: string | null) {
+    const { needed, covered } = ingredientRowsToContributions(rows, source, assignedDate, input)
+    contributions.push(...needed)
+    coveredContributions.push(...covered)
+  }
+
+  /** Records a required, not-in-stock component, keeping the earliest date. */
+  function requireComponent(componentRecipeId: number, assignedDate: string | null): boolean {
+    if (input.componentInStock.has(componentRecipeId)) return false
+    const existing = neededComponents.get(componentRecipeId)
+    if (existing === undefined) {
+      neededComponents.set(componentRecipeId, assignedDate)
+      return true
+    }
+    if (isEarlierDate(assignedDate, existing)) neededComponents.set(componentRecipeId, assignedDate)
+    return false
+  }
 
   for (const entry of input.entries) {
     // Step 1: this meal's own ingredients.
     const ownRows = input.recipeIngredientsByRecipe.get(entry.recipeId) ?? []
-    contributions.push(...ingredientRowsToContributions(ownRows, 'from_meal', entry.assignedDate, input))
+    take(ownRows, 'from_meal', entry.assignedDate)
 
     // Step 2 / D4: required components not currently in stock. The day
     // chip is carried through from the PARENT meal's assignedDate (§6.5.1
@@ -190,13 +272,9 @@ export function buildMealDrivenLines(input: GenerateInput): GeneratedLine[] {
     // list is what actually specifies the quantities.
     const requiredLinks = input.requiredComponentLinks.filter((link) => link.recipeId === entry.recipeId)
     for (const link of requiredLinks) {
-      if (input.componentInStock.has(link.componentRecipeId)) continue
       // Each out-of-stock component is resolved ONCE per rebuild, even when
       // several planned meals require it — see `neededComponents` below.
-      const existing = neededComponents.get(link.componentRecipeId)
-      if (existing === undefined || isEarlierDate(entry.assignedDate, existing)) {
-        neededComponents.set(link.componentRecipeId, entry.assignedDate)
-      }
+      requireComponent(link.componentRecipeId, entry.assignedDate)
     }
   }
 
@@ -227,24 +305,62 @@ export function buildMealDrivenLines(input: GenerateInput): GeneratedLine[] {
    * — "the day chip, carried through"): the component has to exist by the
    * first meal that needs it.
    */
-  for (const [componentRecipeId, assignedDate] of neededComponents) {
-    const componentRows = input.recipeIngredientsByRecipe.get(componentRecipeId) ?? []
-    contributions.push(...ingredientRowsToContributions(componentRows, 'from_component', assignedDate, input))
+  //
+  // Walked as a QUEUE rather than a single pass (2026-09-14): a component
+  // can itself require a component, and the flat `for (const [id] of
+  // neededComponents)` this replaced only ever read links whose
+  // `recipe_id` was a PLANNED MEAL. A sub-component's ingredients were
+  // therefore unreachable — not "deprioritised", never fetched at all.
+  // Zero rows in production hit this today, which is why 1245 tests and a
+  // year of daily use never surfaced it; it would have bitten silently the
+  // first time a marinade was factored out of a sauce. `requireComponent`
+  // returning false for an already-seen id is what terminates a cycle.
+  const queue: Array<{ recipeId: number; assignedDate: string | null; depth: number }> = [...neededComponents].map(
+    ([recipeId, assignedDate]) => ({ recipeId, assignedDate, depth: 0 }),
+  )
+  while (queue.length > 0) {
+    const { recipeId, assignedDate, depth } = queue.shift()!
+    const componentRows = input.recipeIngredientsByRecipe.get(recipeId) ?? []
+    take(componentRows, 'from_component', assignedDate)
+    if (depth >= MAX_COMPONENT_DEPTH) continue
+    for (const link of input.requiredComponentLinks) {
+      if (link.recipeId !== recipeId) continue
+      if (requireComponent(link.componentRecipeId, assignedDate)) {
+        queue.push({ recipeId: link.componentRecipeId, assignedDate, depth: depth + 1 })
+      }
+    }
   }
 
-  // Step 6: aggregate.
+  // Step 6: aggregate. The two partitions are aggregated SEPARATELY so a
+  // covered contribution can never sum into a to-buy line's quantity —
+  // "we have the turmeric" must not quietly change how much cumin the
+  // list asks for.
   const aggregated = aggregateContributions(contributions)
+  const aggregatedCovered = aggregateContributions(coveredContributions)
 
   // Step 7: resolve store/aisle per line.
-  return aggregated.map((line) => ({
-    ingredientId: line.ingredientId,
-    displayName: line.displayName,
-    amountTotal: line.amountTotal,
-    unit: line.unit,
-    source: line.source,
-    ...resolveStoreAisle(line.ingredientId, input.ingredientMeta),
-    sources: line.sources,
-  }))
+  return [
+    ...aggregated.map((line) => ({
+      ingredientId: line.ingredientId,
+      displayName: line.displayName,
+      amountTotal: line.amountTotal,
+      unit: line.unit,
+      source: line.source,
+      pantryCovered: false,
+      ...resolveStoreAisle(line.ingredientId, input.ingredientMeta),
+      sources: line.sources,
+    })),
+    ...aggregatedCovered.map((line) => ({
+      ingredientId: line.ingredientId,
+      displayName: line.displayName,
+      amountTotal: line.amountTotal,
+      unit: line.unit,
+      source: line.source,
+      pantryCovered: true,
+      ...resolveStoreAisle(line.ingredientId, input.ingredientMeta),
+      sources: line.sources,
+    })),
+  ]
 }
 
 /**
@@ -269,6 +385,7 @@ export function buildStapleLines(input: GenerateInput): GeneratedLine[] {
       amountTotal: null,
       unit: null,
       source: 'staple',
+      pantryCovered: false,
       ...resolveStoreAisle(ingredientId, input.ingredientMeta),
       sources: [],
     })
@@ -289,6 +406,7 @@ export interface ExistingGroceryItem {
   unit: string | null
   amountTotal: number | null // needed to disambiguate an 'unparsed' row from a 'unit:none' row — see lineIdentityKey
   source: 'from_meal' | 'from_component' | 'manual' | 'staple'
+  pantryCovered: boolean
   status: 'needed' | 'bought' | 'skipped'
   // The three below exist solely so an unchanged row can be recognised as
   // unchanged and skipped — see `isUnchanged` and the Phase 4 note on
@@ -333,13 +451,22 @@ export interface ReconcileResult {
  * so nobody goes looking for a never-purchase-specific delete path that
  * was never added on purpose.
  */
-// Only 'staple' gets its own identity namespace — from_meal and
-// from_component deliberately share one, since a single ingredient
-// pulled in both directly and via a required component legitimately
-// merges into one line (aggregateContributions already does this via
-// `lineSource`). Staple must never merge with either.
-function keyKind(source: string): 'meal' | 'staple' {
-  return source === 'staple' ? 'staple' : 'meal'
+// from_meal and from_component deliberately SHARE one namespace, since a
+// single ingredient pulled in both directly and via a required component
+// legitimately merges into one line (aggregateContributions already does
+// this via `lineSource`). 'staple' and 'pantry_covered' each get their own
+// and must never merge with either — or with each other.
+//
+// The separate 'pantry' namespace is what makes the covered→needed
+// transition clean. Mark something out of stock and the next rebuild stops
+// computing its pantry line (deleted by the ordinary "no longer matches"
+// rule) and computes a meal line instead (inserted fresh). Sharing the
+// 'meal' namespace would instead UPDATE the row in place and let it carry
+// a stale `bought`/`skipped` status across a change of meaning.
+function keyKind(source: string, pantryCovered: boolean): 'meal' | 'staple' | 'pantry' {
+  if (source === 'staple') return 'staple'
+  if (pantryCovered) return 'pantry'
+  return 'meal'
 }
 
 /**
@@ -365,6 +492,7 @@ function isUnchanged(item: ExistingGroceryItem, line: GeneratedLine): boolean {
     item.amountTotal === line.amountTotal &&
     item.unit === line.unit &&
     item.source === line.source &&
+    item.pantryCovered === line.pantryCovered &&
     item.store === line.store &&
     item.aisle === line.aisle &&
     !item.hasSources &&
@@ -376,7 +504,7 @@ export function reconcileGroceryItems(existing: ExistingGroceryItem[], computed:
   const managed = existing.filter((item) => item.source !== 'manual')
   const byKey = new Map(
     managed.map((item) => [
-      lineIdentityKey(item.ingredientId, item.displayName, item.unit, keyKind(item.source), item.amountTotal !== null),
+      lineIdentityKey(item.ingredientId, item.displayName, item.unit, keyKind(item.source, item.pantryCovered), item.amountTotal !== null),
       item,
     ]),
   )
@@ -386,7 +514,7 @@ export function reconcileGroceryItems(existing: ExistingGroceryItem[], computed:
   const matchedIds = new Set<number>()
 
   for (const line of computed) {
-    const key = lineIdentityKey(line.ingredientId, line.displayName, line.unit, keyKind(line.source), line.amountTotal !== null)
+    const key = lineIdentityKey(line.ingredientId, line.displayName, line.unit, keyKind(line.source, line.pantryCovered), line.amountTotal !== null)
     const match = byKey.get(key)
     if (match) {
       // Matched counts as matched whether or not it needs rewriting — a

@@ -456,6 +456,20 @@ export interface GroceryItem {
   amountTotal: number | null
   unit: string | null
   source: 'from_meal' | 'from_component' | 'manual' | 'staple'
+  /**
+   * True when a planned meal asked for this line but the pantry says we
+   * already have it. Such items arrive in `GroceryList.pantryCovered`,
+   * never in `items` — see that field. Re-evaluated server-side on every
+   * read against current pantry state, so it self-corrects the moment
+   * something is marked out, without waiting for a rebuild.
+   *
+   * Optional for the same reason `GroceryList.pantryCovered` is: a list
+   * cached by an older build has no such field. Nothing on the client
+   * actually branches on it — the partition is already done server-side
+   * into `GroceryList.pantryCovered` — so it is carried for completeness
+   * and for anything that inspects a single item in isolation.
+   */
+  pantryCovered?: boolean
   store: string | null
   aisle: string | null
   isSpecialtyStore: boolean
@@ -476,6 +490,21 @@ export interface GroceryList {
   completedAt: string | null
   items: GroceryItem[]
   staples: GroceryItem[]
+  /**
+   * §6.5 step 3 made visible (2026-09-14). Lines a planned meal genuinely
+   * asked for that the pantry says are already in stock. These used to be
+   * DELETED during generation and never reached the client at all, which
+   * is how four of the shawarma component's ingredients went missing with
+   * no way to tell "we have it" from "the app lost it".
+   *
+   * Excluded from `items` on purpose, and therefore from the header
+   * counter, the cart and `allDone` — they are not shopping. Shown in
+   * their own collapsed section with a one-tap way to say otherwise.
+   *
+   * Optional on the type so a grocery list cached by an older build
+   * (IndexedDB survives a deploy) still parses — read it as `?? []`.
+   */
+  pantryCovered?: GroceryItem[]
 }
 
 async function refreshGroceryList(): Promise<GroceryList> {

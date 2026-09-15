@@ -92,8 +92,14 @@ function normalizeDisplayName(s: string): string {
  * `needed` row on the next rebuild — `reconcileGroceryItems`'s existing→
  * key `Map` collapses same-key rows into one slot, orphaning the other:
  *
- *   - `kind` distinguishes a staple line from a meal/component-driven
- *     one. An ingredient can be simultaneously plan-needed (unparsed, no
+ *   - `kind` distinguishes a staple line, a pantry-covered line and a
+ *     meal/component-driven one. `pantry` is the 2026-09-14 addition: an
+ *     ingredient the pantry says we already have still gets a row (so the
+ *     shopper can see it was considered and say "actually, I'm out"), and
+ *     that row must never merge with a genuine to-buy line for the same
+ *     ingredient — the two mean opposite things.
+ *   - Beyond that, `kind` distinguishes a staple line from a meal/
+ *     component-driven one. An ingredient can be simultaneously plan-needed (unparsed, no
  *     unit) AND an Auto-Trigger staple (also no unit) — without `kind`
  *     both produce the same key. Required by §6.5 step 4 anyway: a
  *     staple must render in its own section, never merged into a
@@ -108,7 +114,7 @@ export function lineIdentityKey(
   ingredientId: number | null,
   displayName: string | null,
   unit: string | null,
-  kind: 'meal' | 'staple' = 'meal',
+  kind: 'meal' | 'staple' | 'pantry' = 'meal',
   hasAmount = true,
 ): string {
   const base = ingredientId !== null ? `id:${ingredientId}` : `name:${normalizeDisplayName(displayName ?? '')}`

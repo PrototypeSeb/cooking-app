@@ -16,7 +16,7 @@
  * grocery/generate.test.ts — this is the only thing standing in its way.
  */
 import { describe, expect, it } from 'vitest'
-import { applyReconciliation, buildGenerateInput } from './grocery'
+import { applyReconciliation, buildGenerateInput, getGroceryList } from './grocery'
 import type { ExistingGroceryItem, GeneratedLine } from '../grocery/generate'
 
 interface RecordedStatement {
@@ -70,6 +70,7 @@ const line = (over: Partial<GeneratedLine> = {}): GeneratedLine => ({
   unit: null,
   amountTotal: null,
   source: 'staple',
+  pantryCovered: false,
   store: 'Food Lion',
   aisle: 'Produce',
   sources: [],
@@ -82,6 +83,7 @@ const row = (over: Partial<ExistingGroceryItem> & { id: number }): ExistingGroce
   unit: null,
   amountTotal: null,
   source: 'staple',
+  pantryCovered: false,
   status: 'needed',
   store: 'Food Lion',
   aisle: 'Produce',
@@ -231,5 +233,116 @@ describe('buildGenerateInput — Phase 8 never-purchase sets', () => {
 
     await buildGenerateInput(db, 1)
     expect(capturedSql).toMatch(/action\s*=\s*'never_purchase'/)
+  })
+})
+
+/**
+ * The 2026-09-14 fix: §6.5 step 3 must PARTITION, never delete.
+ *
+ * The bug this guards was reported as "a couple of items in the shawarma
+ * chicken component that I didn't see on my list", and the reason it
+ * survived a year is that every layer behaved exactly as written — the
+ * component was resolved, its ingredients were computed, and then four of
+ * them were filtered away because `pantry_state` (inherited unaudited from
+ * the Notion import for 165 ingredients) said we had them. No error, no
+ * row, no trace.
+ *
+ * `stillCovered` is the second half of the fix and is what these tests
+ * exist for specifically: the stored flag is what the last REBUILD decided,
+ * and the GET re-checks it against pantry state as it stands right now. A
+ * one-tap "actually, I'm out" therefore has to fire `pantry.set_status`
+ * ALONE — no companion `grocery.add_manual` — and the item still moves onto
+ * the real list on the very next load, with no duplicate row for the next
+ * rebuild to reconcile away.
+ */
+function readDb(rows: {
+  items: Array<Record<string, unknown>>
+  pantry: Array<{ ingredient_id: number; status: string; manual_override: number }>
+}) {
+  const make = (sql: string, params: unknown[] = []): Record<string, unknown> => ({
+    sql,
+    params,
+    bind: (...args: unknown[]) => make(sql, args),
+    first: async () => {
+      if (sql.includes('FROM meal_plans')) return { id: 13, start_date: '2026-09-07' }
+      if (sql.includes('FROM grocery_lists WHERE plan_id')) return { id: 13 }
+      if (sql.includes('FROM grocery_lists WHERE id')) return { id: 13, completed_at: null }
+      return null
+    },
+    all: async () => {
+      if (sql.includes('FROM grocery_items gi')) return { results: rows.items, success: true, meta: {} }
+      if (sql.includes('FROM grocery_item_sources')) return { results: [], success: true, meta: {} }
+      if (sql.includes('FROM pantry_state')) return { results: rows.pantry, success: true, meta: {} }
+      return { results: [], success: true, meta: {} }
+    },
+  })
+  return { prepare: (sql: string) => make(sql) } as unknown as D1Database
+}
+
+const itemRow = (over: Record<string, unknown>) => ({
+  id: 1,
+  ingredient_id: 302,
+  display_name: null,
+  ingredient_name: 'Turmeric',
+  amount_total: 1,
+  unit: 'tsp',
+  source: 'from_component',
+  pantry_covered: 1,
+  store: 'Food Lion',
+  aisle: 'Spices',
+  status: 'needed',
+  skip_reason: null,
+  substituted_ingredient_id: null,
+  substituted_ingredient_name: null,
+  preferred_brand: null,
+  ...over,
+})
+
+describe('getGroceryList — pantry-covered partitioning', () => {
+  it('serves a covered line in pantryCovered, never in items', async () => {
+    const db = readDb({
+      items: [itemRow({}), itemRow({ id: 2, ingredient_id: 99, ingredient_name: 'Chicken Thigh', pantry_covered: 0 })],
+      pantry: [{ ingredient_id: 302, status: 'in_stock', manual_override: 0 }],
+    })
+    const body = await (await getGroceryList(db)).json() as {
+      items: Array<{ id: number }>
+      pantryCovered: Array<{ id: number; name: string }>
+    }
+    expect(body.items.map((i) => i.id)).toEqual([2])
+    expect(body.pantryCovered.map((i) => i.name)).toEqual(['Turmeric'])
+  })
+
+  it('moves a covered line back onto the list once the pantry says out — no rebuild needed', async () => {
+    // Exactly what "Actually, I'm out" does: one pantry.set_status write,
+    // nothing touching grocery_items. The row is still flagged covered.
+    const db = readDb({
+      items: [itemRow({})],
+      pantry: [{ ingredient_id: 302, status: 'out_of_stock', manual_override: 0 }],
+    })
+    const body = await (await getGroceryList(db)).json() as { items: Array<{ id: number }>; pantryCovered: unknown[] }
+    expect(body.items.map((i) => i.id)).toEqual([1])
+    expect(body.pantryCovered).toEqual([])
+  })
+
+  it('treats manual_override as not covered — "always put it on the list" wins', async () => {
+    const db = readDb({
+      items: [itemRow({})],
+      pantry: [{ ingredient_id: 302, status: 'in_stock', manual_override: 1 }],
+    })
+    const body = await (await getGroceryList(db)).json() as { items: unknown[]; pantryCovered: unknown[] }
+    expect(body.items).toHaveLength(1)
+    expect(body.pantryCovered).toEqual([])
+  })
+
+  it('never covers a line the rebuild computed as needed, even if now in stock', async () => {
+    // One-directional on purpose: marking something in-stock mid-trip must
+    // not quietly pull it off the list you are standing in the shop holding.
+    const db = readDb({
+      items: [itemRow({ pantry_covered: 0 })],
+      pantry: [{ ingredient_id: 302, status: 'in_stock', manual_override: 0 }],
+    })
+    const body = await (await getGroceryList(db)).json() as { items: unknown[]; pantryCovered: unknown[] }
+    expect(body.items).toHaveLength(1)
+    expect(body.pantryCovered).toEqual([])
   })
 })
