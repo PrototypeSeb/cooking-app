@@ -320,11 +320,33 @@ export interface FreezerItem {
   heroImageKey: string | null
 }
 
+/**
+ * A component that a meal already in the pool requires and that isn't
+ * currently in stock — D4's condition, computed server-side so the planner
+ * and the grocery generator can never disagree about what's needed.
+ *
+ * `alreadyPlanned` is a state, not a filter: seeing that the one component
+ * this week needs is already in batch prep is the reassurance the list
+ * exists to give, and is what tells you whether to prep anything else.
+ */
+export interface RequiredComponent {
+  recipeId: number
+  slug: string
+  title: string
+  keepsDays: number | null
+  heroImageKey: string | null
+  /** Titles of the planned meals asking for it. */
+  forMeals: string[]
+  alreadyPlanned: boolean
+}
+
 export interface Plan {
   planId: number
   startDate: string
   entries: PlanEntry[]
   freezer: FreezerItem[]
+  /** Optional so a plan cached by an older build still parses — `?? []`. */
+  requiredComponents?: RequiredComponent[]
 }
 
 /**
@@ -456,6 +478,20 @@ export interface GroceryItem {
   amountTotal: number | null
   unit: string | null
   source: 'from_meal' | 'from_component' | 'manual' | 'staple'
+  /**
+   * True when a planned meal asked for this line but the pantry says we
+   * already have it. Such items arrive in `GroceryList.pantryCovered`,
+   * never in `items` — see that field. Re-evaluated server-side on every
+   * read against current pantry state, so it self-corrects the moment
+   * something is marked out, without waiting for a rebuild.
+   *
+   * Optional for the same reason `GroceryList.pantryCovered` is: a list
+   * cached by an older build has no such field. Nothing on the client
+   * actually branches on it — the partition is already done server-side
+   * into `GroceryList.pantryCovered` — so it is carried for completeness
+   * and for anything that inspects a single item in isolation.
+   */
+  pantryCovered?: boolean
   store: string | null
   aisle: string | null
   isSpecialtyStore: boolean
@@ -476,6 +512,28 @@ export interface GroceryList {
   completedAt: string | null
   items: GroceryItem[]
   staples: GroceryItem[]
+  /**
+   * §6.5 step 3 made visible (2026-09-14). Lines a planned meal genuinely
+   * asked for that the pantry says are already in stock. These used to be
+   * DELETED during generation and never reached the client at all, which
+   * is how four of the shawarma component's ingredients went missing with
+   * no way to tell "we have it" from "the app lost it".
+   *
+   * Excluded from `items` on purpose, and therefore from the header
+   * counter, the cart and `allDone` — they are not shopping. Shown in
+   * their own collapsed section with a one-tap way to say otherwise.
+   *
+   * Optional on the type so a grocery list cached by an older build
+   * (IndexedDB survives a deploy) still parses — read it as `?? []`.
+   */
+  pantryCovered?: GroceryItem[]
+  /**
+   * Planned meals this list has never been built against. Non-empty means
+   * the pool has moved on since the last rebuild — no op regenerates the
+   * list, so this is ordinary rather than exceptional. Optional for the
+   * same older-cache reason as above.
+   */
+  unbuiltMeals?: string[]
 }
 
 async function refreshGroceryList(): Promise<GroceryList> {
@@ -1043,6 +1101,91 @@ export interface CleanupQueue {
 export async function fetchCleanupQueue(): Promise<CleanupQueue> {
   const res = await apiFetch('/api/cleanup/unmatched', undefined, SLOW_READ_TIMEOUT_MS)
   if (!res.ok) throw new Error('Failed to load the cleanup queue')
+  return res.json()
+}
+
+// ── Session 11: the rest of Settings' "what's missing" hub ──────────────
+//
+// Three separate questions that used to have no screen at all:
+//   - which ingredient MASTER rows duplicate each other (below),
+//   - which recipes are missing a photo/steps/source/field (gaps),
+//   - which staples are sitting in a status nobody has ever audited
+//     (no new endpoint — Pantry's own response already carries it).
+//
+// None of them is read-through-cached and none is offline-queueable: this
+// is desk work, not shopping. §8.4's non-negotiable is untouched.
+
+/** Mirrors routes/duplicates.ts. A third "overlapping" tier existed
+ * briefly and was removed after measuring it against the real table — see
+ * that file for the 160-false-positives story. */
+export type DuplicateKind = 'identical' | 'contained'
+
+export interface DuplicateIngredientView {
+  ingredientId: number
+  name: string
+  ingredientType: string | null
+  defaultStore: string | null
+  neverPurchase: boolean
+  /** How many recipe_ingredients rows point at it — which side of a merge
+   * should survive. The server lists the more-used row first. */
+  usageCount: number
+}
+
+export interface DuplicatePair {
+  kind: DuplicateKind
+  a: DuplicateIngredientView
+  b: DuplicateIngredientView
+}
+
+/**
+ * A generic ingredient row and the specific rows it might really be —
+ * "Vinegar" beside seven named vinegars, "Tofu" beside firm and silken.
+ * A different question from a duplicate PAIR: not "are these the same?"
+ * but "which of these is it?", which is why it gets its own shape and its
+ * own section rather than being flattened into `pairs`.
+ *
+ * Surfaced for review, NOT asserted to be duplicates — see
+ * routes/duplicates.ts. Some survive the rule and are real distinctions.
+ */
+export interface VagueIngredientGroup {
+  ingredient: DuplicateIngredientView
+  candidates: Array<DuplicateIngredientView & { adds: string }>
+}
+
+export interface DuplicateQueue {
+  totals: { pairs: number; identical: number; vague?: number }
+  truncated: boolean
+  pairs: DuplicatePair[]
+  /** Optional so a response from an older Worker still parses. */
+  vague?: VagueIngredientGroup[]
+}
+
+export async function fetchDuplicateIngredients(): Promise<DuplicateQueue> {
+  const res = await apiFetch('/api/cleanup/duplicates', undefined, SLOW_READ_TIMEOUT_MS)
+  if (!res.ok) throw new Error('Failed to load possible duplicates')
+  return res.json()
+}
+
+/** The seven checks. Order is the order they render in. */
+export const RECIPE_GAP_KEYS = ['photo', 'steps', 'source', 'mealType', 'cuisine', 'cookTime', 'ingredients'] as const
+export type RecipeGapKey = (typeof RECIPE_GAP_KEYS)[number]
+
+export interface RecipeGapRow {
+  recipeId: number
+  slug: string
+  title: string
+  isComponent: boolean
+  gaps: Record<RecipeGapKey, boolean>
+}
+
+export interface RecipeGapQueue {
+  recipes: RecipeGapRow[]
+  totals: Record<RecipeGapKey, number>
+}
+
+export async function fetchRecipeGaps(): Promise<RecipeGapQueue> {
+  const res = await apiFetch('/api/recipes/gaps', undefined, SLOW_READ_TIMEOUT_MS)
+  if (!res.ok) throw new Error('Failed to load the recipe gaps')
   return res.json()
 }
 

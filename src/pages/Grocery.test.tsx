@@ -637,3 +637,119 @@ describe('Grocery — preferred brand', () => {
     expect(screen.getAllByRole('listitem').length).toBeGreaterThan(0)
   })
 })
+
+/**
+ * The "Already in your pantry" section (2026-09-14). These assert the two
+ * things that make it worth having at all: the items are VISIBLE, and they
+ * stay OUT of the shopping counters. If a future change folds them back
+ * into `items` the header counter starts lying and the done banner stops
+ * firing — see the counter comment in Grocery.tsx, which already documents
+ * the same rule for staples.
+ */
+describe('Grocery — pantry-covered section', () => {
+  const covered = {
+    id: 90,
+    ingredientId: 302,
+    name: 'Turmeric',
+    amountTotal: 1,
+    unit: 'tsp',
+    source: 'from_component' as const,
+    pantryCovered: true,
+    store: 'Food Lion',
+    aisle: 'Spices',
+    isSpecialtyStore: false,
+    status: 'needed' as const,
+    skipReason: null,
+    substitutedIngredientName: null,
+    preferredBrand: null,
+    pantryStatus: 'in_stock' as const,
+    sources: [makeSource({ recipeTitle: 'Shawarma-Spiced Chicken' })],
+  }
+
+  it('shows the count collapsed, and the item plus its meal once opened', async () => {
+    vi.spyOn(api, 'fetchGroceryList').mockResolvedValue(makeList({ pantryCovered: [covered] }))
+    render(<Grocery onUnauthorized={vi.fn()} />)
+
+    const toggle = await screen.findByRole('button', { name: /Already in your pantry \(1\)/ })
+    // Collapsed by default — the name is not on screen yet.
+    expect(screen.queryByText('Turmeric')).toBeNull()
+    fireEvent.click(toggle)
+    expect(screen.getByText('Turmeric')).toBeTruthy()
+    // The attribution is the whole point: which meal wanted the thing
+    // you're being told you already have.
+    expect(screen.getByText(/Shawarma-Spiced Chicken/)).toBeTruthy()
+  })
+
+  it('fires pantry.set_status ALONE when you say you are out', async () => {
+    // No companion grocery.add_manual — that would duplicate the line the
+    // next rebuild computes as needed. The server re-derives the partition
+    // on read instead. See routes/grocery.ts's `stillCovered`.
+    vi.spyOn(api, 'fetchGroceryList').mockResolvedValue(makeList({ pantryCovered: [covered] }))
+    const submitOp = vi.spyOn(api, 'submitOp').mockResolvedValue(undefined as never)
+    render(<Grocery onUnauthorized={vi.fn()} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: /Already in your pantry/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Actually, I'm out/ }))
+
+    await waitFor(() => expect(submitOp).toHaveBeenCalled())
+    expect(submitOp).toHaveBeenCalledTimes(1)
+    expect(submitOp).toHaveBeenCalledWith('pantry.set_status', { ingredientId: 302, status: 'out_of_stock' })
+  })
+
+  it('leaves the header counter and the done banner alone', async () => {
+    // One needed item from makeList(), one covered item. "0 of 1", not
+    // "0 of 2" — covered items are not part of the trip.
+    vi.spyOn(api, 'fetchGroceryList').mockResolvedValue(makeList({ pantryCovered: [covered] }))
+    render(<Grocery onUnauthorized={vi.fn()} />)
+    expect(await screen.findByText(/0 of 1/)).toBeTruthy()
+  })
+
+  it('renders nothing when the server sends no pantryCovered key at all', async () => {
+    // A list cached by an older build: IndexedDB survives a deploy.
+    vi.spyOn(api, 'fetchGroceryList').mockResolvedValue(makeList())
+    render(<Grocery onUnauthorized={vi.fn()} />)
+    await screen.findByText('Bacon')
+    expect(screen.queryByRole('button', { name: /Already in your pantry/ })).toBeNull()
+  })
+})
+
+/**
+ * The second half of the reported missing-items bug: NO op regenerates the
+ * grocery list. Adding a meal and not pressing Rebuild leaves it off the
+ * list with nothing saying so.
+ */
+describe('Grocery — meals the list was never built against', () => {
+  it('names the meal and offers a rebuild', async () => {
+    vi.spyOn(api, 'fetchGroceryList').mockResolvedValue(makeList({ unbuiltMeals: ['Blackstone Chicken Shawarma Plate'] }))
+    render(<Grocery onUnauthorized={vi.fn()} />)
+
+    expect(await screen.findByText(/Blackstone Chicken Shawarma Plate is in your pool but isn't on this list yet/)).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Rebuild the list' })).toBeTruthy()
+  })
+
+  it('summarises several without listing all of them', async () => {
+    vi.spyOn(api, 'fetchGroceryList').mockResolvedValue(
+      makeList({ unbuiltMeals: ['A', 'B', 'C', 'D', 'E'] }),
+    )
+    render(<Grocery onUnauthorized={vi.fn()} />)
+
+    expect(await screen.findByText(/5 meals in your pool aren't on this list yet: A, B, C, and 2 more/)).toBeTruthy()
+  })
+
+  it('says nothing when the list is in step with the pool', async () => {
+    vi.spyOn(api, 'fetchGroceryList').mockResolvedValue(makeList({ unbuiltMeals: [] }))
+    render(<Grocery onUnauthorized={vi.fn()} />)
+
+    await screen.findByText('Bacon')
+    expect(screen.queryByRole('button', { name: 'Rebuild the list' })).toBeNull()
+  })
+
+  it('says nothing once the trip is finished', async () => {
+    vi.spyOn(api, 'fetchGroceryList').mockResolvedValue(
+      makeList({ unbuiltMeals: ['Something'], completedAt: '2026-09-14T10:00:00Z' }),
+    )
+    render(<Grocery onUnauthorized={vi.fn()} />)
+
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Rebuild the list' })).toBeNull())
+  })
+})

@@ -143,6 +143,7 @@ interface ExistingItemRow {
   unit: string | null
   amount_total: number | null
   source: string
+  pantry_covered: number
   status: string
   store: string | null
   aisle: string | null
@@ -207,8 +208,10 @@ export async function applyReconciliation(db: D1Database, listId: number, existi
   for (const { id, line } of toUpdate) {
     pass1.push(
       db
-        .prepare(`UPDATE grocery_items SET amount_total = ?, unit = ?, source = ?, store = ?, aisle = ?, updated_at = ? WHERE id = ?;`)
-        .bind(line.amountTotal, line.unit, line.source, line.store, line.aisle, now, id),
+        .prepare(
+          `UPDATE grocery_items SET amount_total = ?, unit = ?, source = ?, pantry_covered = ?, store = ?, aisle = ?, updated_at = ? WHERE id = ?;`,
+        )
+        .bind(line.amountTotal, line.unit, line.source, line.pantryCovered ? 1 : 0, line.store, line.aisle, now, id),
     )
     pass1.push(db.prepare(`DELETE FROM grocery_item_sources WHERE grocery_item_id = ?;`).bind(id))
     for (const s of line.sources) pass1.push(sourceInsert(id, s))
@@ -224,10 +227,21 @@ export async function applyReconciliation(db: D1Database, listId: number, existi
     toInsert.map((line) =>
       db
         .prepare(
-          `INSERT INTO grocery_items (list_id, ingredient_id, display_name, amount_total, unit, source, store, aisle, status, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'needed', ?) RETURNING id;`,
+          `INSERT INTO grocery_items (list_id, ingredient_id, display_name, amount_total, unit, source, pantry_covered, store, aisle, status, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'needed', ?) RETURNING id;`,
         )
-        .bind(listId, line.ingredientId, line.displayName, line.amountTotal, line.unit, line.source, line.store, line.aisle, now),
+        .bind(
+          listId,
+          line.ingredientId,
+          line.displayName,
+          line.amountTotal,
+          line.unit,
+          line.source,
+          line.pantryCovered ? 1 : 0,
+          line.store,
+          line.aisle,
+          now,
+        ),
     ),
   )
 
@@ -253,7 +267,7 @@ export async function rebuildGroceryList(db: D1Database): Promise<Response> {
     // (skippable) from one whose source rows still have to be rewritten.
     db
       .prepare(
-        `SELECT gi.id, gi.ingredient_id, gi.display_name, gi.unit, gi.amount_total, gi.source, gi.status, gi.store, gi.aisle,
+        `SELECT gi.id, gi.ingredient_id, gi.display_name, gi.unit, gi.amount_total, gi.source, gi.pantry_covered, gi.status, gi.store, gi.aisle,
                 EXISTS (SELECT 1 FROM grocery_item_sources s WHERE s.grocery_item_id = gi.id) AS has_sources
            FROM grocery_items gi
           WHERE gi.list_id = ?;`,
@@ -270,6 +284,7 @@ export async function rebuildGroceryList(db: D1Database): Promise<Response> {
     unit: r.unit,
     amountTotal: r.amount_total,
     source: r.source as ExistingGroceryItem['source'],
+    pantryCovered: r.pantry_covered === 1,
     status: r.status as ExistingGroceryItem['status'],
     store: r.store,
     aisle: r.aisle,
@@ -289,6 +304,7 @@ interface ItemRow {
   amount_total: number | null
   unit: string | null
   source: string
+  pantry_covered: number
   store: string | null
   aisle: string | null
   status: string
@@ -316,12 +332,12 @@ export async function getGroceryList(db: D1Database): Promise<Response> {
   const plan = await getOrCreateCurrentPlan(db)
   const list = await getOrCreateActiveList(db, plan.id)
 
-  const [listStatus, itemsRes, sourcesRes, pantryRes] = await Promise.all([
+  const [listStatus, itemsRes, sourcesRes, pantryRes, unbuiltRes] = await Promise.all([
     getActiveListStatus(db, list.id),
     db
       .prepare(
         `SELECT gi.id, gi.ingredient_id, gi.display_name, i.name AS ingredient_name,
-                gi.amount_total, gi.unit, gi.source, gi.store, gi.aisle, gi.status, gi.skip_reason,
+                gi.amount_total, gi.unit, gi.source, gi.pantry_covered, gi.store, gi.aisle, gi.status, gi.skip_reason,
                 gi.substituted_ingredient_id, si.name AS substituted_ingredient_name, i.preferred_brand
            FROM grocery_items gi
            LEFT JOIN ingredients i ON i.id = gi.ingredient_id
@@ -343,7 +359,51 @@ export async function getGroceryList(db: D1Database): Promise<Response> {
     // §8.4's "pantry state for anything on the list" — small table (1:1
     // with ingredients), fetched in full and mapped in JS rather than
     // joined per-item, matching buildGenerateInput's existing pattern above.
-    db.prepare(`SELECT ingredient_id, status FROM pantry_state;`).all<{ ingredient_id: number; status: string }>(),
+    db.prepare(`SELECT ingredient_id, status, manual_override FROM pantry_state;`).all<{
+      ingredient_id: number
+      status: string
+      manual_override: number
+    }>(),
+    /**
+     * Planned meals this list has never been built against.
+     *
+     * NO OP REGENERATES THE GROCERY LIST — not `plan.add_entry`, not any
+     * of the others; `rebuildGroceryList` is reachable only from the two
+     * Rebuild buttons (index.ts's single POST route). That is a
+     * deliberate design (a rebuild is slow and deletes every `needed`
+     * row, so it must not fire on a tap), but it means adding a meal and
+     * not pressing Rebuild produces a list that silently does not include
+     * it — which is the second half of what was reported as "items I
+     * didn't see on my list".
+     *
+     * Detected by attribution rather than by timestamp: a recipe in the
+     * plan with no `grocery_item_sources` row on this list was never part
+     * of a build. Timestamps would have needed a new column, and
+     * `grocery_items.updated_at` moves every time something is checked
+     * off, so a mid-trip tap would have cleared the warning.
+     *
+     * Known false positive, accepted: a planned recipe whose every
+     * ingredient is flagged never-purchase, or which has no ingredients
+     * at all, contributes no sources and so always reads as unbuilt. Both
+     * are rare, both are surfaced elsewhere (the recipe-gaps screen finds
+     * the second), and the cost is a hint suggesting a rebuild that would
+     * change nothing.
+     */
+    db
+      .prepare(
+        `SELECT r.title
+           FROM meal_plan_entries e
+           JOIN recipes r ON r.id = e.recipe_id
+          WHERE e.plan_id = ? AND e.status != 'skipped'
+            AND NOT EXISTS (
+              SELECT 1 FROM grocery_item_sources s
+                JOIN grocery_items gi ON gi.id = s.grocery_item_id
+               WHERE gi.list_id = ? AND s.recipe_id = e.recipe_id
+            )
+          ORDER BY r.title;`,
+      )
+      .bind(plan.id, list.id)
+      .all<{ title: string }>(),
   ])
 
   const sourcesByItem = new Map<number, SourceRow[]>()
@@ -353,6 +413,25 @@ export async function getGroceryList(db: D1Database): Promise<Response> {
   }
 
   const pantryByIngredient = new Map(pantryRes.results.map((r) => [r.ingredient_id, r.status]))
+  const pantryOverride = new Set(pantryRes.results.filter((r) => r.manual_override === 1).map((r) => r.ingredient_id))
+
+  /**
+   * The stored `pantry_covered` flag is what the last REBUILD decided.
+   * This re-checks it against the pantry as it stands right now, so the
+   * section self-heals between rebuilds: tap "actually, I'm out" (which
+   * fires `pantry.set_status` and nothing else) and the item moves onto
+   * the real list on the next load, without waiting for a rebuild and
+   * without a duplicate `manual` row to reconcile away later.
+   *
+   * Deliberately one-directional. A row can stop being covered here, but
+   * nothing here can start covering a row that the rebuild computed as
+   * needed — marking something in-stock mid-trip must never quietly pull
+   * it off the list you are standing in the shop holding.
+   */
+  const stillCovered = (r: ItemRow): boolean => {
+    if (r.pantry_covered !== 1 || r.ingredient_id === null) return false
+    return pantryByIngredient.get(r.ingredient_id) === 'in_stock' && !pantryOverride.has(r.ingredient_id)
+  }
 
   const items = itemsRes.results.map((r) => ({
     id: r.id,
@@ -361,6 +440,7 @@ export async function getGroceryList(db: D1Database): Promise<Response> {
     amountTotal: r.amount_total,
     unit: r.unit,
     source: r.source,
+    pantryCovered: stillCovered(r),
     store: r.store,
     aisle: r.aisle,
     isSpecialtyStore: r.store !== null && isSpecialtyStore(r.store),
@@ -383,7 +463,17 @@ export async function getGroceryList(db: D1Database): Promise<Response> {
     listId: list.id,
     planId: plan.id,
     completedAt: listStatus.completed_at,
-    items: items.filter((i) => i.source !== 'staple'),
+    items: items.filter((i) => i.source !== 'staple' && !i.pantryCovered),
     staples: items.filter((i) => i.source === 'staple'),
+    /**
+     * §6.5 step 3 made visible. Lines a planned meal genuinely asked for
+     * that the pantry says we already have — kept out of `items` (and so
+     * out of the header counter, the cart and `allDone`) but shipped so
+     * the shopper can see what was held back and why, and say otherwise.
+     * See migration 0011.
+     */
+    pantryCovered: items.filter((i) => i.pantryCovered),
+    /** Titles of planned meals this list has never been built against. */
+    unbuiltMeals: unbuiltRes.results.map((r) => r.title),
   })
 }

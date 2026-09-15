@@ -2,12 +2,13 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Pick } from './Pick'
 import * as api from '../lib/api'
-import type { Plan, PickCard, PickOptions, PickResult, RecipeSummary, SnackIngredient } from '../lib/api'
+import type { Plan, PickCard, PickOptions, PickResult, RecipeSummary } from '../lib/api'
 
 /**
  * Rewritten for session 9's reorg — Search, Current plan, Narrow it down
- * (six tiles), then one section per slot (Dinners, Lunches, Breakfasts,
- * Snacks & Extras, Batch prep) instead of one shared six-card board. See
+ * (six tiles), then three sections — Dinners, Other Meals (lunch +
+ * breakfast + snack) and Batch prep — instead of one shared six-card
+ * board. The five SLOTS are unchanged; only the grouping is. See
  * Pick.tsx's own header for the fuller history, including the Blend
  * rewrite this replaces bits of (reroll-pins-everything-else is preserved
  * unchanged; what's new is that "everything else" can now span sections).
@@ -18,7 +19,7 @@ import type { Plan, PickCard, PickOptions, PickResult, RecipeSummary, SnackIngre
  */
 
 // Must match PICK_SESSION_STORAGE_KEY in Pick.tsx.
-const PICK_SESSION_KEY = 'cooking-app:pick-session:v3'
+const PICK_SESSION_KEY = 'cooking-app:pick-session:v4'
 
 function card(overrides: Partial<PickCard> = {}): PickCard {
   return {
@@ -95,13 +96,12 @@ afterEach(() => {
 async function renderBoard(
   cards: PickCard[] = [cardA, cardB, cardC, cardD],
   options = makeOptions(),
-  extra: { plan?: Plan; recipes?: RecipeSummary[]; snacks?: SnackIngredient[]; result?: Partial<PickResult> } = {},
+  extra: { plan?: Plan; recipes?: RecipeSummary[]; result?: Partial<PickResult> } = {},
 ) {
   vi.spyOn(api, 'fetchPickOptions').mockResolvedValue(options)
   const requestPick = vi.spyOn(api, 'requestPick').mockResolvedValueOnce(makeResult(cards, extra.result))
   vi.spyOn(api, 'fetchPlan').mockResolvedValue(extra.plan ?? makePlan())
   vi.spyOn(api, 'fetchRecipes').mockResolvedValue(extra.recipes ?? [])
-  vi.spyOn(api, 'fetchSnackIngredients').mockResolvedValue(extra.snacks ?? [])
 
   const view = render(<Pick onUnauthorized={vi.fn()} />)
 
@@ -152,15 +152,31 @@ describe('Pick — the page order', () => {
     expect(headingTexts.indexOf('Current plan')).toBeLessThan(headingTexts.indexOf('Dinners'))
   })
 
-  it('renders sections in Dinners, Lunches, Breakfasts, Snacks & Extras, Batch prep order', async () => {
+  it('renders Dinners, then Other Meals, then Batch prep', async () => {
     await renderBoard([cardA, lunchCard], makeOptions(), {
       result: { breakfasts: [{ recipeId: 50, slug: 'oats', title: 'Oats', heroImageKey: null, cookTimeMinutes: 5 }] },
     })
 
     const headingTexts = screen.getAllByRole('heading').map((h) => h.textContent)
-    const order = ['Dinners', 'Lunches', 'Breakfasts'].map((h) => headingTexts.indexOf(h))
+    const order = ['Dinners', 'Other Meals'].map((h) => headingTexts.indexOf(h))
+    expect(order[0]).toBeGreaterThanOrEqual(0)
     expect(order[0]).toBeLessThan(order[1])
-    expect(order[1]).toBeLessThan(order[2])
+    // The three slots that used to have their own headings no longer do.
+    expect(headingTexts).not.toContain('Lunches')
+    expect(headingTexts).not.toContain('Breakfasts')
+    expect(headingTexts).not.toContain('Snacks & Extras')
+  })
+
+  it('puts a lunch, a breakfast rotation and a snack all inside Other Meals', async () => {
+    const snackCard = card({ recipeId: 70, slug: 'trail-mix', title: 'Trail Mix', slot: 'snack' })
+    await renderBoard([cardA, lunchCard, snackCard], makeOptions(), {
+      result: { breakfasts: [{ recipeId: 50, slug: 'oats', title: 'Oats', heroImageKey: null, cookTimeMinutes: 5 }] },
+    })
+
+    const other = screen.getByRole('heading', { name: 'Other Meals' }).closest('section') as HTMLElement
+    expect(within(other).getByText('Lunch Card')).toBeInTheDocument()
+    expect(within(other).getByText('Trail Mix')).toBeInTheDocument()
+    expect(within(other).getByText('Oats')).toBeInTheDocument()
   })
 })
 
@@ -370,25 +386,103 @@ describe('Pick — Breakfasts section', () => {
   })
 })
 
-describe('Pick — Snacks & Extras mixes two different kinds of row', () => {
-  it('a recipe card in the snack slot fires plan.add_entry', async () => {
+describe('Pick — Other Meals still writes each card to its own real slot', () => {
+  // The merge is presentational only. If a snack card ever started writing
+  // `slot: 'other'` (or a lunch's slot) the pool would stop being able to
+  // group itself, and Home's three buckets would be built on a lie.
+  it('a recipe card in the snack slot still fires plan.add_entry with slot snack', async () => {
     const snackCard = card({ recipeId: 70, slug: 'trail-mix-recipe', title: 'Snack Recipe', slot: 'snack' })
     await renderBoard([cardA, snackCard])
     const submitOp = vi.spyOn(api, 'submitOp').mockResolvedValue(true)
 
-    const snackSection = screen.getByRole('heading', { name: 'Snacks & Extras' }).closest('section') as HTMLElement
-    fireEvent.click(within(snackSection).getByRole('button', { name: 'Add to plan' }))
+    const other = screen.getByRole('heading', { name: 'Other Meals' }).closest('section') as HTMLElement
+    fireEvent.click(within(other).getByRole('button', { name: 'Add to plan' }))
 
     await waitFor(() => expect(submitOp).toHaveBeenCalledWith('plan.add_entry', { recipeId: 70, slot: 'snack', assignedDate: null }))
   })
 
-  it('a pantry snack fires grocery.add_manual, never plan.add_entry', async () => {
-    await renderBoard([cardA], makeOptions(), {
-      snacks: [{ ingredientId: 500, name: 'Tortilla Chips', preferredBrand: null, defaultStore: null, status: null }],
-    })
+  it('still asks the server for each slot separately', async () => {
+    const requestPick = await renderBoard()
+    const request = requestPick.mock.calls[0][0]
+    expect(request.lunches).toBe(4)
+    expect(request.breakfasts).toBe(3)
+    expect(request.snacks).toBe(4)
+  })
+
+  it('rerolling Other Meals pins dinners and batch prep, and excludes all three merged slots', async () => {
+    const snackCard = card({ recipeId: 70, slug: 'trail-mix', title: 'Trail Mix', slot: 'snack' })
+    const requestPick = await renderBoard([cardA, lunchCard, snackCard])
+
+    requestPick.mockResolvedValueOnce(makeResult([cardA]))
+    fireEvent.click(screen.getByRole('button', { name: 'Reroll Other Meals' }))
+
+    await waitFor(() => expect(requestPick).toHaveBeenCalledTimes(2))
+    const request = requestPick.mock.calls[1][0]
+    expect(request.locked).toEqual([{ slot: 'dinner', recipeId: cardA.recipeId }])
+    expect(request.exclude).toEqual(expect.arrayContaining([lunchCard.recipeId, snackCard.recipeId]))
+  })
+})
+
+describe('Pick — batch prep shows what the pool already requires', () => {
+  // Asked for directly: "if I selected Blackstone Souvlaki Plate, I want to
+  // see the shawarma marinated chicken in that section."
+  const component = {
+    recipeId: 204,
+    slug: 'shawarma-chicken',
+    title: 'Shawarma-Spiced Chicken',
+    keepsDays: null,
+    heroImageKey: null,
+    forMeals: ['Blackstone Chicken Shawarma Plate'],
+    alreadyPlanned: false,
+  }
+
+  it('lists a required component under Batch prep, naming the meal that wants it', async () => {
+    await renderBoard([cardA], makeOptions(), { plan: { ...makePlan(), requiredComponents: [component] } })
+
+    const batch = (await screen.findByRole('heading', { name: 'Batch prep' })).closest('section') as HTMLElement
+    expect(within(batch).getByText('Shawarma-Spiced Chicken')).toBeInTheDocument()
+    expect(within(batch).getByText(/Blackstone Chicken Shawarma Plate/)).toBeInTheDocument()
+  })
+
+  it('adds it to batch prep with autoAdded, the same shape AddToPlanSheet uses', async () => {
+    await renderBoard([cardA], makeOptions(), { plan: { ...makePlan(), requiredComponents: [component] } })
     const submitOp = vi.spyOn(api, 'submitOp').mockResolvedValue(true)
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Add Tortilla Chips to the grocery list' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Add Shawarma-Spiced Chicken to batch prep' }))
+
+    await waitFor(() =>
+      expect(submitOp).toHaveBeenCalledWith('plan.add_entry', {
+        recipeId: 204,
+        slot: 'batch_prep',
+        assignedDate: null,
+        autoAdded: true,
+      }),
+    )
+  })
+
+  it('keeps an already-planned component visible rather than hiding it', async () => {
+    // Seeing that the week's one requirement is already covered is the
+    // answer to "do I need to prep anything else?" — filtering it out
+    // would remove the reassurance the list exists to give.
+    await renderBoard([cardA], makeOptions(), {
+      plan: { ...makePlan(), requiredComponents: [{ ...component, alreadyPlanned: true }] },
+    })
+
+    expect(await screen.findByText('Shawarma-Spiced Chicken')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Shawarma-Spiced Chicken is already in batch prep' })).toBeDisabled()
+  })
+})
+
+describe('Pick — the one-off grocery search at the bottom', () => {
+  it('adds a found ingredient to the grocery list without touching the plan', async () => {
+    await renderBoard([cardA])
+    vi.spyOn(api, 'searchIngredients').mockResolvedValue([
+      { id: 500, name: 'Tortilla Chips', defaultStore: null, groceryLocation: [], neverPurchase: false },
+    ])
+    const submitOp = vi.spyOn(api, 'submitOp').mockResolvedValue(true)
+
+    fireEvent.change(screen.getByPlaceholderText('Three letters is plenty…'), { target: { value: 'tort' } })
+    fireEvent.click(await screen.findByText('Tortilla Chips'))
 
     await waitFor(() => expect(submitOp).toHaveBeenCalledWith('grocery.add_manual', { listId: null, ingredientId: 500 }))
     expect(submitOp).not.toHaveBeenCalledWith('plan.add_entry', expect.anything())
@@ -406,7 +500,6 @@ describe('Pick — session persistence across unmount/remount', () => {
     vi.spyOn(api, 'fetchPickOptions').mockResolvedValue(makeOptions())
     vi.spyOn(api, 'fetchPlan').mockResolvedValue(makePlan())
     vi.spyOn(api, 'fetchRecipes').mockResolvedValue([])
-    vi.spyOn(api, 'fetchSnackIngredients').mockResolvedValue([])
     render(<Pick onUnauthorized={vi.fn()} />)
 
     expect(await screen.findByText('Card A')).toBeInTheDocument()
@@ -439,7 +532,6 @@ describe('Pick — session persistence across unmount/remount', () => {
     vi.spyOn(api, 'requestPick').mockResolvedValue(makeResult([cardA]))
     vi.spyOn(api, 'fetchPlan').mockResolvedValue(makePlan())
     vi.spyOn(api, 'fetchRecipes').mockResolvedValue([])
-    vi.spyOn(api, 'fetchSnackIngredients').mockResolvedValue([])
 
     expect(() => render(<Pick onUnauthorized={vi.fn()} />)).not.toThrow()
     expect(await screen.findByText('Card A')).toBeInTheDocument()

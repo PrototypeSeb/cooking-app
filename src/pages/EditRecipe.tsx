@@ -843,7 +843,7 @@ export function EditRecipe({ slug, onUnauthorized }: { slug: string; onUnauthori
   }, [redundantBlankFindings, possibleLinkFindings])
 
   if (error === 'offline') {
-    return <p className="p-6 text-center text-sm text-neutral-700">This recipe isn't available offline to edit — only this week's planned recipes are cached.</p>
+    return <p className="p-6 text-center text-sm text-neutral-700">This recipe isn't available offline to edit — only the recipes in your pool are cached.</p>
   }
   if (error === 'other') {
     return <p className="p-6 text-center text-sm text-neutral-700">Couldn't load this recipe.</p>

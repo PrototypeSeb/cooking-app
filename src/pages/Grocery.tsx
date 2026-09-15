@@ -183,6 +183,60 @@ function SubstitutePicker({ onPick, onClose }: { onPick: (ingredient: Ingredient
  * such: it is where CLAUDE.md's "never dropped because its quantity failed
  * to parse" is honoured for an unparsed line.
  */
+/**
+ * A line a planned meal asked for that the pantry says we already have.
+ *
+ * WHY THIS EXISTS AT ALL. §6.5 step 3 subtracts in-stock ingredients, and
+ * until 2026-09-14 that subtraction was invisible — the line never reached
+ * the list, so "we already have it" and "the app lost it" looked
+ * identical. Four ingredients of a planned shawarma component went missing
+ * that way. 165 ingredients still carry an `in_stock` flag inherited from
+ * the Notion import that nobody has audited, so being wrong here is
+ * common; being silent about it was the actual bug.
+ *
+ * Deliberately NOT an `ItemRow`. This is not a shopping line: it has no
+ * check-off, no skip, no cart. It has exactly one action, and that action
+ * is about the PANTRY, not the list — `pantry.set_status` alone, no
+ * companion `grocery.add_manual`. That is the one thing to preserve if
+ * this is ever rewritten: adding a manual row here would duplicate the
+ * line the very next rebuild computes as needed. Instead the server
+ * re-evaluates `pantryCovered` on every read (routes/grocery.ts's
+ * `stillCovered`), so marking it out moves it into the real list on the
+ * next load with no duplicate and no rebuild required.
+ */
+function PantryCoveredRow({ item, onChanged }: { item: GroceryItem; onChanged: () => void }) {
+  const [busy, setBusy] = useState(false)
+  const meals = item.sources.map((s) => s.recipeTitle).join(', ')
+
+  async function markOut() {
+    if (item.ingredientId === null) return
+    setBusy(true)
+    await submitOp('pantry.set_status', { ingredientId: item.ingredientId, status: 'out_of_stock' })
+    onChanged()
+  }
+
+  return (
+    <li className="flex items-center gap-3 rounded-[22px] bg-neutral-50 px-3.5 py-2.5">
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="truncate text-[14px] font-bold text-neutral-800">{item.name}</span>
+        {/* Two lines, not `truncate`: real recipe titles are long ("Sheet-Pan
+            Gochujang Salmon with Broccolini") and a single clipped line hid
+            the fact that a SECOND meal also wanted the item — which is the
+            one thing this row is here to tell you. */}
+        {meals !== '' && <span className="line-clamp-2 text-[11.5px] font-semibold text-neutral-600">for {meals}</span>}
+      </span>
+      <button
+        type="button"
+        onClick={markOut}
+        disabled={busy || item.ingredientId === null}
+        className="inline-flex min-h-11 shrink-0 items-center rounded-full bg-neutral-0 px-3.5 text-[12px] font-bold text-accent-800 hover:bg-accent-50 disabled:opacity-50"
+      >
+        {busy ? 'Adding…' : "Actually, I'm out"}
+      </button>
+    </li>
+  )
+}
+
 function WhyPanel({ item, onShowIngredient }: { item: GroceryItem; onShowIngredient?: () => void }) {
   return (
     <div className="mt-2 flex w-full flex-col gap-1.5 rounded-[18px] bg-neutral-100 px-3 py-2.5 text-left">
@@ -566,6 +620,7 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [ingredientModalId, setIngredientModalId] = useState<number | null>(null)
   const [quickAddOpen, setQuickAddOpen] = useState(false)
   const [stapleOpen, setStapleOpen] = useState(false)
+  const [coveredOpen, setCoveredOpen] = useState(false)
   const [cartOpen, setCartOpen] = useState(false)
   const [shopModeStores, setShopModeStores] = useState<Set<string> | null>(null)
   const [viewMode, setViewMode] = useState<GroceryViewMode>(loadStoredViewMode)
@@ -736,6 +791,11 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
   // Staples were never filtered by shopModeStores, so resolved staples are
   // pulled into the cart unconditionally (from list.staples, not
   // filteredItems) to keep that pre-existing behaviour.
+  // `?? []` because a list cached by an older build (IndexedDB survives a
+  // deploy) has no such key at all.
+  const coveredItems = list.pantryCovered ?? []
+  const unbuiltMeals = list.unbuiltMeals ?? []
+
   const neededStaples = list.staples.filter((i) => i.status === 'needed')
   const resolvedStaples = list.staples.filter((i) => i.status !== 'needed')
 
@@ -868,6 +928,34 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
               Dismiss
             </button>
           </div>
+        </div>
+      )}
+
+      {/* No op regenerates the list — `rebuildGroceryList` is reachable only
+          from this screen's own button and Plan's. That is deliberate (a
+          rebuild is slow and deletes every `needed` row), but it means
+          adding a meal and not pressing Rebuild silently leaves it off the
+          list, which is half of what was reported as missing items. Naming
+          the meals rather than saying "the list may be out of date": the
+          specific titles are what make it obvious whether it matters right
+          now. Not shown while a rebuild is in flight, and not shown at all
+          once the trip is finished. */}
+      {unbuiltMeals.length > 0 && !rebuilding && list.completedAt === null && (
+        <div className="flex flex-col gap-2 rounded-[26px] bg-sage-100 p-4 text-[13px] font-semibold text-sage-900">
+          <p className="leading-[1.5]">
+            {unbuiltMeals.length === 1
+              ? `${unbuiltMeals[0]} is in your pool but isn't on this list yet.`
+              : `${unbuiltMeals.length} meals in your pool aren't on this list yet: ${unbuiltMeals.slice(0, 3).join(', ')}${
+                  unbuiltMeals.length > 3 ? `, and ${unbuiltMeals.length - 3} more` : ''
+                }.`}
+          </p>
+          <button
+            type="button"
+            onClick={handleRebuild}
+            className="inline-flex min-h-11 w-fit items-center rounded-full bg-neutral-0 px-3.5 text-xs font-bold text-sage-900 hover:bg-sage-50"
+          >
+            Rebuild the list
+          </button>
         </div>
       )}
 
@@ -1027,6 +1115,39 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
                 />
               ))}
             </ul>
+          )}
+        </section>
+      )}
+
+      {/* Collapsed by default and placed AFTER the staples block, because
+          it is the least urgent thing on the screen — a reference for "why
+          isn't X here", not a shopping list. Counted separately and
+          excluded from the header counter, the cart and `allDone` for the
+          same reason staples are: this is not the trip. */}
+      {coveredItems.length > 0 && (
+        <section className="flex flex-col overflow-hidden rounded-[30px] bg-neutral-0 shadow-sm shadow-neutral-900/8">
+          <button
+            type="button"
+            onClick={() => setCoveredOpen((v) => !v)}
+            aria-expanded={coveredOpen}
+            className="flex items-center justify-between gap-2 px-4 py-4 text-left text-[18px] hover:bg-neutral-50"
+          >
+            <h2 className="text-[18px]">Already in your pantry ({coveredItems.length})</h2>
+            <span aria-hidden className="text-[17px] text-neutral-700">
+              {coveredOpen ? '−' : '+'}
+            </span>
+          </button>
+          {coveredOpen && (
+            <div className="flex flex-col gap-2 px-3 pb-3.5">
+              <p className="px-1 text-[12px] leading-[1.45] font-semibold text-neutral-700">
+                Your planned meals need these, but the pantry says you have them — so they're not on the list.
+              </p>
+              <ul className="flex flex-col gap-2">
+                {coveredItems.map((item) => (
+                  <PantryCoveredRow key={item.id} item={item} onChanged={load} />
+                ))}
+              </ul>
+            </div>
           )}
         </section>
       )}

@@ -241,6 +241,12 @@ ingredients            id, name
 
 pantry_state           ingredient_id (1:1)
                        status               -- in_stock|out_of_stock|low
+                                            -- LEGACY, 2026-09-10: the app is
+                                            -- BINARY (Have / Out). `low` is
+                                            -- still legal and folds into "Out"
+                                            -- on display, because an offline
+                                            -- write queued before the change
+                                            -- could still deliver one.
                        last_purchased_at, last_audited_at
                        manual_override      -- force onto list regardless of state
 
@@ -255,8 +261,13 @@ images                 id, recipe_id, r2_key, is_hero
 meal_plans             id, period_type (week|month), start_date
 
 meal_plan_entries      plan_id, recipe_id
-                       assigned_date        -- NULLABLE — a meal can float in the pool
-                       slot                 -- breakfast|lunch|dinner|batch_prep
+                       assigned_date        -- RETAINED BUT NEVER WRITTEN, 2026-08-18:
+                                            -- day assignment was removed from the
+                                            -- app (see §6.1, §6.7, D-33). Always
+                                            -- NULL. `plan.move_entry` still exists
+                                            -- server-side with no caller.
+                       slot                 -- breakfast|lunch|dinner|snack|batch_prep
+                                            -- (`snack` added Session 9, D-31)
                        position             -- ordering within the pool
                        status               -- planned|cooked|skipped
                        auto_added           -- true when pulled in as a required component
@@ -269,6 +280,14 @@ grocery_items          list_id, ingredient_id
                        store, aisle
                        status               -- needed|bought|skipped  (§6.5.2)
                        resolved_at, resolved_by
+                                            -- resolved_by RETAINED BUT NEVER WRITTEN,
+                                            -- 2026-08-19: the "who's shopping?"
+                                            -- selector was removed (see §8.1, D-17).
+                                            -- Always NULL.
+                       pantry_covered       -- 0|1, migration 0011. True when a planned
+                                            -- meal asked for this line but the pantry
+                                            -- says we have it. Shown in its own
+                                            -- collapsed section, never deleted (D-35).
                        skip_reason          -- have_it|substituting|not_needed
 
 grocery_item_sources   grocery_item_id, recipe_id
@@ -276,7 +295,8 @@ grocery_item_sources   grocery_item_id, recipe_id
                        -- Deliberately NOT the full library relation — that is
                        -- precisely the Notion failure being fixed (§6.5.1)
                        amount, unit         -- this recipe's specific contribution
-                       assigned_date        -- the day chip, carried through
+                       assigned_date        -- was "the day chip, carried through";
+                                            -- always NULL now (see above)
 
 household_rules        id, rule_type, ingredient_id, scope, note
                        -- never_recommend: peanuts
@@ -303,12 +323,22 @@ Priority: **P0** ships at launch · **P1** ships within 6 weeks · **P2** backlo
 
 The single screen that answers "what's going on with food right now." Mobile-first.
 
-- **This Week's Meals** — a *list*, not a calendar. Every planned meal shows as a card with a **day chip** ("Tue") indicating its assigned day. The whole pool is visible at once so a meal can be cooked out of order without re-planning. Unassigned meals show a neutral chip. Grouped by slot — breakfasts, lunches, dinners, batch prep — with dinners expanded by default and the rest collapsible.
-- Tapping a card → recipe. Long-press → mark cooked / move day / remove.
-- **Tonight** callout — the meal assigned to today, if any.
+> **Amended 2026-09-14 (Session 11).** Day assignment was removed from the
+> app entirely in the Blend redesign (2026-08-18, at the household's direct
+> direction), and the pool's weekly expiry was removed in Session 10
+> (2026-09-14) after it destroyed a real week of planning. This section is
+> rewritten below to describe what actually ships. See **D-33** and **D-34**
+> in §13, and `workers/api/src/grocery/plan-lookup.ts` for why the week
+> boundary was deleted rather than moved.
+
+- **Your pool** — a *list*, not a calendar, and not scoped to a week. Every planned meal shows as a card. The whole pool is visible at once so a meal can be cooked in any order. Bucketed into **Dinners · Other Meals · Batch Prep** (three buckets, not the five planning slots — breakfast, lunch and snack all fall into "Other Meals"), with Dinners shown by default. The pool ends only when someone taps "Start a fresh pool"; nothing expires on a clock.
+- Tapping a card → recipe. Each card carries a cooked toggle and a remove control.
 - **Grocery list** entry point with unchecked-item count.
 - **Freezer & fridge** strip — components currently in stock, so batch prep gets used.
-- Quick actions: add a meal, quick-add a grocery item, import a recipe.
+- **Back to planning** — appears when a planner session is in progress, so a half-built board is never stranded.
+- Quick actions live behind the + button in the tab bar (see §7.2).
+
+*Retired from this section:* the day chip on every card, the "Tonight" callout, and long-press → move day. `meal_plan_entries.assigned_date` still exists and is always NULL; see §5.2.
 
 ### 6.2 F2 — Recipe library & browse (P0)
 
@@ -388,7 +418,7 @@ Generated automatically from the plan. Rebuilds on any plan change.
 
 #### 6.5.1 Why this item is on the list — *why Notion couldn't do this*
 
-Tapping any grocery line opens a sheet showing **only the planned recipes that put it there** — with the day chip, and each recipe's specific contribution.
+Tapping any grocery line opens a sheet showing **only the planned recipes that put it there**, with each recipe's specific contribution. (~~with the day chip~~ — day assignment was removed; see D-33.)
 
 > **Red Onion** — 1½ total
 > · Blackstone Steak Fajitas — ½ onion · *Tue*
@@ -434,13 +464,20 @@ Manual pantry audit still exists — as a one-tap, category-by-category sweep, n
 
 ### 6.7 F7 — Meal planning (P0)
 
-- **Week view** — drag and drop recipes onto days. Assignment is a hint, not a commitment; the Home list stays a pool with day chips.
-- **Month view** — plan ahead, park ideas, see history of what was actually cooked
-- Slots: **breakfast · lunch · dinner · batch prep.** All four are planned and assigned, not just dinners. The Home list groups by slot within each day.
-- Slot eligibility is driven by `meal_type` — Breakfast-type recipes default to the breakfast slot — but any recipe can be dragged into any slot. Breakfast for dinner is a feature, not an error.
-- **The pork rule becomes enforceable here.** With a real lunch slot, "pork = solo lunch portions only" stops being something Sebastian holds in his head and becomes a constraint the planner applies: pork recipes surface for lunch, never for shared dinners.
-- Adding a meal that requires an out-of-stock component **prompts** to add the component to batch prep (does not silently add it)
-- Roll over unfinished meals to next week in one tap
+> **Amended 2026-09-14 (Session 11).** The week grid and drag-and-drop
+> described here were **never built and are retired** — day assignment was
+> removed from the app at the household's direct direction (Blend redesign,
+> 2026-08-18) and the week boundary itself was deleted in Session 10. What
+> ships is a pool. See **D-33**/**D-34** in §13.
+
+- **The pool** — planned meals in one flat list, no days, no calendar. Ordered by slot, not by date.
+- Slots: **breakfast · lunch · dinner · snack · batch prep.** All are planned; none are *assigned* to a day. (Snack arrived in Session 9 with D-31.)
+- Slot eligibility is driven by `meal_type` — Breakfast-type recipes default to the breakfast slot — but any recipe can be added to any slot. Breakfast for dinner is a feature, not an error.
+- **The pork rule is enforceable here.** With a real lunch slot, "pork = solo lunch portions only" is a constraint the planner applies: pork recipes surface for lunch, never for shared dinners. Enforced in `pick/constraints.ts` as a filter that runs before scoring.
+- Adding a meal that requires an out-of-stock component **prompts** to add the component to batch prep (does not silently add it). Session 11 added a standing list of everything the pool requires to the planner's Batch prep section, so a declined prompt is recoverable.
+- Starting a new pool is an explicit action (`plan.start_new`), offered when "New meal plan" is tapped with meals still in the pool, and undoable via `plan.discard_new`.
+
+*Retired from this section:* week view, month view, drag-and-drop onto days, and "roll over unfinished meals to next week" — that last one has no meaning once the pool does not end.
 
 ### 6.8 F8 — Recipe import & cloning (P0)
 
@@ -454,7 +491,7 @@ Manual pantry audit still exists — as a one-tap, category-by-category sweep, n
 
 ### 6.9 F9 — Quick ingredient lookup & add (P0)
 
-Explicit requirement. Persistent search affordance: type three characters → matching ingredients → tap → on this week's list, routed to the right store and aisle automatically. Must work in under three seconds from a cold app open. Unknown item → create inline with store and aisle.
+Explicit requirement. Persistent search affordance: type three characters → matching ingredients → tap → onto the list, routed to the right store and aisle automatically. Must work in under three seconds from a cold app open. Unknown item → create inline with store and aisle.
 
 ### 6.9b F9b — Ingredient cleanup (P0, shipped Phase 8)
 
@@ -492,7 +529,9 @@ Recording which of the five stores a trip actually visited, to learn routing pat
 
 ### 6.11b F11b — Ingredient intelligence (P2)
 
-`cooking_roles` (Salt-Fat-Acid Essential, Dried Flavorings, Baking, Frying, Sauce Creation, Wet Flavoring, Meal Component) and `usage_frequency` carry over in the data model but drive **no v1 UI**. They exist to power later features — restock prediction, "you're out of an essential," pantry gap analysis. Migrated, not surfaced.
+`cooking_roles` (Salt-Fat-Acid Essential, Dried Flavorings, Baking, Frying, Sauce Creation, Wet Flavoring, Meal Component) and `cooking_roles` carries over in the data model but drives **no v1 UI**. It exists to power later features — "you're out of an essential," pantry gap analysis. Migrated, not surfaced.
+
+> **Corrected 2026-09-14 (Session 11).** `usage_frequency` is no longer in that category and this section claimed otherwise for weeks. It is edited in `IngredientEditor`, displayed in §6.9's ingredient popup, and — the substantive one — it drives the restock heuristic in `workers/api/src/pantry/staples.ts`, which is what produces Pantry's "PROBABLY OUT" marker. Only `cooking_roles` remains migrated-but-unsurfaced.
 
 ### 6.12b F13 — Recipe timeline / "roadmap" (P2, late-stage)
 
@@ -568,7 +607,7 @@ Cook Well as reference: generous whitespace, photography-forward cards, restrain
 | Database | **Cloudflare D1** (SQLite) | Free tier; relational model fits; SQLite is trivially backed up |
 | Images | **Cloudflare R2** | Free egress; 10 GB free storage — far beyond ~250 images |
 | API | Cloudflare Workers | Same platform, free tier |
-| Auth | **One shared household passcode** | Sebastian's call. No accounts, no per-user login. Device stays signed in indefinitely; a "who's shopping?" tap on first use each session attributes check-offs without requiring a login |
+| Auth | **One shared household passcode** | Sebastian's call. No accounts, no per-user login. Device stays signed in indefinitely. **The "who's shopping?" tap was removed 2026-08-19** — `grocery_items.resolved_by` still exists and is never written (see §5.2, D-17) |
 | Recipe import | Mature open-source scraper library | Do not hand-roll site scraping — it is a maintenance treadmill |
 
 **Why not Supabase:** its free tier **pauses a project after 7 days of inactivity**. For an app used hard on Saturday and lightly midweek, that is precisely the failure mode — you open it to plan and it's asleep. Cloudflare's free tier has no such pause.
@@ -607,7 +646,7 @@ Apple caps script-writable storage (service worker caches, IndexedDB) at **7 day
 |---|---|
 | Current grocery list, in full | The full 193-recipe library |
 | `grocery_item_sources` — the "why is this here" data | Recipe search across everything |
-| This week's planned recipes, complete with steps | Recipe import (needs network by definition) |
+| The recipes in your pool, complete with steps | Recipe import (needs network by definition) |
 | **Thumbnail** hero images for planned recipes only | Full-resolution images |
 | Ingredient master (names, stores, aisles, substitutes) | Historical plans |
 | Pantry state for anything on the list | |
@@ -712,17 +751,35 @@ Sebastian's decision: **real photos only, eventually.** AI covers are a stopgap 
 
 ## 10. Roadmap
 
+> **Read this before citing a phase number.** These are the ROADMAP phases,
+> planned up front. `docs/PROGRESS.md` also uses "Phase N" headings, and
+> from Phase 6 onward **the two no longer mean the same thing**: PROGRESS's
+> "Phase 6", "Phase 7" and "Phase 8" are field-report fix passes driven by
+> real daily use (2026-08-17), not this table's "Parallel run" and
+> "Late-stage", neither of which has happened. There is no roadmap Phase 8
+> at all. Work since then is numbered by SESSION ("Session 9", "Session
+> 10", "Session 11") precisely to stop the collision spreading. Phases 0–5
+> below mean the same thing in both documents.
+
 | Phase | Contents | Exit criteria |
 |---|---|---|
 | **0 — Foundation** | Repo, Cloudflare stack, schema, auth, extraction script, backup + tested restore | Data extracted and versioned; restore proven |
 | **1 — Read-only library** | Recipe library, browse, detail, images | Both phones can browse all 193 recipes |
-| **2 — Plan & shop** | Meal planning across all four slots, drag-drop days, grocery generation, store routing, shop mode, item attribution + substitutions, quick add, **offline caching and write queue** | One full Saturday ritual runs end-to-end, **and the airplane-mode shopping test passes** |
+| **2 — Plan & shop** | Meal planning across all slots, ~~drag-drop days~~ (never built; see D-33), grocery generation, store routing, shop mode, item attribution + substitutions, quick add, **offline caching and write queue** | One full Saturday ritual runs end-to-end, **and the airplane-mode shopping test passes** |
 | **3 — Pick & pantry** | Guided pick flow, randomizer, pantry automation, component stock | Sebastian stops opening Notion to choose meals |
 | **4 — Create** | Web import, clone & vary, manual entry, cook mode, photo capture | A recipe can be added from a URL in under a minute |
 | **5 — Harden** | Empty states, error handling, performance, install onboarding, thumbnail pipeline | Passes the Maizah test unaided |
 | **6 — Parallel run** | One month alongside Notion (§9.4) | Retirement criteria met; Notion archived |
 | **7 — Late-stage** | Recipe timeline / roadmap (F13, §6.12b), trip-history routing patterns (F11) | Timeline renders from data already captured in §9.2 |
 | **Post-launch** | Components-as-larder (F10), cookbook OCR, cooking log analytics, voice capture, nutrition | — |
+
+**Where things actually stand (2026-09-15).** Phases 0–5 shipped and are
+deployed. Phase 6 (parallel run) never formally ran — the app replaced
+Notion in practice after three weeks of daily use rather than by working
+through §9.4's checklist, and the Notion hub has not been archived. Phase 7
+(F13 timeline, F11 trip history) has not started. Everything since
+2026-08-17 has been field-report-driven fix and feature passes, logged in
+`docs/PROGRESS.md` by session.
 
 ---
 
@@ -766,7 +823,7 @@ Three ways to keep it honest:
 | D-2 | Carry over: 5-store routing, components-as-pantry, dietary hard rules, provenance + equipment tags | Sebastian | All four confirmed |
 | D-3 | Port the full pantry logic — Stock Status, Sourcing Type, On Hand, Manual Override | Sebastian | Ported **with automation** (§6.6); reversible |
 | D-4 | Cloudflare free tier | Sebastian | Explicitly to avoid Supabase's 7-day pause |
-| D-5 | Day assignment + pool view with day chips | Sebastian | Synthesis of both models; the pool stays visible |
+| D-5 | ~~Day assignment + pool view with day chips~~ **SUPERSEDED by D-33** (2026-08-18) | Sebastian | Synthesis of both models; the pool stays visible. Day assignment was removed from the app entirely in the Blend redesign |
 | D-6 | Real photos only; free stock where genuinely matching; placeholders otherwise; phone camera can set hero | Sebastian | AI covers retained but queued for replacement |
 | D-7 | Green-field build, borrowing a proven scraper library | Claude, unopposed | Own the model, rent the treadmill |
 | D-8 | Unify Meals and Components into one `recipes` table | Claude | Kills duplicate-taxonomy maintenance |
@@ -778,8 +835,8 @@ Three ways to keep it honest:
 | D-13 | Bought and skipped are distinct actions with distinct pantry effects | Claude | Notion's single `On Hand` box conflated them |
 | D-14 | Offline shopping is a **P0 hard requirement**; home-screen install is mandatory | Sebastian | Verified against Apple's 7-day storage cap (§8.4) |
 | D-15 | Components carry yields (`amount`, `unit`, `portions`) | Sebastian | Drives scaling, auto-depletion, grocery accuracy |
-| D-16 | Breakfasts and lunches are planned and assigned alongside dinners | Sebastian | Four slots; makes the pork rule enforceable |
-| D-17 | One shared household passcode, no per-user accounts | Sebastian | Lightweight attribution via a "who's shopping?" tap |
+| D-16 | Breakfasts and lunches are planned alongside dinners (~~and assigned~~ — see D-33) | Sebastian | Four slots, five since D-31 added snack; makes the pork rule enforceable |
+| D-17 | One shared household passcode, no per-user accounts | Sebastian | ~~Lightweight attribution via a "who's shopping?" tap~~ — **the tap was removed 2026-08-19** at Sebastian's direction; `resolved_by` survives unwritten. The passcode half of this decision stands |
 | D-18 | Store-visit / routing-pattern tracking deferred to P2 | Sebastian | Late-stage, not core |
 
 | D-19 | Breakfasts auto-fill from a standing rotation — **not** asked about weekly — plus one low-effort "never cooked this" suggestion per week | Sebastian + Claude | Sebastian confirmed the rotation; the nudge is Claude's addition to stop it calcifying (§6.4.1) |
@@ -789,7 +846,7 @@ Three ways to keep it honest:
 | D-22 | One Worker serves the built SPA (via an `ASSETS` binding) *and* the API from a single origin, not §8.1's literal separate Pages project | Claude, confirmed by Sebastian | Same-origin is what lets the passcode be a first-party cookie and `<img>` carry auth; Phase 0's Pages project is left in place, unused |
 | D-23 | Session auth is an HMAC-over-a-fixed-claim cookie keyed by `APP_PASSCODE`, no session table | Claude | Rotating the passcode invalidates every existing session for free |
 | D-24 | §9.2 AI enrichment deferred past Phase 1; the read-only library ships against the §9.3 transform alone, with an honest "no recipe written yet" state for the ~173 still-blank recipes | Sebastian, after Claude flagged the tradeoff | An empty state is a permanent UI requirement either way (§7.1 principle 5); generating 140 recipes' worth of content would have consumed the whole phase for nothing browsable |
-| D-25 | Visual direction: Restrained/Operate, brief-pinned to Cook Well (§7.4) rather than run through a full concept exploration — deep sage accent, system font stack, light mode only | Sebastian | Confirmed in one round since the brief already named a reference; see `DESIGN.md` |
+| D-25 | Visual direction: Restrained/Operate, brief-pinned to Cook Well (§7.4) rather than run through a full concept exploration — deep sage accent, ~~system font stack~~, light mode only | Sebastian | Confirmed in one round since the brief already named a reference; see `DESIGN.md`. **The font decision was superseded by the Blend redesign (2026-08-18)**, which self-hosts Author (content) and Figtree (interface) from `public/fonts/` — four woff2, ~76KB, precached so a cold offline launch is correct |
 | D-26 | §8.4's airplane-mode test stays a required regression (queue/cache machinery is proven and stays as-is), but weak-network performance — not further zero-connectivity hardening — is the priority for new offline-adjacent work (§8.4a) | Sebastian | Notion, what this replaces, always required a connection; the household has usable signal at the store; the offline layer already exists and is cheap to keep as a safety net |
 | D-27 | An ingredient merge (§6.9b) is a **hard delete behind a two-step confirm, with no undo** — knowingly overriding the "every destructive action is undoable" convention | Sebastian, asked directly during Phase 8 planning with the undo-ledger alternative costed | Same informed override already on record for `recipe.delete` (Phase 6). The alternative was a snapshot ledger + an unmerge op; he chose the smaller build. Do not "fix" it back to a soft delete without asking again |
 | D-28 | The merge's own writes are **exempt from §8.4's last-write-wins guard**, unlike every other mutating statement in the codebase | Claude, found in review of Phase 8 | Its final `DELETE FROM ingredients` cannot be LWW-guarded, so guarding only the companion writes makes the merge *partial*: a merge queued offline and delivered after an ordinary store edit would skip the allergen union while still deleting the source — reopening the exact D6 hole that union exists to close. Arrival order is authoritative; the two-step confirm is the protection. See `ingredients/merge.ts` |
@@ -803,6 +860,9 @@ Three ways to keep it honest:
 |---|---|---|---|
 | C-1 | **`PRAGMA foreign_keys = OFF` is a no-op on D1**, so migration 0002's rebuild pattern does not work on a populated table | Claude, Session 9, verified empirically | Set it and read it back in the same batch and it still reports 1 — SQLite ignores it inside a transaction, and D1 wraps every migration in one. `legacy_alter_table` reads back as 1 but is likewise not honored; `writable_schema` is blocked with `SQLITE_AUTH`. Altering a CHECK constraint on a referenced table means rebuilding every referencing table too, in an order that never drops a table anything still points at. See migration 0009's header |
 | C-2 | **Static assets are served without invoking the Worker**, so any logic in `fetch` that must run for a document needs `assets.run_worker_first` | Claude, Session 9, caught only by post-deploy verification | Cloudflare's asset layer answers a request matching an asset before the Worker runs, and `not_found_handling: "single-page-application"` makes every client route a match. D-29's canonical redirect was therefore dead code in production while its unit tests passed — they test the function, and the function was correct. Fixed with a rule list rather than `true`, so hashed assets stay off the Worker path (§8.4a). **Anything that must run for every page load belongs behind that rule list, and can only be confirmed against a deployed origin.** |
+| D-33 | **Day assignment is removed from the app.** No week grid, no day chips, no "Tonight" callout, no drag-and-drop. The pool is the whole model | Sebastian, directly, during the Blend redesign (2026-08-18) | Supersedes D-5 and the "and assigned" half of D-16, and retires §6.7 F7 as written. `assigned_date`, `plan.move_entry` and `grocery_item_sources.assigned_date` all survive server-side, unwritten, rather than being migrated away — cheaper to leave than to remove, and they carry undo fidelity for entries created before the change |
+| D-34 | **The pool has no time boundary.** It ends when someone taps "Start a fresh pool", never on a clock | Claude proposed, Sebastian accepted, Session 10 (2026-09-14) | Forced by real data loss: the plan was keyed to the ISO week containing the moment it was made, and a plan built on a Sunday became unreachable at the next UTC midnight, taking a 205-item grocery list and its 24 check-offs with it. Moving the boundary would only relocate the failure onto whoever plans the day before it. `grocery/date.ts` and its test were **deleted**, not amended — the test had asserted the fatal behaviour as correct, which is why 1245 passing tests never saw it |
+| D-35 | **A pantry-covered grocery line is shown, not deleted.** §6.5 step 3 partitions rather than filters | Claude proposed, Sebastian chose it from three options, Session 11 (2026-09-14) | Forced by a real missed shop: four ingredients of a planned component never reached the list because `pantry_state` said they were in stock, and nothing distinguished "we have it" from "the app lost it". 165 rows carry an `in_stock` flag inherited unaudited from the Notion import. Covered lines now land on the list flagged `pantry_covered` (migration 0011) in a collapsed section with a one-tap "Actually, I'm out". Deliberately asymmetric with `never_purchase`, which still drops silently — that is an explicit standing decision, not an inference off a stale flag |
 | C-3 | **A Cloudflare D1 `7403` is transient — retry before diagnosing** | Claude + Sebastian, Session 9, hit three times in one evening | "The given account is not valid or is not authorized to access this service" appeared on the remote migration, the snack load and an image-pipeline query, and every one succeeded on retry with nothing changed. Ruled out as an account problem: same OAuth identity, `d1 (write)` scope present, no `CLOUDFLARE_*` env vars in either shell, and `d1 migrations list --remote` (the same code path `apply` uses) working from one machine while `apply` failed on another. Retrying is safe because every write path here is atomic or idempotent — the migration is one transaction that rolls back whole, and the snack loader skips what exists |
 
 **Still open:**

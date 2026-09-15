@@ -7,8 +7,9 @@ import { InstallBanner } from './components/InstallBanner'
 import { PendingChangesIndicator } from './components/PendingChangesIndicator'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { Home } from './pages/Home'
-import { navigate, RouterProvider, useRoute } from './router'
+import { canGoBack, navigate, RouterProvider, useRoute } from './router'
 import { useGroceryNeededCount } from './lib/useGroceryCount'
+import { NewPlanPrompt } from './components/NewPlanPrompt'
 import { PlusMenu } from './components/PlusMenu'
 import { QuickAdd, type QuickAddMode } from './components/QuickAdd'
 import { Toast, useToast } from './components/Toast'
@@ -35,6 +36,8 @@ const EditRecipe = lazy(() => import('./pages/EditRecipe').then((m) => ({ defaul
 // Phase 8: reached from Settings, not the tab bar — not a daily surface,
 // so it stays lazy like every other secondary screen here.
 const IngredientCleanup = lazy(() => import('./pages/IngredientCleanup').then((m) => ({ default: m.IngredientCleanup })))
+const RecipeGaps = lazy(() => import('./pages/RecipeGaps').then((m) => ({ default: m.RecipeGaps })))
+const StaplesPass = lazy(() => import('./pages/StaplesPass').then((m) => ({ default: m.StaplesPass })))
 // Session 9: reached from the + menu (create) and a Pantry row (edit) —
 // neither is a cold-launch path, so lazy like everything else on this list.
 const IngredientEditor = lazy(() => import('./pages/IngredientEditor').then((m) => ({ default: m.IngredientEditor })))
@@ -80,6 +83,10 @@ function AppRoutes({ onUnauthorized }: { onUnauthorized: () => void }) {
   // See `useIsDesktop.ts`'s own docblock for the full reasoning.
   if (route.name === 'library' || route.name === 'detail') {
     const isDetail = route.name === 'detail'
+    const closePeek = () => {
+      if (canGoBack()) window.history.back()
+      else navigate('/recipes')
+    }
     return (
       <>
         <div className={isDetail ? 'hidden' : ''}>
@@ -95,6 +102,18 @@ function AppRoutes({ onUnauthorized }: { onUnauthorized: () => void }) {
           // scrolls the whole dialog, backdrop included, rather than
           // trapping scroll inside a fixed-height card.
           //
+          // Closing goes BACK rather than forward (2026-09-14). The
+          // backdrop used to `navigate('/recipes')`, which PUSHES a new
+          // history entry: open a recipe from Pick on an iPad and the
+          // library renders underneath, so dismissing the dialog landed
+          // you on Recipes with the pick session two entries back and no
+          // visible route to it. Reported as being "stranded" in a recipe
+          // with only the + menu to get back. Same rule as Recipe
+          // Detail's own back button (RecipeDetail.tsx's handleBack), so
+          // the two close affordances now agree; the `/recipes` fallback
+          // survives for a deep link or a cold reload, where there is no
+          // in-app history to return to.
+          //
           // Known gap, not fixed here: no focus trap and no Escape-to-
           // close. Escape was deliberately left out rather than risking a
           // global keydown listener racing against Cook Mode's or
@@ -106,7 +125,7 @@ function AppRoutes({ onUnauthorized }: { onUnauthorized: () => void }) {
           // to matter for keyboard/screen-reader use.
           <div
             className="fixed inset-0 z-30 overflow-y-auto bg-neutral-900/40"
-            onClick={() => navigate('/recipes')}
+            onClick={closePeek}
             role="presentation"
           >
             <div
@@ -132,6 +151,8 @@ function AppRoutes({ onUnauthorized }: { onUnauthorized: () => void }) {
   if (route.name === 'add') return <AddRecipe onUnauthorized={onUnauthorized} />
   if (route.name === 'edit') return <EditRecipe slug={route.slug} onUnauthorized={onUnauthorized} />
   if (route.name === 'cleanup') return <IngredientCleanup onUnauthorized={onUnauthorized} />
+  if (route.name === 'gaps') return <RecipeGaps onUnauthorized={onUnauthorized} />
+  if (route.name === 'staples') return <StaplesPass onUnauthorized={onUnauthorized} />
   if (route.name === 'ingredientNew') return <IngredientEditor onUnauthorized={onUnauthorized} />
   if (route.name === 'ingredientEdit') return <IngredientEditor ingredientId={route.id} onUnauthorized={onUnauthorized} />
   return <Home onUnauthorized={onUnauthorized} />
@@ -152,6 +173,7 @@ function AppShell({ onUnauthorized }: { onUnauthorized: () => void }) {
   // mounted underneath updates itself via its cache subscription, with no
   // callback plumbing from here down.
   const [plusOpen, setPlusOpen] = useState(false)
+  const [newPlanOpen, setNewPlanOpen] = useState(false)
   const [sheetMode, setSheetMode] = useState<QuickAddMode | null>(null)
   const { message, flash } = useToast()
   // Keyed so switching screens always mounts a fresh boundary — a crash on
@@ -202,8 +224,13 @@ function AppShell({ onUnauthorized }: { onUnauthorized: () => void }) {
             setPlusOpen(false)
             setSheetMode('out')
           }}
+          onNewPlan={() => {
+            setPlusOpen(false)
+            setNewPlanOpen(true)
+          }}
         />
       )}
+      {newPlanOpen && <NewPlanPrompt onClose={() => setNewPlanOpen(false)} />}
       {sheetMode && (
         <QuickAdd
           mode={sheetMode}

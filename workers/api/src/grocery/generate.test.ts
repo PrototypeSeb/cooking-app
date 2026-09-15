@@ -103,14 +103,169 @@ describe('buildMealDrivenLines — step 2 / D4 (required components not in stock
   })
 })
 
+describe('buildMealDrivenLines — nested components', () => {
+  // Zero rows in production hit this today. It is tested because the
+  // single-pass walk this replaced made a sub-component's ingredients
+  // permanently unreachable — not late, never fetched — and nothing in the
+  // schema forbids the shape. A marinade factored out of a sauce would
+  // have silently under-bought from the first rebuild.
+  it('resolves a component required by a component', () => {
+    const input = baseInput({
+      entries: [{ recipeId: 1, assignedDate: null }],
+      recipeIngredientsByRecipe: new Map([
+        [1, [{ recipeId: 1, ingredientId: 10, displayText: null, amount: 1, unit: null }]],
+        [2, [{ recipeId: 2, ingredientId: 20, displayText: null, amount: 1, unit: null }]],
+        [3, [{ recipeId: 3, ingredientId: 30, displayText: null, amount: 1, unit: null }]],
+      ]),
+      requiredComponentLinks: [
+        { recipeId: 1, componentRecipeId: 2 }, // meal → component
+        { recipeId: 2, componentRecipeId: 3 }, // component → sub-component
+      ],
+    })
+    const ids = buildMealDrivenLines(input).map((l) => l.ingredientId).sort((a, b) => a! - b!)
+    expect(ids).toEqual([10, 20, 30])
+  })
+
+  it('respects in-stock on a sub-component', () => {
+    const input = baseInput({
+      entries: [{ recipeId: 1, assignedDate: null }],
+      recipeIngredientsByRecipe: new Map([
+        [1, [{ recipeId: 1, ingredientId: 10, displayText: null, amount: 1, unit: null }]],
+        [2, [{ recipeId: 2, ingredientId: 20, displayText: null, amount: 1, unit: null }]],
+        [3, [{ recipeId: 3, ingredientId: 30, displayText: null, amount: 1, unit: null }]],
+      ]),
+      requiredComponentLinks: [
+        { recipeId: 1, componentRecipeId: 2 },
+        { recipeId: 2, componentRecipeId: 3 },
+      ],
+      componentInStock: new Set([3]),
+    })
+    const ids = buildMealDrivenLines(input).map((l) => l.ingredientId).sort((a, b) => a! - b!)
+    expect(ids).toEqual([10, 20])
+  })
+
+  it('terminates on a cycle rather than hanging the rebuild', () => {
+    const input = baseInput({
+      entries: [{ recipeId: 1, assignedDate: null }],
+      recipeIngredientsByRecipe: new Map([
+        [1, [{ recipeId: 1, ingredientId: 10, displayText: null, amount: 1, unit: null }]],
+        [2, [{ recipeId: 2, ingredientId: 20, displayText: null, amount: 1, unit: null }]],
+        [3, [{ recipeId: 3, ingredientId: 30, displayText: null, amount: 1, unit: null }]],
+      ]),
+      requiredComponentLinks: [
+        { recipeId: 1, componentRecipeId: 2 },
+        { recipeId: 2, componentRecipeId: 3 },
+        { recipeId: 3, componentRecipeId: 2 }, // back-edge
+      ],
+    })
+    const ids = buildMealDrivenLines(input).map((l) => l.ingredientId).sort((a, b) => a! - b!)
+    expect(ids).toEqual([10, 20, 30])
+  })
+
+  it('still resolves a shared component exactly once (the Phase 3 500)', () => {
+    const input = baseInput({
+      entries: [
+        { recipeId: 1, assignedDate: '2026-08-12' },
+        { recipeId: 2, assignedDate: '2026-08-11' },
+      ],
+      recipeIngredientsByRecipe: new Map([
+        [1, []],
+        [2, []],
+        [9, [{ recipeId: 9, ingredientId: 90, displayText: null, amount: 1, unit: 'cup' }]],
+      ]),
+      requiredComponentLinks: [
+        { recipeId: 1, componentRecipeId: 9 },
+        { recipeId: 2, componentRecipeId: 9 },
+      ],
+    })
+    const lines = buildMealDrivenLines(input)
+    expect(lines).toHaveLength(1)
+    // One source row for recipe 9 — two would violate
+    // grocery_item_sources' UNIQUE and 500 the whole rebuild.
+    expect(lines[0].sources).toHaveLength(1)
+    expect(lines[0].sources[0].assignedDate).toBe('2026-08-11') // earliest wins
+  })
+})
+
 describe('buildMealDrivenLines — step 3 (pantry subtraction)', () => {
-  it('excludes an in-stock ingredient with no override', () => {
+  // THIS TEST USED TO ASSERT `toEqual([])`, and that assertion is why the
+  // bug behind it survived a year of daily use: a planned meal's
+  // ingredient could vanish from the shopper's list with no trace, and the
+  // suite called it correct. Reported 2026-09-14 as "a couple of items in
+  // the shawarma chicken component that I didn't see on my list" — four of
+  // that component's ingredients were in_stock from the un-audited Notion
+  // import. Covered is now a partition, not a deletion.
+  it('moves an in-stock ingredient to a pantry_covered line rather than dropping it', () => {
     const input = baseInput({
       entries: [{ recipeId: 1, assignedDate: null }],
       recipeIngredientsByRecipe: new Map([[1, [{ recipeId: 1, ingredientId: 10, displayText: null, amount: 1, unit: 'cup' }]]]),
       pantry: new Map([[10, { status: 'in_stock', manualOverride: false }]]),
     })
+    const lines = buildMealDrivenLines(input)
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toMatchObject({ ingredientId: 10, source: 'from_meal', pantryCovered: true, amountTotal: 1, unit: 'cup' })
+    // The attribution survives, or the shopper can't tell WHICH meal
+    // wanted the thing they're being told they already have.
+    expect(lines[0].sources).toEqual([{ recipeId: 1, amount: 1, unit: 'cup', assignedDate: null }])
+  })
+
+  it('keeps a covered line out of the to-buy line for the same ingredient', () => {
+    // Two meals, one ingredient each, same ingredient — but the pantry
+    // only covers it once it is in_stock, so this is the transition case:
+    // covered and needed must never sum into one quantity.
+    const input = baseInput({
+      entries: [{ recipeId: 1, assignedDate: null }],
+      recipeIngredientsByRecipe: new Map([
+        [
+          1,
+          [
+            { recipeId: 1, ingredientId: 10, displayText: null, amount: 1, unit: 'cup' },
+            { recipeId: 1, ingredientId: 11, displayText: null, amount: 3, unit: 'cup' },
+          ],
+        ],
+      ]),
+      pantry: new Map([[10, { status: 'in_stock', manualOverride: false }]]),
+    })
+    const lines = buildMealDrivenLines(input)
+    expect(lines.filter((l) => l.pantryCovered)).toHaveLength(1)
+    expect(lines.find((l) => l.ingredientId === 11)).toMatchObject({ source: 'from_meal', pantryCovered: false, amountTotal: 3 })
+  })
+
+  it('still drops a never-purchase line silently, unlike a pantry-covered one', () => {
+    // The asymmetry is deliberate — see isPantryExcluded's docblock. "We
+    // never buy this" is a standing household decision; "we have it right
+    // now" is an inference off a flag nobody audited.
+    const input = baseInput({
+      entries: [{ recipeId: 1, assignedDate: null }],
+      recipeIngredientsByRecipe: new Map([[1, [{ recipeId: 1, ingredientId: 10, displayText: null, amount: 1, unit: 'cup' }]]]),
+      neverPurchaseIngredients: new Set([10]),
+    })
     expect(buildMealDrivenLines(input)).toEqual([])
+  })
+
+  it('covers a component ingredient too — the reported shawarma case', () => {
+    const input = baseInput({
+      entries: [{ recipeId: 72, assignedDate: null }],
+      recipeIngredientsByRecipe: new Map([
+        [72, [{ recipeId: 72, ingredientId: 1, displayText: null, amount: 1, unit: null }]],
+        [
+          204,
+          [
+            { recipeId: 204, ingredientId: 2, displayText: null, amount: 2, unit: 'lb' }, // chicken thigh — out
+            { recipeId: 204, ingredientId: 3, displayText: null, amount: 1, unit: 'tsp' }, // turmeric — "in stock"
+          ],
+        ],
+      ]),
+      requiredComponentLinks: [{ recipeId: 72, componentRecipeId: 204 }],
+      pantry: new Map([[3, { status: 'in_stock', manualOverride: false }]]),
+    })
+    const lines = buildMealDrivenLines(input)
+    expect(lines.find((l) => l.ingredientId === 2)).toMatchObject({ source: 'from_component', pantryCovered: false })
+    expect(lines.find((l) => l.ingredientId === 3)).toMatchObject({ source: 'from_component', pantryCovered: true })
+    // ...and the covered line still says the component asked for it.
+    expect(lines.find((l) => l.ingredientId === 3)!.sources).toEqual([
+      { recipeId: 204, amount: 1, unit: 'tsp', assignedDate: null },
+    ])
   })
 
   it('keeps an in-stock ingredient when manual_override is set', () => {
@@ -296,6 +451,7 @@ describe('reconcileGroceryItems — rebuild merges, never clobbers', () => {
     unit: 'cup',
     amountTotal: 2,
     source: 'from_meal',
+    pantryCovered: false,
     store: 'Food Lion',
     aisle: 'Produce',
     sources: [],
@@ -315,6 +471,7 @@ describe('reconcileGroceryItems — rebuild merges, never clobbers', () => {
     unit: 'cup',
     amountTotal: 2,
     source: 'from_meal',
+    pantryCovered: false,
     status: 'needed',
     store: null,
     aisle: null,
@@ -412,8 +569,8 @@ describe('reconcileGroceryItems — rebuild merges, never clobbers', () => {
       existingItem({ id: 2, ingredientId: 42, unit: null, amountTotal: null, source: 'staple' }),
     ]
     const computed: GeneratedLine[] = [
-      { ingredientId: 42, displayName: null, amountTotal: null, unit: null, source: 'from_meal', store: 'Food Lion', aisle: 'Produce', sources: [{ recipeId: 5, amount: null, unit: null, assignedDate: null }] },
-      { ingredientId: 42, displayName: null, amountTotal: null, unit: null, source: 'staple', store: 'Food Lion', aisle: 'Produce', sources: [] },
+      { ingredientId: 42, displayName: null, amountTotal: null, unit: null, source: 'from_meal', pantryCovered: false, store: 'Food Lion', aisle: 'Produce', sources: [{ recipeId: 5, amount: null, unit: null, assignedDate: null }] },
+      { ingredientId: 42, displayName: null, amountTotal: null, unit: null, source: 'staple', pantryCovered: false, store: 'Food Lion', aisle: 'Produce', sources: [] },
     ]
     const result = reconcileGroceryItems(existing, computed)
     // Both existing rows survive, matched independently — neither gets
@@ -436,8 +593,8 @@ describe('reconcileGroceryItems — rebuild merges, never clobbers', () => {
       existingItem({ id: 2, ingredientId: 42, unit: null, amountTotal: null }),
     ]
     const computed: GeneratedLine[] = [
-      { ingredientId: 42, displayName: null, amountTotal: 2, unit: null, source: 'from_meal', store: 'Food Lion', aisle: 'Produce', sources: [] },
-      { ingredientId: 42, displayName: null, amountTotal: null, unit: null, source: 'from_meal', store: 'Food Lion', aisle: 'Produce', sources: [] },
+      { ingredientId: 42, displayName: null, amountTotal: 2, unit: null, source: 'from_meal', pantryCovered: false, store: 'Food Lion', aisle: 'Produce', sources: [] },
+      { ingredientId: 42, displayName: null, amountTotal: null, unit: null, source: 'from_meal', pantryCovered: false, store: 'Food Lion', aisle: 'Produce', sources: [] },
     ]
     const result = reconcileGroceryItems(existing, computed)
     expect(result.toDeleteIds).toEqual([])
@@ -468,6 +625,7 @@ describe('reconcileGroceryItems — skips rows a rebuild would rewrite to what t
     unit: null,
     amountTotal: null,
     source: 'staple',
+    pantryCovered: false,
     store: 'Food Lion',
     aisle: 'Produce',
     sources: [],
@@ -481,6 +639,7 @@ describe('reconcileGroceryItems — skips rows a rebuild would rewrite to what t
     unit: null,
     amountTotal: null,
     source: 'staple',
+    pantryCovered: false,
     status: 'needed',
     store: 'Food Lion',
     aisle: 'Produce',
@@ -625,6 +784,7 @@ describe('reconcileGroceryItems — a needed row for a since-flagged never-purch
     unit: 'lb',
     amountTotal: 2,
     source: 'from_meal',
+    pantryCovered: false,
     status: 'needed',
     store: 'Food Lion',
     aisle: 'Produce',

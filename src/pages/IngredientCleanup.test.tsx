@@ -223,6 +223,7 @@ describe('IngredientCleanup — create and split', () => {
         name: 'Thai Chile Flakes',
         defaultStore: 'GMart',
         groceryLocation: ['Spices'],
+        ingredientType: null,
       }),
     )
     expect(await screen.findByText(/Created Thai Chile Flakes/)).toBeInTheDocument()
@@ -254,8 +255,8 @@ describe('IngredientCleanup — create and split', () => {
         normalizedText: 'white vinegar and thai chile flakes',
         sampleText: 'White vinegar and Thai chile flakes',
         targets: [
-          { name: 'White Vinegar', defaultStore: null, groceryLocation: [] },
-          { name: 'Thai Chile Flakes', defaultStore: null, groceryLocation: [] },
+          { name: 'White Vinegar', defaultStore: null, groceryLocation: [], ingredientType: null },
+          { name: 'Thai Chile Flakes', defaultStore: null, groceryLocation: [], ingredientType: null },
         ],
       }),
     )
@@ -298,5 +299,89 @@ describe('IngredientCleanup — create and split', () => {
 
     fireEvent.click(await screen.findByLabelText(/^Undo/))
     await waitFor(() => expect(submitOp).toHaveBeenCalledWith('ingredient.unlink_text', { normalizedText: 'z' }))
+  })
+})
+
+/**
+ * Session 11: near-duplicate ingredient MASTER rows. Different question
+ * from the unmatched-text queue above — records against each other, not
+ * text against a record — and the only place in the app that shows two
+ * similar records side by side.
+ */
+function makeDup(over: Partial<api.DuplicatePair> = {}): api.DuplicatePair {
+  return {
+    kind: 'identical',
+    a: { ingredientId: 1, name: 'Scallions', ingredientType: 'Vegetable', defaultStore: null, neverPurchase: false, usageCount: 12 },
+    b: { ingredientId: 2, name: 'Scallion', ingredientType: null, defaultStore: null, neverPurchase: false, usageCount: 1 },
+    ...over,
+  }
+}
+
+describe('IngredientCleanup — possible duplicates', () => {
+  it('lists a pair with how many recipes each side is used by', async () => {
+    vi.spyOn(api, 'fetchCleanupQueue').mockResolvedValue(makeQueue([makeGroup()]))
+    vi.spyOn(api, 'fetchDuplicateIngredients').mockResolvedValue({
+      totals: { pairs: 1, identical: 1 },
+      truncated: false,
+      pairs: [makeDup()],
+    })
+
+    render(<IngredientCleanup onUnauthorized={vi.fn()} />)
+
+    expect(await screen.findByText('Possible duplicates · 1')).toBeInTheDocument()
+    expect(screen.getByText('12 recipes · Vegetable')).toBeInTheDocument()
+    expect(screen.getByText('1 recipe')).toBeInTheDocument()
+  })
+
+  it('needs two taps to merge, and says what will be destroyed', async () => {
+    // ingredient.merge is a hard DELETE with no undo (D-27). A one-tap
+    // merge on a list of guesses would be a data-loss machine.
+    vi.spyOn(api, 'fetchCleanupQueue').mockResolvedValue(makeQueue([makeGroup()]))
+    vi.spyOn(api, 'fetchDuplicateIngredients').mockResolvedValue({
+      totals: { pairs: 1, identical: 1 },
+      truncated: false,
+      pairs: [makeDup()],
+    })
+    const submitOp = vi.spyOn(api, 'submitOp').mockResolvedValue(true)
+
+    render(<IngredientCleanup onUnauthorized={vi.fn()} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Merge into “Scallions”' }))
+    expect(submitOp).not.toHaveBeenCalled()
+    expect(screen.getByText(/“Scallion” will be deleted/)).toBeInTheDocument()
+    expect(screen.getByText(/cannot be undone/)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, merge them' }))
+
+    await waitFor(() => expect(submitOp).toHaveBeenCalledWith('ingredient.merge', { sourceId: 2, targetId: 1 }))
+  })
+
+  it('offers the reverse direction, keeping the less-used row when asked', async () => {
+    vi.spyOn(api, 'fetchCleanupQueue').mockResolvedValue(makeQueue([makeGroup()]))
+    vi.spyOn(api, 'fetchDuplicateIngredients').mockResolvedValue({
+      totals: { pairs: 1, identical: 1 },
+      truncated: false,
+      pairs: [makeDup()],
+    })
+    const submitOp = vi.spyOn(api, 'submitOp').mockResolvedValue(true)
+
+    render(<IngredientCleanup onUnauthorized={vi.fn()} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'The other way' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, merge them' }))
+
+    await waitFor(() => expect(submitOp).toHaveBeenCalledWith('ingredient.merge', { sourceId: 1, targetId: 2 }))
+  })
+
+  it('renders no duplicates section when that request fails, leaving the main queue intact', async () => {
+    // The two are separate requests on purpose: a duplicates outage must
+    // not take the screen's actual job down with it.
+    vi.spyOn(api, 'fetchCleanupQueue').mockResolvedValue(makeQueue([makeGroup({ sampleText: 'still here' })]))
+    vi.spyOn(api, 'fetchDuplicateIngredients').mockRejectedValue(new Error('boom'))
+
+    render(<IngredientCleanup onUnauthorized={vi.fn()} />)
+
+    expect(await screen.findByText('still here')).toBeInTheDocument()
+    expect(screen.queryByText(/Possible duplicates/)).not.toBeInTheDocument()
   })
 })

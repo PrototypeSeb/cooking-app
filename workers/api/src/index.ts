@@ -18,6 +18,8 @@ import { getImage } from './routes/images'
 import { getRecipeDetail, listRecipes } from './routes/recipes'
 import { getAllIngredients, getIngredientDetail, getPlan, getSnackIngredients, searchIngredients } from './routes/plans'
 import { getUnmatchedIngredientText } from './routes/cleanup'
+import { getDuplicateIngredients } from './routes/duplicates'
+import { getRecipeGaps } from './routes/gaps'
 import { getGroceryList, rebuildGroceryList } from './routes/grocery'
 import { getPickOptions, postPick } from './routes/pick'
 import { getPantry, getSettings } from './routes/pantry'
@@ -127,6 +129,13 @@ export default {
         return listRecipes(env.DB, request.headers.get('If-None-Match'))
       }
 
+      // Session 11 — Settings' "what's missing" hub. Declared BEFORE the
+      // /api/recipes/:slug matcher below, which would otherwise capture
+      // "gaps" as a slug and 404.
+      if (pathname === '/api/recipes/gaps' && request.method === 'GET') {
+        return getRecipeGaps(env.DB)
+      }
+
       const recipeMatch = pathname.match(/^\/api\/recipes\/([^/]+)$/)
       if (recipeMatch && request.method === 'GET') {
         return getRecipeDetail(env.DB, recipeMatch[1])
@@ -176,6 +185,13 @@ export default {
       // for why this is one unpaginated request.
       if (pathname === '/api/cleanup/unmatched' && request.method === 'GET') {
         return getUnmatchedIngredientText(env.DB)
+      }
+
+      // Session 11 — near-duplicate ingredient MASTER rows, which is a
+      // different question from the unmatched-text queue above. See
+      // routes/duplicates.ts.
+      if (pathname === '/api/cleanup/duplicates' && request.method === 'GET') {
+        return getDuplicateIngredients(env.DB)
       }
 
       if (pathname === '/api/grocery-list' && request.method === 'GET') {

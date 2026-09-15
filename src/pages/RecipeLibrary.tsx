@@ -467,7 +467,7 @@ export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }
 
       {error === 'offline' && (
         <p className="py-12 text-center text-sm font-semibold text-neutral-700">
-          Recipe browsing needs a connection — this week's pool still works offline from Home.
+          Recipe browsing needs a connection — your pool still works offline from Home.
         </p>
       )}
 

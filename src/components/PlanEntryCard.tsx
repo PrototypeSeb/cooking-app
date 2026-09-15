@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { submitOp, type PlanEntry, type Slot } from '../lib/api'
+import { SLOT_LABELS } from '../lib/slots'
 import { Link } from '../router'
 import { IconCheck, IconClose } from './BlendIcons'
 import { RecipeBlob } from './RecipePlaceholderArt'
@@ -27,7 +28,6 @@ import { RecipeBlob } from './RecipePlaceholderArt'
  * that's what it is: a two-state fact about the meal, not a command.
  */
 
-const SLOT_LABELS: Record<string, string> = { breakfast: 'Breakfast', lunch: 'Lunch', dinner: 'Dinner', batch_prep: 'Batch prep' }
 const WARNING_LABELS: Record<string, string> = { solo_lunch_only: 'Contains pork — usually a solo lunch dish' }
 
 /** Enough to re-create the entry via `plan.add_entry` — the shape Undo

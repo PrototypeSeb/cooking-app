@@ -12,7 +12,7 @@ React + TypeScript, Vite, installable PWA. Tailwind. One Cloudflare Worker serve
 
 ## Users
 
-Two named people, not a market: Sebastian (builder, plans the week) and Maizah (the actual acceptance test — "if a screen needs explaining, it's a bug," PRD §7.1). Both use it on phones primarily; an iPad and desktop get used during the Saturday planning ritual. No accounts, no roles beyond a lightweight "who's shopping?" attribution tap — see PRD §3, §8.1.
+Two named people, not a market: Sebastian (builder, plans the week) and Maizah (the actual acceptance test — "if a screen needs explaining, it's a bug," PRD §7.1). Both use it on phones primarily; an iPad and desktop get used during the Saturday planning ritual. No accounts and no roles at all — one shared household passcode, see PRD §3, §8.1. (A "who's shopping?" attribution tap was specified and built, then removed on 2026-08-19 at Sebastian's direction; `grocery_items.resolved_by` survives in the schema, never written.)
 
 ## Product Purpose
 

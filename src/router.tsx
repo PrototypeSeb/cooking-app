@@ -40,6 +40,9 @@ export type Route =
   | { name: 'settings' }
   | { name: 'add' }
   | { name: 'cleanup' }
+  // Session 11 — the other two halves of Settings' "what's missing" hub.
+  | { name: 'gaps' }
+  | { name: 'staples' }
   // Session 9: a dedicated ingredient editor, reachable from the + menu
   // ('new') and from a Pantry row's expand panel ('edit'). Two route names
   // rather than one param'd route with an optional id, matching how
@@ -63,6 +66,8 @@ export function parsePath(pathname: string): Route {
   if (pathname.startsWith('/settings')) return { name: 'settings' }
   if (pathname.startsWith('/add')) return { name: 'add' }
   if (pathname.startsWith('/cleanup')) return { name: 'cleanup' }
+  if (pathname.startsWith('/gaps')) return { name: 'gaps' }
+  if (pathname.startsWith('/staples')) return { name: 'staples' }
   // Matched before the generic '/ingredients' prefix check below, same
   // reasoning as editMatch above: '/ingredients/new' has no numeric id to
   // parse, and '/ingredients/:id/edit' does.

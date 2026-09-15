@@ -50,17 +50,33 @@ import { IconClose, IconPlus } from './BlendIcons'
 
 export type QuickAddMode = 'add' | 'out'
 
-export function QuickAdd({
+/**
+ * The search box and its results, extracted from the sheet (2026-09-14) so
+ * the planner can host the same thing inline at the bottom of its board:
+ * "it's natural for us to plan for other one-off items at the same time as
+ * the meal plan." One implementation, so the free-text create path, the
+ * three-character threshold and the op payloads can't drift between the
+ * two places they're offered.
+ *
+ * `autoFocus` is a prop rather than unconditional because the two hosts
+ * want opposite things. A sheet the user deliberately opened should focus
+ * immediately; a box sitting at the bottom of a long scrolling page must
+ * NOT grab focus on mount — that would throw up the keyboard and jump the
+ * scroll position every time the planner loads.
+ *
+ * `clearOnAdd` likewise: the sheet closes on success so its state goes
+ * with it, while the inline box stays open for the next item and has to
+ * reset itself.
+ */
+export function QuickAddSearch({
   mode = 'add',
-  onClose,
+  autoFocus = false,
+  clearOnAdd = false,
   onAdded,
 }: {
   mode?: QuickAddMode
-  onClose: () => void
-  /** Receives a ready-made confirmation line — the sheet closes on success,
-   * so without this the confirmation would vanish with the thing that
-   * caused it. The wording differs by mode, which is why the sheet builds
-   * it rather than the caller. */
+  autoFocus?: boolean
+  clearOnAdd?: boolean
   onAdded: (message: string) => void
 }) {
   const [query, setQuery] = useState('')
@@ -68,13 +84,12 @@ export function QuickAdd({
   const [busyId, setBusyId] = useState<number | null>(null)
   const [creatingNew, setCreatingNew] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
-  const { height: viewportHeight, offsetTop: viewportOffsetTop } = useVisualViewport()
 
   const outMode = mode === 'out'
 
   useEffect(() => {
-    inputRef.current?.focus()
-  }, [])
+    if (autoFocus) inputRef.current?.focus()
+  }, [autoFocus])
 
   useEffect(() => {
     if (query.trim().length < 3) {
@@ -104,6 +119,7 @@ export function QuickAdd({
     const ok = await submitOp('grocery.add_manual', { listId: null, ingredientId: ingredient.id })
     setBusyId(null)
     if (ok) {
+      if (clearOnAdd) setQuery('')
       onAdded(outMode ? `${ingredient.name} marked out — on the next list` : `Popped ${ingredient.name} on the list`)
     }
   }
@@ -120,6 +136,7 @@ export function QuickAdd({
     const ok = await submitOp('grocery.add_manual', { listId: null, ingredientId: null, displayName: name })
     setCreatingNew(false)
     if (ok) {
+      if (clearOnAdd) setQuery('')
       onAdded(`Popped ${name} on the list`)
     }
   }
@@ -127,6 +144,84 @@ export function QuickAdd({
   const typed = query.trim().length
   const metaFor = (i: IngredientSearchResult) =>
     outMode ? 'MARK OUT · ADD TO NEXT LIST' : [i.defaultStore, i.groceryLocation[0]].filter(Boolean).join(' · ').toUpperCase()
+
+  return (
+    <>
+      <div className="px-4 pb-3">
+        <input
+          ref={inputRef}
+          type="search"
+          placeholder="Three letters is plenty…"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          // text-base, not smaller: iOS Safari zooms the whole page when
+          // a focused input's font-size is under 16px, which on a
+          // bottom-anchored sheet throws the layout the visual-viewport
+          // sizing above just corrected.
+          className="w-full rounded-full border border-neutral-900/15 bg-neutral-0 px-4.5 py-3.5 text-base font-semibold text-neutral-900 outline-none focus:border-accent-600 focus:ring-2 focus:ring-accent-200"
+        />
+      </div>
+      <ul className="flex flex-1 flex-col gap-2 overflow-y-auto px-3">
+        {typed > 0 && typed < 3 && <li className="px-3 py-4 text-sm font-semibold text-neutral-600">Keep typing…</li>}
+        {typed >= 3 && results.length === 0 && outMode && (
+          <li className="px-3 py-4 text-sm font-semibold text-neutral-700">
+            Nothing by that name yet — no bother, add it from the list screen.
+          </li>
+        )}
+        {typed >= 3 && results.length === 0 && !outMode && (
+          <li className="flex flex-col gap-2.5 rounded-[24px] bg-neutral-0 px-4 py-3.5">
+            <span className="text-sm font-semibold text-neutral-700">Nothing by that name yet.</span>
+            <button
+              type="button"
+              disabled={creatingNew}
+              onClick={handleCreateNew}
+              className="flex min-h-11 items-center justify-between gap-2.5 rounded-full bg-accent-700 px-4 text-left text-[14.5px] font-bold text-white disabled:opacity-50"
+            >
+              <span className="min-w-0 flex-1 text-pretty">{creatingNew ? 'Adding…' : `Add "${query.trim()}" to the list`}</span>
+              {!creatingNew && <IconPlus size={19} />}
+            </button>
+          </li>
+        )}
+        {results.map((ingredient) => (
+          <li key={ingredient.id}>
+            <button
+              type="button"
+              disabled={busyId !== null}
+              onClick={() => handlePick(ingredient)}
+              className="flex w-full items-center justify-between gap-2.5 rounded-[24px] bg-neutral-0 py-3 pr-3 pl-4 text-left disabled:opacity-50"
+            >
+              <span className="flex min-w-0 flex-col gap-0.5">
+                <span className="font-display text-[14.5px] leading-[1.3] font-semibold text-pretty">{ingredient.name}</span>
+                <span className="text-[11px] font-bold tracking-[0.04em] text-neutral-600">
+                  {busyId === ingredient.id ? 'SAVING…' : metaFor(ingredient)}
+                </span>
+              </span>
+              <span className="flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-full bg-accent-700 text-white">
+                <IconPlus size={19} />
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </>
+  )
+}
+
+export function QuickAdd({
+  mode = 'add',
+  onClose,
+  onAdded,
+}: {
+  mode?: QuickAddMode
+  onClose: () => void
+  /** Receives a ready-made confirmation line — the sheet closes on success,
+   * so without this the confirmation would vanish with the thing that
+   * caused it. The wording differs by mode, which is why the sheet builds
+   * it rather than the caller. */
+  onAdded: (message: string) => void
+}) {
+  const { height: viewportHeight, offsetTop: viewportOffsetTop } = useVisualViewport()
+  const outMode = mode === 'out'
 
   return (
     <div
@@ -153,62 +248,7 @@ export function QuickAdd({
             <IconClose />
           </button>
         </div>
-        <div className="px-4 pb-3">
-          <input
-            ref={inputRef}
-            type="search"
-            placeholder="Three letters is plenty…"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            // text-base, not smaller: iOS Safari zooms the whole page when
-            // a focused input's font-size is under 16px, which on a
-            // bottom-anchored sheet throws the layout the visual-viewport
-            // sizing above just corrected.
-            className="w-full rounded-full border border-neutral-900/15 bg-neutral-0 px-4.5 py-3.5 text-base font-semibold text-neutral-900 outline-none focus:border-accent-600 focus:ring-2 focus:ring-accent-200"
-          />
-        </div>
-        <ul className="flex flex-1 flex-col gap-2 overflow-y-auto px-3">
-          {typed > 0 && typed < 3 && <li className="px-3 py-4 text-sm font-semibold text-neutral-600">Keep typing…</li>}
-          {typed >= 3 && results.length === 0 && outMode && (
-            <li className="px-3 py-4 text-sm font-semibold text-neutral-700">
-              Nothing by that name yet — no bother, add it from the list screen.
-            </li>
-          )}
-          {typed >= 3 && results.length === 0 && !outMode && (
-            <li className="flex flex-col gap-2.5 rounded-[24px] bg-neutral-0 px-4 py-3.5">
-              <span className="text-sm font-semibold text-neutral-700">Nothing by that name yet.</span>
-              <button
-                type="button"
-                disabled={creatingNew}
-                onClick={handleCreateNew}
-                className="flex min-h-11 items-center justify-between gap-2.5 rounded-full bg-accent-700 px-4 text-left text-[14.5px] font-bold text-white disabled:opacity-50"
-              >
-                <span className="min-w-0 flex-1 text-pretty">{creatingNew ? 'Adding…' : `Add "${query.trim()}" to the list`}</span>
-                {!creatingNew && <IconPlus size={19} />}
-              </button>
-            </li>
-          )}
-          {results.map((ingredient) => (
-            <li key={ingredient.id}>
-              <button
-                type="button"
-                disabled={busyId !== null}
-                onClick={() => handlePick(ingredient)}
-                className="flex w-full items-center justify-between gap-2.5 rounded-[24px] bg-neutral-0 py-3 pr-3 pl-4 text-left disabled:opacity-50"
-              >
-                <span className="flex min-w-0 flex-col gap-0.5">
-                  <span className="font-display text-[14.5px] leading-[1.3] font-semibold text-pretty">{ingredient.name}</span>
-                  <span className="text-[11px] font-bold tracking-[0.04em] text-neutral-600">
-                    {busyId === ingredient.id ? 'SAVING…' : metaFor(ingredient)}
-                  </span>
-                </span>
-                <span className="flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-full bg-accent-700 text-white">
-                  <IconPlus size={19} />
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
+        <QuickAddSearch mode={mode} autoFocus onAdded={onAdded} />
       </div>
     </div>
   )

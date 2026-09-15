@@ -2920,7 +2920,7 @@ was deliberately removed" before assuming anything below is an oversight.
 
 Blend's thesis is **"a pool of meals, not a calendar."** Its Plan screen has
 no days on it at all. The app had a seven-day drag-and-drop week grid
-(PRD §6.5 F6), day chips, and a "Tonight" callout on Home.
+(PRD §6.7 F7), day chips, and a "Tonight" callout on Home.
 
 Offered three options — keep the grid and restyle it, put it behind a
 toggle, or drop it entirely — Sebastian chose **drop it entirely**. So:
@@ -2938,7 +2938,7 @@ toggle, or drop it entirely — Sebastian chose **drop it entirely**. So:
   `package.json` — removing a dependency is the user's call, not a side
   effect of a design change.
 
-PRD §6.5 F6 is retired by this decision, and §6.1's "Tonight callout" with
+PRD §6.7 F7 is retired by this decision, and §6.1's "Tonight callout" with
 it. §6.1's *other* claim — "a *list*, not a calendar… the whole pool is
 visible at once so a meal can be cooked out of order without re-planning" —
 is what the app now actually is.
@@ -4805,7 +4805,7 @@ not yet bitten him.
 just relocates the same failure onto whoever plans the day before it. The
 defect is the timer: a clock the user cannot see must not discard data
 they haven't finished with. Day assignment was already removed from this
-app (no week grid, no day chips, §6.5 F6 retired) and Home is a pool — so
+app (no week grid, no day chips, §6.7 F7 retired) and Home is a pool — so
 the week bucket was vestigial plumbing from a retired design whose only
 remaining live effect was expiring plans on a schedule.
 
@@ -4871,3 +4871,328 @@ was taken first.
 - The empty-pool + undo branch could not be exercised in the preview
   harness (its `fetch` stub returns one fixed plan) and is covered by
   `Plan.test.tsx` instead.
+
+---
+
+## Session 11 — the pantry was eating the grocery list, plus a cleanup hub (2026-09-15)
+
+Three requests in one session: an audit of code against documents ahead of
+showing the project to a third party, a cleanup hub in Settings, and a set
+of hand-built meal-plan changes (Claude Design crashed three times trying
+to do this one, so it was dropped).
+
+### The reported bug, and what it actually was
+
+> "There were a couple of items in the shawarma chicken component that I
+> didn't see on my list when I added the Blackstone Chicken Souvlaki Plate
+> to the plan."
+
+Traced against live production D1 rather than reasoned about. The component
+machinery was working correctly the whole time:
+
+- Blackstone Chicken Shawarma Plate (recipe 72) requires Shawarma-Spiced
+  Chicken (204) and Tzatziki (209).
+- Both `recipe_components` rows have `is_required = 1`; both components
+  have `component_stock.in_stock = 0`.
+- D4 therefore resolved both, and Chicken Thigh, Cumin Seed and Extra
+  Virgin Olive Oil all reached grocery list 13 with `source =
+  'from_component'`.
+
+The missing ones — Turmeric, Cinnamon, Greek Yogurt, Lemon — were removed
+by `isPantryExcluded` (§6.5 step 3). Every one of them carries
+`pantry_state.status = 'in_stock'`.
+
+**The bug was the silence, not the subtraction.** Step 3 was a DELETION:
+the line was filtered out inside `buildMealDrivenLines` and never reached
+`grocery_items`, so there was no way for a shopper to tell "we already have
+it" from "the app lost it". And it is wrong often — **165 ingredients carry
+an `in_stock` flag inherited from the Notion import** and essentially none
+of them have ever been audited.
+
+Step 3 is now a partition. The line is still computed, still carries its
+`grocery_item_sources` attribution, and still lands on the list, flagged
+`pantry_covered` (migration 0011). Grocery shows a collapsed **"Already in
+your pantry (N)"** section listing each one with the meal that wanted it
+and a single **"Actually, I'm out"** button.
+
+Four things about that fix are load-bearing:
+
+- **It is a column, not a fifth `source` value.** `source` records where a
+  line came from and stays accurate; the flag records what we currently
+  believe about the pantry. Two facts, two columns. The split is also what
+  kept migration 0011 to one `ADD COLUMN` — adding a value to `source`'s
+  CHECK would have meant rebuilding `grocery_items`, the table holding live
+  checked-off shopping state, with `grocery_item_sources` pointing at it
+  under ON DELETE CASCADE, on a platform where `PRAGMA foreign_keys = OFF`
+  is a no-op (C-1) and DROP TABLE on a parent cascades the children away.
+  Not a risk worth taking for a boolean.
+- **"Actually, I'm out" fires `pantry.set_status` ALONE.** Not QuickAdd's
+  `out`-mode pair — a companion `grocery.add_manual` would duplicate the
+  line that the very next rebuild computes as needed. Instead
+  `getGroceryList` re-evaluates the stored flag against current pantry
+  state on every read (`stillCovered`), so the item moves onto the real
+  list on the next load with no rebuild and no duplicate.
+- **That re-evaluation is one-directional.** A row can stop being covered,
+  but nothing can start covering a row the rebuild computed as needed —
+  marking something in-stock mid-trip must never pull it off the list you
+  are standing in the shop holding.
+- **`never_purchase` still drops silently, deliberately.** That is an
+  explicit standing household decision; re-surfacing it every rebuild would
+  just be nagging. Spelled out in `isPantryExcluded`'s docblock because the
+  two read as the same bug and are opposite in cause.
+
+Recorded as **D-35**.
+
+### The test that had been asserting the data loss
+
+`generate.test.ts` contained:
+
+```ts
+it('excludes an in-stock ingredient with no override', () => {
+  expect(buildMealDrivenLines(input)).toEqual([])
+})
+```
+
+The same shape as Session 10's `weekStartDate` test: a passing test
+encoding the failure as correct, which is why a year of daily use and 1245
+green tests never surfaced it. Rewritten, along with the component case
+that matches the real shawarma data.
+
+### The other half — no op regenerates the list
+
+Found while tracing the above and worth stating separately, because it
+produces the identical symptom on its own: **`rebuildGroceryList` is
+reachable only from the two Rebuild buttons.** `plan.add_entry` does not
+call it; nothing in `routes/ops.ts` does; the nightly cron does not.
+Adding a meal and not pressing Rebuild leaves it off the list silently.
+
+That is a correct design — a rebuild is slow and deletes every `needed`
+row, so it must not fire on a tap — but it needed to be visible. Grocery
+now names the meals the list was never built against and offers the
+rebuild inline.
+
+Detected by **attribution, not timestamp**: a planned recipe with no
+`grocery_item_sources` row on this list was never part of a build. A
+timestamp comparison would have needed a new column, and
+`grocery_items.updated_at` moves on every check-off, so a single tap
+mid-trip would have cleared the warning. Known false positive, accepted: a
+planned recipe whose ingredients are all never-purchase, or which has none,
+always reads as unbuilt.
+
+### Two more bugs found in the same trace
+
+- **Components were walked one level deep.** `neededComponents` was
+  populated only from `input.entries`, so a component required by a
+  component was unreachable by construction — not deprioritised, never
+  fetched. Zero rows in production hit this today, which is exactly why it
+  looked correct. Now a bounded work queue with a cycle guard and a depth
+  cap, with tests for all three.
+- **The desktop recipe peek stranded you.** `App.tsx`'s backdrop called
+  `navigate('/recipes')`, which *pushes* a history entry. Open a recipe
+  from the planner on an iPad and the library renders underneath, so
+  dismissing the dialog landed you on Recipes with the pick session two
+  entries back and no visible route to it. Reported as "I'm stranded there
+  and to get back I have to open the plus menu". Both close affordances now
+  go back rather than forward.
+- **A snack in the pool rendered with no slot label.** `PlanEntryCard` had
+  a local `SLOT_LABELS` missing `snack`, shadowing the complete map in
+  `lib/slots`. Deleted; it imports the shared one.
+
+### Meal-plan workflow (Feature 2)
+
+Claude Design crashed three times attempting this, so it was hand-built to
+a spec given directly.
+
+- **A way back into planning.** Pick persisted its board across navigation
+  already, but nothing outside Pick offered to return to it. Home now shows
+  a "Back to planning — N added" row when a session exists. The storage key
+  moved to `lib/pickSession.ts` so Home can ask without importing the
+  lazily-loaded planner chunk. Pick's own back button follows real history
+  instead of hard-navigating to `/home`.
+- **Three sections, not five.** Breakfasts, Lunches and prepared-snack
+  recipes merge into **"Other Meals"** under Dinners, matching
+  `PoolBucketList`'s Dinners / Other Meals / Batch Prep. **The merge is
+  presentational only** — the request still asks per slot, the response
+  still labels each card with its own slot, and `plan.add_entry` still
+  writes the real slot. There is a test asserting that specifically,
+  because a snack that started writing the wrong slot would quietly break
+  Home's bucketing.
+- **Pantry snacks left the planner.** A hundred bags of crisps inside a
+  meal planner was the complaint that started this, and they never belonged
+  — they fire `grocery.add_manual`, not `plan.add_entry`. What replaces
+  them is a general one-off grocery search at the bottom of the board,
+  below the confirmation bar so it cannot read as part of the "Done — N
+  added" count. `QuickAdd`'s body is extracted as `QuickAddSearch` and
+  shared with the sheet.
+- **Batch prep shows what the pool already requires.** Plan the Blackstone
+  Shawarma Plate and Shawarma-Spiced Chicken appears there, naming the meal
+  that wants it. `/api/plan` computes it under the same D4 conditions the
+  grocery generator uses, so the two can never disagree. An already-planned
+  component **stays on the list marked as planned** rather than being
+  filtered out — seeing the week's one requirement already covered is the
+  answer to "do I need to prep anything else?", which is the question the
+  list exists to answer.
+- **"New meal plan" asks before it starts.** It used to go straight to
+  `/pick`, which never started anything new — it added to whatever pool was
+  there. Survivable while the pool reset weekly; Session 10 deleted that
+  timer, so the only control that ends a pool was buried at the bottom of
+  Plan. The prompt does not appear when the pool is empty, and the rebuild
+  (the one irreversible half) is a checkbox, not a side effect.
+
+### The cleanup hub (Feature 1)
+
+Settings linked out to exactly one place. It now carries three rows, each
+with a live outstanding count, fetched independently so no one of them can
+break Settings.
+
+**Possible duplicate ingredients**, as a new section inside `/cleanup`. The
+existing queue links unmatched recipe TEXT to a record; this compares
+records to each other. `ingredient.merge` existed but was only reachable
+from `IngredientDetailModal`, mounted from Grocery and RecipeDetail — so
+nothing in the app ever showed two similar master rows side by side. That
+was fine while duplicates arrived in bulk from the importer; now that both
+members of the household can create an ingredient from Quick-add, the
+recipe editor and the cleanup queue's own "Create as new", they arrive one
+at a time.
+
+> **The classifier was rewritten after measuring it, and this is the part
+> worth reading.** A first version had three tiers (identical / contained /
+> overlapping). Run over the real 486-row `ingredients` table it returned
+> **160 pairs, and almost none were duplicates**: "Avocado"/"Avocado Oil",
+> "Bacon"/"Turkey Bacon", "Banana"/"Banana Chips", "Milk"/"Almond Milk",
+> "Apple Cider Vinegar"/"Apples", "Guacamole (Store-Bought)"/"Hummus
+> (Store-Bought)". **Adding a word to an ingredient name usually makes it a
+> different ingredient.** Since the action on offer is a hard delete with no
+> undo (D-27), that list would have been actively dangerous rather than
+> merely useless.
+>
+> Stripping parentheticals looked like the fix for the store-bought noise
+> and was worse: it collapsed "Tomato (Big)", "(Cherry)" and "(Roma)" into
+> one and proposed all three pairs — against 44 recipe lines that point at
+> them as distinct ingredients.
+>
+> The rule is now: **same head noun, and every extra word from a tiny
+> curated qualifier set.** 160 pairs became 0 against current production
+> data, which is the correct answer — the 2026-08-20 pass already cleaned
+> the bulk, and this exists for what gets created from here. Both findings
+> are pinned by tests using the real names. Precision over recall,
+> deliberately.
+
+**What's missing from recipes**, a new `/gaps` screen. Real counts from
+production: of 253 recipes, **130 have no photo, 172 no steps, 188 no
+source**, 41 no cuisine, 10 no cook time, 3 no meal type, 1 no ingredients.
+Seven checks, each a toggle the user controls, because what counts as
+incomplete changes with how much time is free. Components are exempt from
+photo / cuisine / source / meal-type (a marinade legitimately has none) but
+**never from the no-ingredients check** — that one is a real fault, since
+the grocery generator walks such a component and contributes nothing,
+silently.
+
+**Staples pass**, a new `/staples` screen. The 181 Auto-Trigger staples
+behind Grocery's "Staples you may be out of", grouped by category with a
+mark-the-whole-group control. No new endpoint — `/api/pantry` already
+carries everything needed.
+
+> Offered a choice between flipping `sourcing_type` to By Exception (the
+> durable fix for "I don't stock this, I buy it when a recipe calls for
+> it") and simply marking things in stock, Sebastian chose the latter, for
+> the smaller pass. **That choice only works because the pantry-covered
+> section shipped in the same session** — marking a staple in stock also
+> hides it from meal-driven lists, which is precisely the mechanism that
+> hid the shawarma spices. The screen says so in plain words. If a batch of
+> these turns out to be genuinely buy-when-called-for, `sourcing_type` is a
+> second action per row and nothing here forecloses it.
+
+Also closed: ingredients created from the cleanup queue had no
+`ingredient_type`, so every one landed in Pantry's "Other" forever and
+could never be a pantry snack (`routes/plans.ts` filters on
+`ingredient_type = 'Snack'`). The create form now has a category field,
+sourced from the pantry's own vocabulary so it cannot drift from
+`IngredientEditor`'s.
+
+### The documentation audit
+
+`docs/PRD.md` had not been updated since 2026-09-10 and never absorbed the
+two largest behavioural changes in the project. `CLAUDE.md` tells every
+session to read it before building a feature, so this mattered more than
+tidiness. Amended in place, with the history kept and marked rather than
+rewritten:
+
+- **§6.1** — day chips, the "Tonight" callout and long-press-to-move-day
+  removed; rewritten to describe the three-bucket pool that ships.
+- **§6.7** — the week grid and drag-and-drop are marked never-built and
+  retired.
+- **§5.2** — `assigned_date` and `resolved_by` annotated as
+  retained-but-never-written; `pantry_state.status`'s `low` annotated as
+  legacy-legal-folds-into-Out; `grocery_items.pantry_covered` added.
+- **§6.9, §8.4** — "this week's list" → the pool.
+- **§6.11b** — corrected: it claimed `usage_frequency` drives no v1 UI. It
+  drives the restock heuristic in `pantry/staples.ts`, which produces
+  Pantry's "PROBABLY OUT" marker. Only `cooking_roles` is still
+  migrated-but-unsurfaced.
+- **§8.1 and §6.5.1** — the "who's shopping?" tap removed.
+- **§10** — the roadmap now warns that PROGRESS's "Phase 6/7/8" and the
+  roadmap's "Phase 6/7" stopped meaning the same thing on 2026-08-17, and
+  states where things actually stand.
+- **§13** — D-5, D-16, D-17 and D-25 marked superseded, each pointing at
+  what superseded it. **D-33** (day assignment removed), **D-34** (the pool
+  has no time boundary) and **D-35** (a pantry-covered line is shown, not
+  deleted) added, so three decisions that had only ever been recorded in
+  CLAUDE.md are now in the decision log where they belong.
+
+`PRODUCT.md` repeated the removed "who's shopping?" tap as durable product
+truth; corrected.
+
+**The citation "PRD §6.5 F6", meaning day assignment, was wrong in all six
+places it appeared** — including `plan-lookup.ts` and `Plan.tsx`. §6.5 is
+the Grocery list and §6.6 is the Pantry; day assignment is §6.7 F7.
+Corrected everywhere, including in the three historical PROGRESS entries
+that carried it — a wrong cross-reference misleads a reader regardless of
+which entry it sits in.
+
+### Dead code
+
+Removed: `currentWeekDates` and `dayChipLabel` (zero production callers,
+live test coverage on unreachable code) and the `@dnd-kit/core` dependency.
+
+**Not removed, contrary to the audit's finding:** `routes/pantry.ts`'s
+per-category `low` count. It reads as computed-but-undisplayable, but
+`Pantry.tsx:322` folds it into the displayed "out" total, so dropping it
+would have undercounted every category. Checked before acting.
+
+Kept deliberately, as before: `plan.move_entry`'s server handler,
+`assigned_date`, `resolved_by`, and `low` as a legal status.
+
+### What the preview harness caught that the tests did not
+
+`blend-preview.html` earned its keep again. Walked at 375px and 1440px:
+
+- Three tap targets under the 44px floor — the new required-component rows
+  at 18px, and two pre-existing ones (`PoolRow` and `SuggestionCard`'s
+  title, both only when a title is short enough to fit one line). A fourth,
+  Phase 8's "Settings" link at 20px, was found on the cleanup screen.
+- The covered-item meal line clipped at one line, hiding that a *second*
+  meal also wanted the item — which is the one thing that row exists to
+  say. Now two lines.
+- Its own fixtures were wrong in two ways: they seeded `'low'` pantry rows
+  that production can no longer produce, and set `sourcing_type` to
+  `'Grocery'` — a value the schema does not allow — which made the new
+  staples pass render an empty state forever and prove nothing.
+
+### Ship
+
+- 1304 tests green (from 1245), 76 files.
+- Migration 0011 applied `--local` and verified against the real local D1.
+
+### What the next session needs to know
+
+- The pantry-covered section and the staples pass are a matched pair. Do
+  not weaken one without reconsidering the other.
+- The duplicate classifier is tuned for precision and currently returns
+  nothing on production data. That is expected, not a bug — re-measure
+  against the real table before loosening any threshold, and read the
+  160-false-positives note in `routes/duplicates.ts` first.
+- `workers/api/` is **not typechecked by `npm run build`** (`tsc -b` covers
+  only the three client tsconfigs). Its own tsconfig has ~40 pre-existing
+  type errors in test files plus one in `ops.ts:815`, which is why it has
+  never been wired in. Worth fixing as its own pass.

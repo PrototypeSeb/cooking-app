@@ -69,6 +69,29 @@ const PLAN = {
       warnings: i === 2 ? ['solo_lunch_only'] : [],
     }
   }),
+  // Session 11: what the pool already requires, surfaced in the planner's
+  // Batch prep section. One already planned and one not, so both states
+  // are eye-verifiable.
+  requiredComponents: [
+    {
+      recipeId: 204,
+      slug: 'shawarma-chicken',
+      title: 'Shawarma-Spiced Chicken (Marinated Freezer Bags)',
+      keepsDays: null,
+      heroImageKey: null,
+      forMeals: ['Blackstone Chicken Shawarma Plate'],
+      alreadyPlanned: false,
+    },
+    {
+      recipeId: 209,
+      slug: 'tzatziki',
+      title: 'Tzatziki (Fridge Batch)',
+      keepsDays: 7,
+      heroImageKey: null,
+      forMeals: ['Blackstone Chicken Shawarma Plate', 'Chicken Souvlaki Plate'],
+      alreadyPlanned: true,
+    },
+  ],
   freezer: [
     { recipeId: 14, slug: 'chicken-stock', title: 'Batch Chicken Stock (Frozen Quarts)', expiresAt: '2026-09-02', heroImageKey: null },
     { recipeId: 15, slug: 'ginger-scallion', title: 'Ginger Scallion Sauce', expiresAt: '2026-08-24', heroImageKey: null },
@@ -140,12 +163,71 @@ const GROCERY = {
       status: 'needed',
       skipReason: null,
       substitutedIngredientName: null,
-      pantryStatus: 'low',
+      pantryStatus: 'in_stock',
       sources: [],
+    },
+  ],
+  // Session 11: §6.5 step 3 made visible. These used to be DELETED during
+  // generation and never reached the client at all — the bug that hid four
+  // of a planned component's ingredients. Two rows so the "for <meal>"
+  // attribution and the multi-meal case are both on screen.
+  pantryCovered: [
+    {
+      id: 95,
+      ingredientId: 302,
+      name: 'Turmeric',
+      amountTotal: 1,
+      unit: 'tsp',
+      source: 'from_component',
+      pantryCovered: true,
+      store: 'Food Lion',
+      aisle: 'Middle Aisles',
+      isSpecialtyStore: false,
+      status: 'needed',
+      skipReason: null,
+      substitutedIngredientName: null,
+      preferredBrand: null,
+      pantryStatus: 'in_stock',
+      sources: [
+        {
+          recipeId: 204,
+          recipeTitle: 'Shawarma-Spiced Chicken (Marinated Freezer Bags)',
+          recipeSlug: 'shawarma-chicken',
+          amount: 1,
+          unit: 'tsp',
+          assignedDate: null,
+        },
+      ],
+    },
+    {
+      id: 96,
+      ingredientId: 262,
+      name: 'Extra Virgin Olive Oil',
+      amountTotal: null,
+      unit: null,
+      source: 'from_meal',
+      pantryCovered: true,
+      store: 'Food Lion',
+      aisle: 'Middle Aisles',
+      isSpecialtyStore: false,
+      status: 'needed',
+      skipReason: null,
+      substitutedIngredientName: null,
+      preferredBrand: null,
+      pantryStatus: 'in_stock',
+      sources: [
+        { recipeId: 1, recipeTitle: RECIPES[0].title, recipeSlug: RECIPES[0].slug, amount: null, unit: null, assignedDate: null },
+        { recipeId: 2, recipeTitle: RECIPES[1].title, recipeSlug: RECIPES[1].slug, amount: null, unit: null, assignedDate: null },
+      ],
     },
   ],
 }
 
+// Session 11: `sourcingType` was 'Grocery' for every fixture — a value the
+// schema doesn't even allow (`sourcing_type` is 'By Exception' |
+// 'Auto-Trigger' | NULL). It made the staples pass render an empty state
+// forever, which proves nothing. Now it's derived: anything out of stock
+// is an Auto-Trigger staple, which is the shape of the real backlog.
 const pantryItem = (name: string, status: string, store: string, freq: string, probablyOut = false, preferredBrand: string | null = null) => ({
   ingredientId: Math.floor(Math.random() * 100000),
   name,
@@ -153,7 +235,7 @@ const pantryItem = (name: string, status: string, store: string, freq: string, p
   lastPurchasedAt: '2026-07-28T00:00:00Z',
   lastAuditedAt: null,
   manualOverride: false,
-  sourcingType: 'Grocery',
+  sourcingType: status === 'in_stock' ? 'By Exception' : 'Auto-Trigger',
   usageFrequency: freq,
   defaultStore: store,
   // Session 9: the expand panel shows this, and the grocery row shows it
@@ -174,7 +256,7 @@ const PANTRY = {
       items: [
         pantryItem('Bell Pepper, Red (Large)', 'in_stock', 'Food Lion', 'Weekly', false, "Nature's Own — organic"),
         pantryItem('Broccolini (not Broccoli Rabe)', 'out_of_stock', 'Food Lion', 'Weekly'),
-        pantryItem('Scallions', 'low', 'Food Lion', 'Weekly', true),
+        pantryItem('Scallions', 'out_of_stock', 'Food Lion', 'Weekly', true),
         pantryItem('Sweet Potatoes (Garnet)', 'out_of_stock', 'Food Lion', 'Monthly'),
       ],
     },
@@ -186,7 +268,7 @@ const PANTRY = {
       probablyOut: 0,
       items: [
         pantryItem('Unsweetened Coconut Milk', 'out_of_stock', 'GMart', 'Weekly'),
-        pantryItem('Gochujang (Sunchang, mild)', 'low', 'GMart', 'Monthly'),
+        pantryItem('Gochujang (Sunchang, mild)', 'out_of_stock', 'GMart', 'Monthly'),
         pantryItem('Toasted Sesame Oil', 'out_of_stock', 'GMart', 'Weekly'),
         pantryItem('Jasmine Rice', 'in_stock', "Sam's Club", 'Weekly'),
       ],
@@ -197,7 +279,7 @@ const PANTRY = {
       low: 1,
       outOfStock: 0,
       probablyOut: 0,
-      items: [pantryItem('Unsweetened Full-Fat Greek Yogurt', 'in_stock', 'Food Lion', 'Weekly'), pantryItem('Salted Cultured Butter', 'low', 'Food Lion', 'Weekly')],
+      items: [pantryItem('Unsweetened Full-Fat Greek Yogurt', 'in_stock', 'Food Lion', 'Weekly'), pantryItem('Salted Cultured Butter', 'out_of_stock', 'Food Lion', 'Weekly')],
     },
   ],
   overdue: [
@@ -371,12 +453,83 @@ const ROUTES: Array<[RegExp, unknown]> = [
       { ingredientId: 901, name: "Lay's Classic Potato Chips", preferredBrand: "Lay's — Barbecue", defaultStore: 'Food Lion', status: 'out_of_stock' },
       { ingredientId: 902, name: 'Takis Fuego', preferredBrand: null, defaultStore: 'Compare Foods', status: 'in_stock' },
       { ingredientId: 903, name: 'Pocky (Chocolate)', preferredBrand: null, defaultStore: 'GMart', status: 'out_of_stock' },
-      { ingredientId: 904, name: 'Dark Chocolate Almonds', preferredBrand: null, defaultStore: "Sam's Club", status: 'low' },
+      { ingredientId: 904, name: 'Dark Chocolate Almonds', preferredBrand: null, defaultStore: "Sam's Club", status: 'out_of_stock' },
     ],
   ],
   [/\/api\/settings$/, { settings: {}, rotation: [] }],
-  [/\/api\/cleanup\/unmatched$/, { totals: { groups: 0, lines: 0, suggested: 0, undecided: 0 }, groups: [] }],
+  [/\/api\/cleanup\/unmatched$/, { totals: { groups: 0, lines: 0, suggested: 0, undecided: 0 }, groups: [] }],  // Session 11 — Settings' "fill in what's missing" hub. All three exist
+  // so the screens behind it render against something rather than their
+  // empty states, which is the whole point of this harness.
+  [
+    /\/api\/cleanup\/duplicates$/,
+    {
+      totals: { pairs: 2, identical: 1, vague: 2 },
+      truncated: false,
+      pairs: [
+        {
+          kind: 'identical',
+          a: { ingredientId: 1, name: 'Scallions', ingredientType: 'Vegetable', defaultStore: 'Food Lion', neverPurchase: false, usageCount: 12 },
+          b: { ingredientId: 2, name: 'Scallion', ingredientType: null, defaultStore: null, neverPurchase: false, usageCount: 1 },
+        },
+        {
+          kind: 'contained',
+          a: { ingredientId: 3, name: 'Olive Oil', ingredientType: 'Oil', defaultStore: 'Food Lion', neverPurchase: false, usageCount: 30 },
+          b: { ingredientId: 4, name: 'Extra Virgin Olive Oil', ingredientType: 'Oil', defaultStore: null, neverPurchase: false, usageCount: 2 },
+        },
+      ],
+      // Session 11: the vague tier — a generic row beside its specific
+      // siblings. Taken from the real table; "Vinegar" genuinely sits
+      // beside seven named vinegars in production.
+      vague: [
+        {
+          ingredient: { ingredientId: 10, name: 'Vinegar', ingredientType: 'Condiment/Sauce', defaultStore: null, neverPurchase: false, usageCount: 1 },
+          candidates: [
+            { ingredientId: 11, name: 'Rice Vinegar', ingredientType: 'Condiment/Sauce', defaultStore: 'GMart', neverPurchase: false, usageCount: 10, adds: 'rice' },
+            { ingredientId: 12, name: 'Red Wine Vinegar', ingredientType: 'Condiment/Sauce', defaultStore: null, neverPurchase: false, usageCount: 7, adds: 'red wine' },
+          ],
+        },
+        {
+          ingredient: { ingredientId: 13, name: 'Wings', ingredientType: 'Protein', defaultStore: null, neverPurchase: false, usageCount: 0 },
+          candidates: [
+            { ingredientId: 14, name: 'Chicken Wings', ingredientType: 'Protein', defaultStore: 'Food Lion', neverPurchase: false, usageCount: 2, adds: 'chicken' },
+          ],
+        },
+      ],
+    },
+  ],
+  [
+    /\/api\/recipes\/gaps$/,
+    {
+      totals: { photo: 3, steps: 2, source: 2, mealType: 2, cuisine: 1, cookTime: 0, ingredients: 1 },
+      recipes: [
+        {
+          recipeId: 1,
+          slug: RECIPES[0].slug,
+          title: RECIPES[0].title,
+          isComponent: false,
+          gaps: { photo: true, steps: true, source: true, mealType: true, cuisine: false, cookTime: false, ingredients: false },
+        },
+        {
+          recipeId: 2,
+          slug: RECIPES[1].slug,
+          title: RECIPES[1].title,
+          isComponent: false,
+          gaps: { photo: true, steps: false, source: false, mealType: false, cuisine: false, cookTime: false, ingredients: false },
+        },
+        {
+          // A component: exempt from photo/cuisine/source/mealType, but a
+          // component with no ingredients is a real fault and must show.
+          recipeId: 3,
+          slug: 'chicken-stock',
+          title: 'Batch Chicken Stock (Frozen Quarts)',
+          isComponent: true,
+          gaps: { photo: true, steps: true, source: true, mealType: true, cuisine: true, cookTime: false, ingredients: true },
+        },
+      ],
+    },
+  ],
 ]
+
 
 const originalFetch = window.fetch.bind(window)
 window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {

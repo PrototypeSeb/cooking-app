@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
   fetchCleanupQueue,
+  fetchDuplicateIngredients,
+  fetchPantry,
+  fetchRecipeGaps,
   fetchRecipes,
   fetchSettings,
   OfflineError,
@@ -78,6 +81,30 @@ function ConnectionTimings() {
  * per CLAUDE.md. Recipe titles come from `fetchRecipes` because the picker
  * below needs every breakfast, not only the ones already in the rotation.
  */
+/** One row of the fill-in-what's-missing hub. `badge` is for a second,
+ * differently-shaped backlog living behind the same link — today only the
+ * duplicate-ingredient pairs inside /cleanup, which would otherwise be
+ * invisible until you opened it. */
+function HubRow({ to, title, detail, badge }: { to: string; title: string; detail: string; badge: string | null }) {
+  return (
+    <Link
+      to={to}
+      className="flex min-h-11 items-center justify-between gap-3 rounded-xl border border-neutral-200 bg-neutral-0 p-4 hover:border-accent-400"
+    >
+      <span className="flex min-w-0 flex-col gap-0.5">
+        <span className="text-sm font-medium text-neutral-800">{title}</span>
+        <span className="text-xs text-neutral-600">{detail}</span>
+        {badge !== null && (
+          <span className="mt-1 w-fit rounded-full bg-accent-100 px-2 py-0.5 text-[10.5px] font-bold text-accent-800">{badge}</span>
+        )}
+      </span>
+      <span className="shrink-0 text-neutral-600" aria-hidden>
+        ›
+      </span>
+    </Link>
+  )
+}
+
 export function Settings({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [recipes, setRecipes] = useState<RecipeSummary[] | undefined>(undefined)
   const [data, setData] = useState<AppSettings | undefined>(undefined)
@@ -95,6 +122,15 @@ export function Settings({ onUnauthorized }: { onUnauthorized: () => void }) {
   // never turn into a broken Settings screen, so it fails silently to
   // `null` rather than joining `offline`/`error`.
   const [cleanupGroups, setCleanupGroups] = useState<number | null>(null)
+  // Session 11: two more counts, same rules as the one above — each its
+  // own request, each failing silently to null, none of them able to
+  // break Settings. Three small reads rather than one combined endpoint
+  // because they are three unrelated questions with three different
+  // failure modes, and a combined one would make all three unavailable
+  // whenever any single one broke.
+  const [duplicatePairs, setDuplicatePairs] = useState<number | null>(null)
+  const [recipeGaps, setRecipeGaps] = useState<number | null>(null)
+  const [stapleBacklog, setStapleBacklog] = useState<number | null>(null)
 
   const load = useCallback(() => {
     setOffline(false)
@@ -112,6 +148,26 @@ export function Settings({ onUnauthorized }: { onUnauthorized: () => void }) {
     fetchCleanupQueue()
       .then((q) => setCleanupGroups(q.totals.groups))
       .catch(() => setCleanupGroups(null))
+    fetchDuplicateIngredients()
+      // Both backlogs live behind the same link, so the badge counts both.
+      .then((q) => setDuplicatePairs(q.totals.pairs + (q.totals.vague ?? 0)))
+      .catch(() => setDuplicatePairs(null))
+    fetchRecipeGaps()
+      .then((q) => {
+        // The headline number is "recipes needing SOMETHING", not the sum
+        // of every gap — one recipe missing four things is one job.
+        setRecipeGaps(q.recipes.filter((r) => Object.values(r.gaps).some(Boolean)).length)
+      })
+      .catch(() => setRecipeGaps(null))
+    fetchPantry()
+      .then((p) => {
+        const n = p.categories.reduce(
+          (acc, c) => acc + c.items.filter((i) => i.sourcingType === 'Auto-Trigger' && i.status !== 'in_stock').length,
+          0,
+        )
+        setStapleBacklog(n)
+      })
+      .catch(() => setStapleBacklog(null))
   }, [onUnauthorized])
 
   useEffect(load, [load])
@@ -188,32 +244,66 @@ export function Settings({ onUnauthorized }: { onUnauthorized: () => void }) {
         </Link>
       </div>
 
-      {/* Phase 8 entry point. Household-facing wording, not "unmatched
-          recipe_ingredients rows" — CLAUDE.md's "hide the machinery". */}
-      <Link
-        to="/cleanup"
-        className="flex items-center justify-between gap-3 rounded-xl border border-neutral-200 bg-neutral-0 p-4 hover:border-accent-400"
-      >
-        <span className="flex flex-col gap-0.5">
-          <span className="text-sm font-medium text-neutral-800">Ingredient cleanup</span>
-          <span className="text-xs text-neutral-600">
-            {cleanupGroups === null
-              ? "Link recipe ingredients so the grocery list sorts itself"
+      {/* Session 11: the Phase 8 entry point grew into a group of four.
+          Household-facing wording throughout, not "unmatched
+          recipe_ingredients rows" — CLAUDE.md's "hide the machinery".
+
+          Each row carries its own outstanding count so the work is visible
+          without opening anything, and a countless row is a completely
+          fine fallback: the page it links to says the real numbers itself.
+          Ordered by how much of a sitting each one is, shortest first. */}
+      <section className="flex flex-col gap-2">
+        <h2 className="px-1 text-[11px] font-extrabold tracking-[0.1em] text-neutral-600">FILL IN WHAT'S MISSING</h2>
+
+        <HubRow
+          to="/cleanup"
+          title="Ingredient cleanup"
+          detail={
+            cleanupGroups === null
+              ? 'Link recipe ingredients so the grocery list sorts itself'
               : cleanupGroups === 0
                 ? 'Everything is linked'
-                : `${cleanupGroups} recipe lines aren't linked to an ingredient yet`}
-          </span>
-        </span>
-        <span className="shrink-0 text-neutral-600" aria-hidden>
-          ›
-        </span>
-      </Link>
+                : `${cleanupGroups} recipe lines aren't linked to an ingredient yet`
+          }
+          badge={
+            duplicatePairs === null || duplicatePairs === 0
+              ? null
+              : `${duplicatePairs} to look at`
+          }
+        />
+
+        <HubRow
+          to="/gaps"
+          title="What's missing from recipes"
+          detail={
+            recipeGaps === null
+              ? 'Photos, steps, sources and meal types'
+              : recipeGaps === 0
+                ? 'Nothing missing'
+                : `${recipeGaps} recipes need something`
+          }
+          badge={null}
+        />
+
+        <HubRow
+          to="/staples"
+          title="Staples pass"
+          detail={
+            stapleBacklog === null
+              ? 'Work through the staples that keep appearing on the list'
+              : stapleBacklog === 0
+                ? 'Every staple has been looked at'
+                : `${stapleBacklog} staples are marked out of stock`
+          }
+          badge={null}
+        />
+      </section>
 
       <section className="flex flex-col gap-3 rounded-xl border border-neutral-200 bg-neutral-0 p-4">
         <h2 className="text-sm font-medium text-neutral-800">Breakfast rotation</h2>
         {/* neutral-600, not -500: -500 measured ~3.7:1 against this card
             background, under WCAG AA's 4.5:1. */}
-        <p className="text-xs text-neutral-600">These fill in automatically each week. No weekly decision needed.</p>
+        <p className="text-xs text-neutral-600">These fill in automatically whenever you plan. No decision needed.</p>
 
         {data.rotation.length === 0 && removedRotation.length === 0 ? (
           <p className="text-sm text-neutral-600">Nothing in the rotation yet — add a few below.</p>
