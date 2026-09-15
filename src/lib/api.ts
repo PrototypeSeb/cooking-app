@@ -1137,10 +1137,27 @@ export interface DuplicatePair {
   b: DuplicateIngredientView
 }
 
+/**
+ * A generic ingredient row and the specific rows it might really be —
+ * "Vinegar" beside seven named vinegars, "Tofu" beside firm and silken.
+ * A different question from a duplicate PAIR: not "are these the same?"
+ * but "which of these is it?", which is why it gets its own shape and its
+ * own section rather than being flattened into `pairs`.
+ *
+ * Surfaced for review, NOT asserted to be duplicates — see
+ * routes/duplicates.ts. Some survive the rule and are real distinctions.
+ */
+export interface VagueIngredientGroup {
+  ingredient: DuplicateIngredientView
+  candidates: Array<DuplicateIngredientView & { adds: string }>
+}
+
 export interface DuplicateQueue {
-  totals: { pairs: number; identical: number }
+  totals: { pairs: number; identical: number; vague?: number }
   truncated: boolean
   pairs: DuplicatePair[]
+  /** Optional so a response from an older Worker still parses. */
+  vague?: VagueIngredientGroup[]
 }
 
 export async function fetchDuplicateIngredients(): Promise<DuplicateQueue> {

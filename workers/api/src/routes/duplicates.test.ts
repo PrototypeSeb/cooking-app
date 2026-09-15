@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { classifyPair } from './duplicates'
+import { buildVagueGroupsForTest, classifyPair } from './duplicates'
 
 /**
  * The comparison is the whole substance of the duplicates endpoint, and
@@ -85,5 +85,77 @@ describe('classifyPair — stated limits', () => {
 
   it('does not let a name made only of weak words match everything', () => {
     expect(classifyPair('Fresh', 'Organic')).toBeNull()
+  })
+})
+
+/**
+ * The vague tier, pinned against the real table it was designed from.
+ *
+ * The discriminator is USAGE, not wording: "Milk"/"Coconut Milk" and
+ * "Flour"/"All Purpose Flour" are the same shape and nothing in the words
+ * tells them apart. Every pair below was checked against the real 486-row
+ * ingredients table, so these are observations, not hypotheticals.
+ */
+const ing = (id: number, name: string, usage_count: number) => ({
+  id,
+  name,
+  ingredient_type: null,
+  default_store: null,
+  never_purchase: 0,
+  usage_count,
+})
+
+function vagueFor(rows: ReturnType<typeof ing>[], name: string) {
+  return buildVagueGroupsForTest(rows).find((g) => g.ingredient.name === name)
+}
+
+describe('vague ingredients — the stragglers, not the real generics', () => {
+  it('surfaces a straggler used less than its specific sibling', () => {
+    const rows = [ing(1, 'Flour', 2), ing(2, 'All Purpose Flour', 16), ing(3, 'Bread Flour', 3)]
+    const g = vagueFor(rows, 'Flour')!
+    expect(g.candidates.map((c) => c.name)).toEqual(['All Purpose Flour', 'Bread Flour'])
+    // Most-used first: the likeliest answer and the bigger set of links.
+    expect(g.candidates[0].usageCount).toBe(16)
+  })
+
+  it('leaves a real generic alone when it is used MORE than the specific', () => {
+    // The whole point of the rule. Identical shape to Flour above.
+    expect(vagueFor([ing(1, 'Milk', 11), ing(2, 'Coconut Milk', 5)], 'Milk')).toBeUndefined()
+    expect(vagueFor([ing(1, 'Bacon', 7), ing(2, 'Turkey Bacon', 4)], 'Bacon')).toBeUndefined()
+    expect(vagueFor([ing(1, 'Soy Sauce', 56), ing(2, 'Dark Soy Sauce', 6)], 'Soy Sauce')).toBeUndefined()
+    expect(vagueFor([ing(1, 'Potato', 10), ing(2, 'Sweet Potato', 6)], 'Potato')).toBeUndefined()
+    expect(vagueFor([ing(1, 'Jalapeño', 10), ing(2, 'Pickled Jalapeño', 4)], 'Jalapeño')).toBeUndefined()
+  })
+
+  it('surfaces an unused catch-all against every specific sibling', () => {
+    const rows = [ing(1, 'Wings', 0), ing(2, 'Chicken Wings', 2)]
+    expect(vagueFor(rows, 'Wings')!.candidates.map((c) => c.name)).toEqual(['Chicken Wings'])
+  })
+
+  it('catches the in-app duplicate, which is the case that prompted this', () => {
+    // Someone typed "White Vinegar" when "Distilled White Vinegar" existed.
+    const rows = [ing(1, 'White Vinegar', 1), ing(2, 'Distilled White Vinegar', 2)]
+    expect(vagueFor(rows, 'White Vinegar')!.candidates.map((c) => c.name)).toEqual(['Distilled White Vinegar'])
+  })
+
+  it('requires the head noun to match', () => {
+    // Shares a word, different thing. Would be noise at any usage ratio.
+    expect(vagueFor([ing(1, 'Avocado', 1), ing(2, 'Avocado Oil', 13)], 'Avocado')).toBeUndefined()
+    expect(vagueFor([ing(1, 'Banana', 1), ing(2, 'Banana Chips', 9)], 'Banana')).toBeUndefined()
+  })
+
+  it('ignores a longer name that merely ends in the same noun', () => {
+    // Real row. Shares the head "honey" and adds five words.
+    const rows = [ing(1, 'Honey', 0), ing(2, 'Nature Valley Granola Bars (Oats & Honey)', 3)]
+    expect(vagueFor(rows, 'Honey')).toBeUndefined()
+  })
+
+  it('does not claim the survivors are duplicates', () => {
+    // "Salami"/"Dominican Salami" passes the rule and is a real
+    // distinction — the one recipe using plain Salami is an Italian
+    // sandwich. It is surfaced for review, which is what the tier is for,
+    // and the UI says so rather than asserting a duplicate.
+    const rows = [ing(1, 'Salami', 1), ing(2, 'Dominican Salami', 1)]
+    expect(vagueFor(rows, 'Salami')).toBeDefined()
   })
 })

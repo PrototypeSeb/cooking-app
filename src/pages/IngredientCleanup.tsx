@@ -14,6 +14,7 @@ import {
   type DuplicatePair,
   type DuplicateQueue,
   type IngredientSearchResult,
+  type VagueIngredientGroup,
 } from '../lib/api'
 import { Link } from '../router'
 import { splitCompoundText, suggestIngredientName } from '../lib/cleanupText'
@@ -296,6 +297,104 @@ function DuplicatePairCard({
               type="button"
               disabled={busy}
               onClick={() => onMerge(confirming.keep, confirming.drop)}
+              className="inline-flex min-h-11 items-center rounded-full bg-accent-700 px-3.5 text-xs font-bold text-white hover:bg-accent-800 disabled:opacity-50"
+            >
+              Yes, merge them
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfirming(null)}
+              className="inline-flex min-h-11 items-center rounded-full px-3.5 text-xs font-bold text-neutral-700 hover:bg-neutral-100"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+    </li>
+  )
+}
+
+/**
+ * A vague ingredient row and the specific rows it might really be.
+ *
+ * SHAPED AS A QUESTION, not a claim. `DuplicatePairCard` above says "these
+ * two look like the same thing"; this says "this one is vague — is it one
+ * of these?", because that is the shape the real mess takes. The Notion
+ * import left catch-all rows (`Vinegar`, `Flour`, `Steak`, `Tofu`,
+ * `Wings`) sitting beside their specific siblings, and the answer is a
+ * pick from a list rather than a yes/no.
+ *
+ * The copy deliberately does NOT assert a duplicate. Some of these are
+ * real distinctions that survive the detection rule — "Salami" beside
+ * "Dominican Salami" is a genuine difference, and the one recipe using
+ * plain Salami is an Italian sandwich. Presenting them as confirmed
+ * duplicates would train the habit of merging without reading, and the
+ * merge is a hard delete with no undo (D-27).
+ */
+function VagueIngredientCard({
+  group,
+  merged,
+  busy,
+  onMerge,
+}: {
+  group: VagueIngredientGroup
+  merged: boolean
+  busy: boolean
+  onMerge: (keep: DuplicateIngredientView, drop: DuplicateIngredientView) => void
+}) {
+  const [confirming, setConfirming] = useState<DuplicateIngredientView | null>(null)
+  const use = (n: number) => `${n} recipe${n === 1 ? '' : 's'}`
+
+  if (merged) {
+    return (
+      <li className="rounded-xl border border-neutral-200 bg-neutral-50 p-3">
+        <p className="text-sm font-medium text-neutral-700">“{group.ingredient.name}” merged away.</p>
+      </li>
+    )
+  }
+
+  return (
+    <li className="flex flex-col gap-2 rounded-xl border border-neutral-200 bg-neutral-0 p-3">
+      <div className="flex items-baseline justify-between gap-2">
+        <Link to={`/ingredients/${group.ingredient.ingredientId}/edit`} className="text-sm font-medium text-neutral-800 hover:underline">
+          {group.ingredient.name}
+        </Link>
+        <span className="shrink-0 text-xs font-semibold text-neutral-600">{use(group.ingredient.usageCount)}</span>
+      </div>
+      <p className="text-xs leading-[1.5] text-neutral-600">
+        {group.ingredient.usageCount === 0
+          ? 'Nothing uses this. It may be a leftover for one of these:'
+          : 'Vague next to these. If it really means one of them, merge it in:'}
+      </p>
+
+      <ul className="flex flex-col gap-1">
+        {group.candidates.map((c) => (
+          <li key={c.ingredientId}>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => setConfirming(c)}
+              className="flex min-h-11 w-full items-center justify-between gap-2 rounded-lg bg-neutral-50 px-3 py-2 text-left hover:bg-accent-50 disabled:opacity-50"
+            >
+              <span className="min-w-0 flex-1 truncate text-sm font-medium text-neutral-800">{c.name}</span>
+              <span className="shrink-0 text-xs font-semibold text-neutral-600">{use(c.usageCount)}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+
+      {confirming !== null && (
+        <div className="flex flex-col gap-2 rounded-lg bg-accent-50 p-3">
+          <p className="text-xs leading-[1.5] font-semibold text-accent-900">
+            “{group.ingredient.name}” will be deleted and its {use(group.ingredient.usageCount)} moved onto “
+            {confirming.name}”. This cannot be undone.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => onMerge(confirming, group.ingredient)}
               className="inline-flex min-h-11 items-center rounded-full bg-accent-700 px-3.5 text-xs font-bold text-white hover:bg-accent-800 disabled:opacity-50"
             >
               Yes, merge them
@@ -677,8 +776,12 @@ export function IngredientCleanup({ onUnauthorized }: { onUnauthorized: () => vo
   // stays out of `load`'s catch chain and degrades to "no section".
   const [duplicates, setDuplicates] = useState<DuplicateQueue | null>(null)
   const [mergedPairs, setMergedPairs] = useState<Set<string>>(new Set())
+  /** Vague rows merged away this sitting, keyed by ingredient id — the
+   * pair key doesn't apply here since a group has many candidates. */
+  const [mergedVague, setMergedVague] = useState<Set<number>>(new Set())
   const [mergeBusy, setMergeBusy] = useState(false)
   const [dupVisible, setDupVisible] = useState(BATCH_SIZE)
+  const [vagueVisible, setVagueVisible] = useState(BATCH_SIZE)
   // The real category vocabulary, taken from what the pantry already uses
   // rather than a hardcoded list — same source as IngredientEditor's own
   // Category field, so the two can't drift into two vocabularies.
@@ -702,6 +805,8 @@ export function IngredientCleanup({ onUnauthorized }: { onUnauthorized: () => vo
     setDecisionVisible(BATCH_SIZE)
     setDupVisible(BATCH_SIZE)
     setMergedPairs(new Set())
+    setMergedVague(new Set())
+    setVagueVisible(BATCH_SIZE)
     fetchDuplicateIngredients()
       .then(setDuplicates)
       .catch(() => setDuplicates(null))
@@ -778,6 +883,15 @@ export function IngredientCleanup({ onUnauthorized }: { onUnauthorized: () => vo
     const ok = await submitOp('ingredient.merge', { sourceId: drop.ingredientId, targetId: keep.ingredientId })
     setMergeBusy(false)
     if (ok) setMergedPairs((prev) => new Set(prev).add(pairKey(pair)))
+  }
+
+  /** Same op and same irreversibility as `handleMerge`; tracked separately
+   * only because a vague group is keyed by its own ingredient. */
+  async function handleVagueMerge(keep: DuplicateIngredientView, drop: DuplicateIngredientView) {
+    setMergeBusy(true)
+    const ok = await submitOp('ingredient.merge', { sourceId: drop.ingredientId, targetId: keep.ingredientId })
+    setMergeBusy(false)
+    if (ok) setMergedVague((prev) => new Set(prev).add(drop.ingredientId))
   }
 
   /** Aisle is a single free-text field here but `grocery_location` is a JSON
@@ -858,6 +972,7 @@ export function IngredientCleanup({ onUnauthorized }: { onUnauthorized: () => vo
   const total = queue.totals.groups
   const sortedCount = Object.keys(resolved).length
   const dupPairs = (duplicates?.pairs ?? []).filter((p) => !mergedPairs.has(pairKey(p)))
+  const vagueGroups: VagueIngredientGroup[] = (duplicates?.vague ?? []).filter((g) => !mergedVague.has(g.ingredient.ingredientId))
   const pct = total > 0 ? Math.round((sortedCount / total) * 100) : 0
 
   return (
@@ -998,6 +1113,37 @@ export function IngredientCleanup({ onUnauthorized }: { onUnauthorized: () => vo
             <p className="text-center text-xs text-neutral-600">
               Only the strongest matches are listed — more will appear as these are cleared.
             </p>
+          )}
+        </section>
+      )}
+
+      {vagueGroups.length > 0 && (
+        <section className="flex flex-col gap-3">
+          <div className="flex flex-col gap-1">
+            <h2 className="text-sm font-medium text-neutral-800">Vague ingredients · {vagueGroups.length}</h2>
+            <p className="text-xs leading-[1.5] text-neutral-600">
+              Generic rows sitting beside more specific ones. Some are real differences — check before merging.
+            </p>
+          </div>
+          <ul className="flex flex-col gap-2">
+            {vagueGroups.slice(0, vagueVisible).map((g) => (
+              <VagueIngredientCard
+                key={g.ingredient.ingredientId}
+                group={g}
+                merged={mergedVague.has(g.ingredient.ingredientId)}
+                busy={mergeBusy}
+                onMerge={handleVagueMerge}
+              />
+            ))}
+          </ul>
+          {vagueGroups.length > vagueVisible && (
+            <button
+              type="button"
+              onClick={() => setVagueVisible((n) => n + BATCH_SIZE)}
+              className="self-center rounded-full border border-neutral-300 px-4 py-2.5 text-sm font-medium text-neutral-700 hover:border-accent-400 hover:text-accent-700"
+            >
+              Show {BATCH_SIZE} more
+            </button>
           )}
         </section>
       )}

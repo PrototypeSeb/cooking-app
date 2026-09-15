@@ -149,7 +149,8 @@ export function Settings({ onUnauthorized }: { onUnauthorized: () => void }) {
       .then((q) => setCleanupGroups(q.totals.groups))
       .catch(() => setCleanupGroups(null))
     fetchDuplicateIngredients()
-      .then((q) => setDuplicatePairs(q.totals.pairs))
+      // Both backlogs live behind the same link, so the badge counts both.
+      .then((q) => setDuplicatePairs(q.totals.pairs + (q.totals.vague ?? 0)))
       .catch(() => setDuplicatePairs(null))
     fetchRecipeGaps()
       .then((q) => {
@@ -267,7 +268,7 @@ export function Settings({ onUnauthorized }: { onUnauthorized: () => void }) {
           badge={
             duplicatePairs === null || duplicatePairs === 0
               ? null
-              : `${duplicatePairs} possible duplicate${duplicatePairs === 1 ? '' : 's'}`
+              : `${duplicatePairs} to look at`
           }
         />
 

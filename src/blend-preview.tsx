@@ -463,7 +463,7 @@ const ROUTES: Array<[RegExp, unknown]> = [
   [
     /\/api\/cleanup\/duplicates$/,
     {
-      totals: { pairs: 2, identical: 1 },
+      totals: { pairs: 2, identical: 1, vague: 2 },
       truncated: false,
       pairs: [
         {
@@ -475,6 +475,24 @@ const ROUTES: Array<[RegExp, unknown]> = [
           kind: 'contained',
           a: { ingredientId: 3, name: 'Olive Oil', ingredientType: 'Oil', defaultStore: 'Food Lion', neverPurchase: false, usageCount: 30 },
           b: { ingredientId: 4, name: 'Extra Virgin Olive Oil', ingredientType: 'Oil', defaultStore: null, neverPurchase: false, usageCount: 2 },
+        },
+      ],
+      // Session 11: the vague tier — a generic row beside its specific
+      // siblings. Taken from the real table; "Vinegar" genuinely sits
+      // beside seven named vinegars in production.
+      vague: [
+        {
+          ingredient: { ingredientId: 10, name: 'Vinegar', ingredientType: 'Condiment/Sauce', defaultStore: null, neverPurchase: false, usageCount: 1 },
+          candidates: [
+            { ingredientId: 11, name: 'Rice Vinegar', ingredientType: 'Condiment/Sauce', defaultStore: 'GMart', neverPurchase: false, usageCount: 10, adds: 'rice' },
+            { ingredientId: 12, name: 'Red Wine Vinegar', ingredientType: 'Condiment/Sauce', defaultStore: null, neverPurchase: false, usageCount: 7, adds: 'red wine' },
+          ],
+        },
+        {
+          ingredient: { ingredientId: 13, name: 'Wings', ingredientType: 'Protein', defaultStore: null, neverPurchase: false, usageCount: 0 },
+          candidates: [
+            { ingredientId: 14, name: 'Chicken Wings', ingredientType: 'Protein', defaultStore: 'Food Lion', neverPurchase: false, usageCount: 2, adds: 'chicken' },
+          ],
         },
       ],
     },

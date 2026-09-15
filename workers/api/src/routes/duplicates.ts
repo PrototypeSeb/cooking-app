@@ -151,6 +151,24 @@ function identityKey(name: string): string {
   return significantWords(name).join(' ')
 }
 
+function toView(r: IngredientRow) {
+  return {
+    ingredientId: r.id,
+    name: r.name,
+    ingredientType: r.ingredient_type,
+    defaultStore: r.default_store,
+    neverPurchase: r.never_purchase === 1,
+    usageCount: r.usage_count,
+  }
+}
+
+/** Words of a name, singularised, punctuation-split, 1-char fragments
+ * dropped. Unlike significantWords this keeps qualifier words — the vague
+ * detector needs to know exactly which words the longer name adds. */
+function significantWordsRaw(name: string): string[] {
+  return normalizeForMatch(name).split(" ").filter((w) => w.length > 1).map(singularize)
+}
+
 /** Exported for its tests — the comparison is the whole substance here. */
 export function classifyPair(aName: string, bName: string): DuplicateKind | null {
   const a = significantWords(aName)
@@ -179,6 +197,91 @@ export function classifyPair(aName: string, bName: string): DuplicateKind | null
 
 /** Kept exported: Settings' hub count and the tests both read it. */
 export { identityKey }
+
+
+/**
+ * A VAGUE row and the specific rows it might really be.
+ *
+ * A DIFFERENT QUESTION FROM `classifyPair`, which asks "are these two the
+ * same thing?" and answers conservatively enough to return nothing on
+ * current data. This asks "is this generic row actually one of these?",
+ * which is the shape the real mess takes: the Notion import left catch-all
+ * entries — `Vinegar`, `Flour`, `Steak`, `Tofu`, `Wings`, `Tomatoes` —
+ * that sit beside seven specific vinegars and two specific tofus.
+ *
+ * ## The discriminator, and why it is usage rather than wording
+ *
+ * "Milk" vs "Coconut Milk" and "Flour" vs "All Purpose Flour" are the same
+ * shape: a short name contained in a longer one, same head noun. Nothing
+ * in the WORDS separates them. What separates them is how they are used —
+ * `Milk` appears in 11 recipes and `Coconut Milk` in 5, so `Milk` is a
+ * real generic pulling its weight; `Flour` appears in 2 and `All Purpose
+ * Flour` in 16, so `Flour` is a straggler that should probably have been
+ * the specific one all along.
+ *
+ * So: a pair is only surfaced when the vague row is used NO MORE than the
+ * specific one. Measured against the real 486-row table, that rule alone
+ * drops "Bacon"/"Turkey Bacon", "Milk"/"Coconut Milk", "Soy Sauce"/"Dark
+ * Soy Sauce", "Potato"/"Sweet Potato", "Oregano"/"Dominican Oregano",
+ * "Jalapeño"/"Pickled Jalapeño" and "Broccoli"/"Chinese Broccoli" — every
+ * one of which is a genuine distinction — while keeping the stragglers.
+ *
+ * ## This tier needs a human and says so
+ *
+ * Unlike `identical`/`contained` these are NOT claims that two rows are
+ * the same. "Salami"/"Dominican Salami" survives the rule and is a real
+ * distinction (the one use is an Italian sandwich); so does "Wine"/
+ * "Xiaoxing Wine". They are surfaced because they are worth a look, and
+ * the UI labels them that way. The merge behind them is still the hard
+ * delete it always was (D-27), still behind the same two-step confirm.
+ */
+export interface VagueGroup {
+  ingredient: ReturnType<typeof toView>
+  candidates: Array<ReturnType<typeof toView> & { adds: string }>
+}
+
+/** At most this many extra words before the longer name is a different
+ * thing rather than a qualified version of the same one — "Honey" vs
+ * "Nature Valley Granola Bars (Oats & Honey)" shares a head noun and is
+ * not a candidate for anything. */
+const MAX_EXTRA_WORDS = 3
+
+/** Exported under a test-only name: the RULE is the substance here and it
+ * was derived from real data, so it is pinned directly rather than
+ * through the endpoint. */
+export { buildVagueGroups as buildVagueGroupsForTest }
+
+function buildVagueGroups(all: IngredientRow[]): VagueGroup[] {
+  const byVague = new Map<number, VagueGroup>()
+
+  for (let i = 0; i < all.length; i++) {
+    for (let j = i + 1; j < all.length; j++) {
+      const wa = significantWordsRaw(all[i].name)
+      const wb = significantWordsRaw(all[j].name)
+      if (wa.length === 0 || wb.length === 0 || wa.length === wb.length) continue
+      if (wa[wa.length - 1] !== wb[wb.length - 1]) continue // head nouns must match
+
+      const shortFirst = wa.length < wb.length
+      const shortWords = shortFirst ? wa : wb
+      const longWords = shortFirst ? wb : wa
+      const vague = shortFirst ? all[i] : all[j]
+      const specific = shortFirst ? all[j] : all[i]
+
+      if (!shortWords.every((w) => longWords.includes(w))) continue
+      const extra = longWords.filter((w) => !shortWords.includes(w))
+      if (extra.length === 0 || extra.length > MAX_EXTRA_WORDS) continue
+      if (vague.usage_count > specific.usage_count) continue
+
+      if (!byVague.has(vague.id)) byVague.set(vague.id, { ingredient: toView(vague), candidates: [] })
+      byVague.get(vague.id)!.candidates.push({ ...toView(specific), adds: extra.join(' ') })
+    }
+  }
+
+  // Most-used candidate first — the likeliest answer, and the one whose
+  // recipe links a merge would be folding into.
+  for (const g of byVague.values()) g.candidates.sort((a, b) => b.usageCount - a.usageCount)
+  return [...byVague.values()].sort((a, b) => a.ingredient.name.localeCompare(b.ingredient.name))
+}
 
 /**
  * Pairs are capped because the comparison is O(n²) over ~390 rows (~76k
@@ -210,17 +313,6 @@ export async function getDuplicateIngredients(db: D1Database): Promise<Response>
     b: ReturnType<typeof toView>
   }> = []
 
-  function toView(r: IngredientRow) {
-    return {
-      ingredientId: r.id,
-      name: r.name,
-      ingredientType: r.ingredient_type,
-      defaultStore: r.default_store,
-      neverPurchase: r.never_purchase === 1,
-      usageCount: r.usage_count,
-    }
-  }
-
   for (let i = 0; i < all.length; i++) {
     for (let j = i + 1; j < all.length; j++) {
       const kind = classifyPair(all[i].name, all[j].name)
@@ -234,12 +326,16 @@ export async function getDuplicateIngredients(db: D1Database): Promise<Response>
 
   pairs.sort((x, y) => order[x.kind] - order[y.kind] || x.a.name.localeCompare(y.a.name))
 
+  const vague = buildVagueGroups(all)
+
   return Response.json({
     totals: {
       pairs: pairs.length,
       identical: pairs.filter((p) => p.kind === 'identical').length,
+      vague: vague.length,
     },
     truncated: pairs.length > MAX_PAIRS,
     pairs: pairs.slice(0, MAX_PAIRS),
+    vague,
   })
 }
