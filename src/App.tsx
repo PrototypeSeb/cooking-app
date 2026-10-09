@@ -124,7 +124,7 @@ function AppRoutes({ onUnauthorized }: { onUnauthorized: () => void }) {
           // for now; a real focus trap is a follow-up if this turns out
           // to matter for keyboard/screen-reader use.
           <div
-            className="fixed inset-0 z-30 overflow-y-auto bg-neutral-900/40"
+            className="fixed inset-0 z-30 overflow-y-auto bg-neutral-900/40 lg:left-60"
             onClick={closePeek}
             role="presentation"
           >
@@ -176,6 +176,26 @@ function AppShell({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [newPlanOpen, setNewPlanOpen] = useState(false)
   const [sheetMode, setSheetMode] = useState<QuickAddMode | null>(null)
   const { message, flash } = useToast()
+
+  // iOS WebKit keyboard dismissal: when an input blurs, realign the visual
+  // viewport with the layout viewport so fixed chrome (TabBar) doesn't stay
+  // floating mid-screen over content.
+  useEffect(() => {
+    const handleFocusOut = (e: FocusEvent) => {
+      if (
+        (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) &&
+        typeof window !== 'undefined' &&
+        typeof window.scrollTo === 'function' &&
+        !navigator.userAgent.includes('jsdom')
+      ) {
+        try {
+          window.scrollTo(0, window.scrollY)
+        } catch {}
+      }
+    }
+    window.addEventListener('focusout', handleFocusOut)
+    return () => window.removeEventListener('focusout', handleFocusOut)
+  }, [])
   // Keyed so switching screens always mounts a fresh boundary — a crash on
   // one screen shouldn't follow you to the next, and shouldn't take the
   // chrome (InstallBanner/indicator/TabBar) down with it either, which is

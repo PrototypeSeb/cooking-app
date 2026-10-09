@@ -201,8 +201,20 @@ export function aggregateContributions(contributions: Contribution[]): Aggregate
   const lines: AggregatedLine[] = []
 
   for (const groupContributions of groups.values()) {
+    // If a recipe contributes both a parsed amount and an unparsed amount for the same
+    // ingredient (e.g. "1/4 cup neutral oil" alongside "a little neutral oil", or a duplicate
+    // leftover row), the unparsed contribution from that recipe is redundant and
+    // superseded by the parsed amount. Dropping it prevents generating two separate
+    // grocery items ("¼ cup · Recipe" and "amount not specified · Recipe") for the same recipe.
+    const recipesWithParsed = new Set(
+      groupContributions.filter((c) => c.amount !== null).map((c) => c.recipeId),
+    )
+    const effectiveContributions = groupContributions.filter(
+      (c) => c.amount !== null || !recipesWithParsed.has(c.recipeId),
+    )
+
     const buckets = new Map<string, Contribution[]>()
-    for (const c of groupContributions) {
+    for (const c of effectiveContributions) {
       const key = bucketKey(c)
       if (!buckets.has(key)) buckets.set(key, [])
       buckets.get(key)!.push(c)

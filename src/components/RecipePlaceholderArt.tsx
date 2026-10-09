@@ -82,16 +82,18 @@ const BLOB_RADII = ['48% 52% 44% 56% / 56% 44% 56% 44%', '999px']
  * to be. It only has to land on the same variant for the same title so a
  * recipe's art never changes between renders, page loads, or grid
  * positions. */
-function hashTitle(title: string): number {
+function hashTitle(title?: string | null): number {
+  const safe = typeof title === 'string' ? title : ''
   let hash = 5381
-  for (let i = 0; i < title.length; i++) {
-    hash = (hash * 33) ^ title.charCodeAt(i)
+  for (let i = 0; i < safe.length; i++) {
+    hash = (hash * 33) ^ safe.charCodeAt(i)
   }
   return hash >>> 0
 }
 
-export function recipeArtVariant(title: string): ArtVariant & { index: number; radius: string } {
-  const index = hashTitle(title) % VARIANTS.length
+export function recipeArtVariant(title?: string | null): ArtVariant & { index: number; radius: string } {
+  const safe = typeof title === 'string' ? title : ''
+  const index = hashTitle(safe) % VARIANTS.length
   return { ...VARIANTS[index], index, radius: BLOB_RADII[index % BLOB_RADII.length] }
 }
 
@@ -104,18 +106,19 @@ export function recipeArtVariant(title: string): ArtVariant & { index: number; r
  * the compact list row's 4px leading edge, which replaced the 44px letter
  * blob — the colour survived the change, the footprint did not.
  */
-export function recipeAccent(title: string): string {
+export function recipeAccent(title?: string | null): string {
   return recipeArtVariant(title).row
 }
 
 /** Leading letter, skipping any non-alphabetic prefix so `"'Nduja Pasta"`
  * and `"5-Spice Chicken"` still land on a letter rather than punctuation
  * or a digit. Falls back to the raw first character when a title has no
- * letters at all. */
-export function recipeInitial(title: string): string {
-  const trimmed = title.trim()
+ * letters at all, or '?' when empty/null. */
+export function recipeInitial(title?: string | null): string {
+  const safe = typeof title === 'string' ? title : ''
+  const trimmed = safe.trim()
   const letter = trimmed.replace(/^[^A-Za-z]*/, '').charAt(0)
-  return (letter || trimmed.charAt(0)).toUpperCase()
+  return (letter || trimmed.charAt(0) || '?').toUpperCase()
 }
 
 /**
@@ -255,7 +258,7 @@ export function RecipeTile({
  * dish is mush at that size; a letter is legible, and it keeps a
  * photographed and an unphotographed recipe looking like the same app.
  */
-export function RecipeBlob({ title, size = 44 }: { title: string; size?: number }) {
+export function RecipeBlob({ title, size = 44 }: { title?: string | null; size?: number }) {
   const variant = recipeArtVariant(title)
   return (
     <span

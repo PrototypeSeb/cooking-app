@@ -62,6 +62,18 @@ export function useVisualViewport(): VisualViewportMetrics {
     return () => {
       vv.removeEventListener('resize', onChange)
       vv.removeEventListener('scroll', onChange)
+      // When an overlay sized off visualViewport unmounts (e.g. QuickAdd or
+      // SubstitutePicker closes), ensure any leftover visual viewport panning
+      // is snapped back to the layout viewport so fixed chrome (TabBar) realigns.
+      if (
+        typeof window !== 'undefined' &&
+        typeof window.scrollTo === 'function' &&
+        !navigator.userAgent.includes('jsdom')
+      ) {
+        try {
+          window.scrollTo(0, window.scrollY)
+        } catch {}
+      }
     }
   }, [])
 

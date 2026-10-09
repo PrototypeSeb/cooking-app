@@ -240,7 +240,7 @@ export function Home({ onUnauthorized }: { onUnauthorized: () => void }) {
         </button>
       )}
 
-      <PoolBucketList entries={plan.entries} />
+      <PoolBucketList entries={plan.entries ?? []} />
 
       <section className="flex flex-col gap-3 rounded-[30px] bg-neutral-0 p-4 shadow-sm shadow-neutral-900/8">
         <div className="flex items-center justify-between gap-2.5">
@@ -290,9 +290,9 @@ export function Home({ onUnauthorized }: { onUnauthorized: () => void }) {
 
       <section className="flex flex-col gap-2.5">
         <h2 className="text-[21px]">Fridge &amp; freezer</h2>
-        {plan.freezer.length > 0 ? (
+        {(plan.freezer?.length ?? 0) > 0 ? (
           <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4">
-            {plan.freezer.map((item) => (
+            {(plan.freezer ?? []).map((item) => (
               <FreezerCard key={item.recipeId} item={item} />
             ))}
           </div>

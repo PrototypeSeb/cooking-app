@@ -103,7 +103,7 @@ describe('aggregateContributions', () => {
     expect(lines[0].sources).toHaveLength(3)
   })
 
-  it('keeps a name-only line separate from a parsed-amount line on the same ingredient', () => {
+  it('keeps a name-only line separate from a parsed-amount line when from different recipes', () => {
     const lines = aggregateContributions([
       contrib({ recipeId: 1, amount: 2, unit: 'tsp' }),
       contrib({ recipeId: 2, amount: null, unit: null }),
@@ -111,6 +111,31 @@ describe('aggregateContributions', () => {
     expect(lines).toHaveLength(2)
     expect(lines).toContainEqual(expect.objectContaining({ amountTotal: 2, unit: 'tsp' }))
     expect(lines).toContainEqual(expect.objectContaining({ amountTotal: null, unit: null }))
+  })
+
+  it('discards an unparsed contribution from a recipe if that same recipe already contributes a parsed amount for the ingredient', () => {
+    // Bug fix (e.g. Sichuan-Style Cold Noodles contributing "1/4 cup neutral oil" AND "A little neutral oil")
+    const lines = aggregateContributions([
+      contrib({ recipeId: 1, amount: 0.25, unit: 'cup' }),
+      contrib({ recipeId: 1, amount: null, unit: null }),
+    ])
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toMatchObject({ amountTotal: 0.25, unit: 'cup' })
+    expect(lines[0].sources).toHaveLength(1)
+    expect(lines[0].sources[0]).toEqual(expect.objectContaining({ recipeId: 1, amount: 0.25, unit: 'cup' }))
+  })
+
+  it('preserves an unparsed contribution from another recipe even when one recipe had both parsed and unparsed', () => {
+    const lines = aggregateContributions([
+      contrib({ recipeId: 1, amount: 0.25, unit: 'cup' }),
+      contrib({ recipeId: 1, amount: null, unit: null }),
+      contrib({ recipeId: 2, amount: null, unit: null }),
+    ])
+    expect(lines).toHaveLength(2)
+    expect(lines).toContainEqual(expect.objectContaining({ amountTotal: 0.25, unit: 'cup' }))
+    const unparsed = lines.find((l) => l.amountTotal === null)
+    expect(unparsed).toBeDefined()
+    expect(unparsed?.sources).toEqual([{ recipeId: 2, amount: null, unit: null, assignedDate: null }])
   })
 
   it('sums bare no-unit amounts together (e.g. "2 onions" + "1 onion")', () => {

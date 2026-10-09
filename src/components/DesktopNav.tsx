@@ -45,16 +45,18 @@ export function DesktopNav({
   groceryCount?: number | null
   onPlus: () => void
 }) {
-  // `activeTab()` maps `settings` to `home` so the phone bar (which has no
-  // dedicated Settings tab) always shows something lit. The rail DOES have
-  // a dedicated Settings row, so that mapping would double-light Home
-  // alongside it here — suppressed for the one route that has its own row.
-  const active = current === 'settings' ? undefined : activeTab(current)
-  const settingsActive = current === 'settings'
+  // `activeTab()` maps `settings`, `cleanup`, `gaps` to `home` and `staples` to
+  // `pantry` so the phone bar (which has no dedicated Settings tab) always shows
+  // something lit. The rail DOES have a dedicated Settings row, so that mapping
+  // would falsely light Home or Pantry alongside it here — suppressed for all
+  // Settings-related routes that belong under Settings.
+  const isSettings = current === 'settings' || current === 'cleanup' || current === 'gaps' || current === 'staples'
+  const active = isSettings ? undefined : activeTab(current)
+  const settingsActive = isSettings
 
   return (
     <aside
-      className="fixed inset-y-0 left-0 z-20 hidden w-60 flex-col border-r border-neutral-300 bg-neutral-0 lg:flex"
+      className="fixed inset-y-0 left-0 z-30 hidden w-60 flex-col overflow-y-auto border-r border-neutral-300 bg-neutral-0 lg:flex"
       aria-label="Sidebar"
     >
       <div className="px-4 pt-6 pb-2">
@@ -86,6 +88,7 @@ export function DesktopNav({
           <li>
             <Link
               to="/settings"
+              onClick={() => navigate('/settings')}
               aria-current={settingsActive ? 'page' : undefined}
               className={`flex min-h-11 w-full items-center gap-3 rounded-[14px] px-3 py-2 text-[14px] font-semibold ${FOCUS_RING} ${
                 settingsActive ? ROW_ACTIVE : ROW_INACTIVE

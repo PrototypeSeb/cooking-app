@@ -42,6 +42,7 @@ function PoolRow({ entry }: { entry: PlanEntry }) {
   const meta = [entry.cuisine, SLOT_LABELS[entry.slot], entry.cookTimeMinutes ? `${entry.cookTimeMinutes} min` : null]
     .filter(Boolean)
     .join(' · ')
+  const title = entry.recipeTitle ?? ''
 
   return (
     <li>
@@ -54,14 +55,14 @@ function PoolRow({ entry }: { entry: PlanEntry }) {
         to={`/recipes/${entry.recipeSlug}`}
         className={`flex min-h-11 items-center gap-3 rounded-[22px] bg-neutral-50 py-2 pr-3 pl-3 hover:bg-neutral-100 ${FOCUS_RING}`}
       >
-        <RecipeBlob title={entry.recipeTitle} />
+        <RecipeBlob title={title} />
         <span className="flex min-w-0 flex-1 flex-col gap-0.5 py-1">
           <span
             className={`font-display text-[14.5px] leading-[1.3] font-semibold text-pretty ${
               entry.status === 'cooked' ? 'text-neutral-600' : ''
             }`}
           >
-            {entry.recipeTitle}
+            {title}
           </span>
           <span className="text-[11.5px] font-semibold text-neutral-600">
             {meta}
@@ -82,17 +83,18 @@ function PoolRow({ entry }: { entry: PlanEntry }) {
  * doesn't care which case it's in.
  */
 export function PoolBucketList({
-  entries,
+  entries = [],
   heading = 'Your pool',
   limit = HOME_POOL_LIMIT,
 }: {
-  entries: PlanEntry[]
+  entries?: PlanEntry[]
   heading?: string
   limit?: number
 }) {
   const [bucket, setBucket] = useState<Bucket>('Dinners')
 
-  const inBucket = entries.filter((e) => bucketOf(e.slot) === bucket)
+  const list = entries ?? []
+  const inBucket = list.filter((e) => bucketOf(e.slot) === bucket)
   const shown = inBucket.slice(0, limit)
 
   return (

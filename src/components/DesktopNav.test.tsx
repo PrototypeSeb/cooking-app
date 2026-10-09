@@ -46,6 +46,26 @@ describe('DesktopNav — the >=lg rail', () => {
     expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute('aria-current', 'page')
   })
 
+  it('lights Settings on cleanup, gaps, and staples sub-routes without double-lighting Home or Pantry', () => {
+    const { rerender } = render(<DesktopNav current="cleanup" onPlus={vi.fn()} />)
+    expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('button', { name: 'Home' })).not.toHaveAttribute('aria-current')
+
+    rerender(<DesktopNav current="gaps" onPlus={vi.fn()} />)
+    expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('button', { name: 'Home' })).not.toHaveAttribute('aria-current')
+
+    rerender(<DesktopNav current="staples" onPlus={vi.fn()} />)
+    expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('button', { name: 'Pantry' })).not.toHaveAttribute('aria-current')
+  })
+
+  it('navigates to /settings when Settings is clicked', () => {
+    render(<DesktopNav current="home" onPlus={vi.fn()} />)
+    fireEvent.click(screen.getByRole('link', { name: 'Settings' }))
+    expect(router.navigate).toHaveBeenCalledWith('/settings')
+  })
+
   it('renders no grocery badge at 0 or null, the count at 5, and a 99+ cap at 150', () => {
     const { rerender } = render(<DesktopNav current="home" groceryCount={0} onPlus={vi.fn()} />)
     expect(screen.queryByText('0')).not.toBeInTheDocument()

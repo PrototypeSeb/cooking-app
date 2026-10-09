@@ -112,4 +112,31 @@ describe('Home — the error state acknowledges a retry', () => {
 
     expect(await screen.findByText(/Couldn't load your pool/)).toBeTruthy()
   })
+
+  it('renders cleanly without crashing when plan.freezer is undefined or missing', async () => {
+    const partialPlan = { planId: 1, startDate: '2026-08-17', entries: [] } as unknown as PlanType
+    vi.spyOn(api, 'fetchPlan').mockResolvedValue(partialPlan)
+    vi.spyOn(api, 'fetchGroceryList').mockResolvedValue(emptyGrocery())
+
+    render(<Home onUnauthorized={vi.fn()} />)
+
+    expect(await screen.findByRole('heading', { name: 'Your pool' })).toBeInTheDocument()
+    expect(screen.getByText('Nothing in the freezer or fridge right now.')).toBeInTheDocument()
+  })
+
+  it('renders cleanly without crashing when an entry or freezer item has null or empty title', async () => {
+    const planWithBlankTitles: PlanType = {
+      planId: 1,
+      startDate: '2026-08-17',
+      entries: [entry({ id: 1, recipeTitle: '', slot: 'dinner' })],
+      freezer: [{ recipeId: 200, slug: 'frozen-meal', title: '', expiresAt: null, heroImageKey: null }],
+    }
+    vi.spyOn(api, 'fetchPlan').mockResolvedValue(planWithBlankTitles)
+    vi.spyOn(api, 'fetchGroceryList').mockResolvedValue(emptyGrocery())
+
+    render(<Home onUnauthorized={vi.fn()} />)
+
+    expect(await screen.findByRole('heading', { name: 'Your pool' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: /Fridge & freezer/ })).toBeInTheDocument()
+  })
 })
