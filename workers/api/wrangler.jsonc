@@ -15,6 +15,10 @@
     }
   ],
 
+  "ai": {
+    "binding": "AI"
+  },
+
   "r2_buckets": [
     {
       "binding": "IMAGES",

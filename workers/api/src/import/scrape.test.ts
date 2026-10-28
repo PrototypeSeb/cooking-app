@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   extractJsonLdBlocks,
+  extractMicrodataRecipe,
   fetchRecipeHtml,
   findRecipeNode,
   isBlockedHost,
@@ -555,5 +556,128 @@ describe('toDraft — title cleaning (live finding)', () => {
 
   it('collapses whitespace in the title', () => {
     expect(toDraft(recipe({ name: '  Garlic   Noodles \n' })).title).toBe('Garlic Noodles')
+  })
+})
+
+describe('toDraft — HowToSection enhancements', () => {
+  it('handles HowToSection with steps property instead of itemListElement', () => {
+    const draft = toDraft(
+      recipe({
+        recipeInstructions: [
+          {
+            '@type': 'HowToSection',
+            name: 'Marinade',
+            steps: [{ '@type': 'HowToStep', text: 'Mix soy sauce and mirin.' }],
+          },
+        ],
+      }),
+    )
+    expect(draft.stepTexts).toEqual(['## Marinade', 'Mix soy sauce and mirin.'])
+  })
+
+  it('strips trailing colon and truncates section names > 40 characters', () => {
+    const draft = toDraft(
+      recipe({
+        recipeInstructions: [
+          {
+            '@type': 'HowToSection',
+            name: 'Preparation and Mixing the Special Herb Sauce:',
+            itemListElement: [{ '@type': 'HowToStep', text: 'Whisk vigorously.' }],
+          },
+        ],
+      }),
+    )
+    expect(draft.stepTexts[0]).toBe('## Preparation and Mixing the Special Herb')
+    expect(draft.stepTexts[0].length).toBeLessThanOrEqual(43) // '## ' + 40 chars max
+    expect(draft.stepTexts[1]).toBe('Whisk vigorously.')
+  })
+})
+
+describe('extractMicrodataRecipe', () => {
+  it('extracts a complete recipe from HTML5 Microdata', () => {
+    const html = `
+      <!DOCTYPE html>
+      <html>
+        <body>
+          <div itemscope itemtype="http://schema.org/Recipe">
+            <h1 itemprop="name">Cast Iron Ribeye</h1>
+            <meta itemprop="recipeYield" content="2 servings">
+            <meta itemprop="prepTime" content="PT10M">
+            <meta itemprop="cookTime" content="PT15M">
+            <img itemprop="image" src="https://example.com/steak.jpg" />
+            <p itemprop="description">A tender ribeye with garlic herb butter.</p>
+            <ul>
+              <li itemprop="recipeIngredient">1 lb ribeye steak</li>
+              <li itemprop="recipeIngredient">2 tbsp butter</li>
+              <li itemprop="recipeIngredient">3 cloves garlic, crushed</li>
+            </ul>
+            <ol itemprop="recipeInstructions">
+              <li>Season the steak liberally with salt.</li>
+              <li>Sear in smoking hot skillet for 4 minutes per side.</li>
+              <li>Baste with butter and crushed garlic.</li>
+            </ol>
+          </div>
+        </body>
+      </html>
+    `
+    const node = extractMicrodataRecipe(html)
+    expect(node).not.toBeNull()
+    const draft = toDraft(node!)
+    expect(draft.title).toBe('Cast Iron Ribeye')
+    expect(draft.servings).toBe(2)
+    expect(draft.prepTimeMinutes).toBe(10)
+    expect(draft.cookTimeMinutes).toBe(25) // prep 10 + cook 15
+    expect(draft.imageUrl).toBe('https://example.com/steak.jpg')
+    expect(draft.notes).toBe('A tender ribeye with garlic herb butter.')
+    expect(draft.ingredientLines).toEqual([
+      '1 lb ribeye steak',
+      '2 tbsp butter',
+      '3 cloves garlic, crushed',
+    ])
+    expect(draft.stepTexts).toEqual([
+      'Season the steak liberally with salt.',
+      'Sear in smoking hot skillet for 4 minutes per side.',
+      'Baste with butter and crushed garlic.',
+    ])
+  })
+
+  it('extracts HowToSection sections from Microdata markup', () => {
+    const html = `
+      <div itemscope itemtype="https://schema.org/Recipe">
+        <h1 itemprop="name">Pizza Margherita</h1>
+        <div itemprop="ingredients">2 cups flour</div>
+        <div itemprop="ingredients">1 cup tomato sauce</div>
+        <div itemprop="recipeInstructions">
+          <div itemscope itemtype="http://schema.org/HowToSection">
+            <h3 itemprop="name">Dough</h3>
+            <div itemprop="itemListElement" itemscope itemtype="http://schema.org/HowToStep">
+              <span itemprop="text">Knead dough for 10 minutes.</span>
+            </div>
+          </div>
+          <div itemscope itemtype="http://schema.org/HowToSection">
+            <h3 itemprop="name">Topping & Bake</h3>
+            <div itemprop="itemListElement" itemscope itemtype="http://schema.org/HowToStep">
+              <span itemprop="text">Spread tomato sauce and bake at 500F for 8 minutes.</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    `
+    const node = extractMicrodataRecipe(html)
+    expect(node).not.toBeNull()
+    const draft = toDraft(node!)
+    expect(draft.title).toBe('Pizza Margherita')
+    expect(draft.ingredientLines).toEqual(['2 cups flour', '1 cup tomato sauce'])
+    expect(draft.stepTexts).toEqual([
+      '## Dough',
+      'Knead dough for 10 minutes.',
+      '## Topping & Bake',
+      'Spread tomato sauce and bake at 500F for 8 minutes.',
+    ])
+  })
+
+  it('returns null when no recipe microdata is present', () => {
+    const html = '<html><body><h1>Not a recipe</h1><p>Just a blog post.</p></body></html>'
+    expect(extractMicrodataRecipe(html)).toBeNull()
   })
 })

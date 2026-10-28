@@ -1397,6 +1397,16 @@ export async function importFromText(input: {
   return postPreview('/api/import/paste', input as unknown as Record<string, unknown>)
 }
 
+/** Phase E7: OCR cookbook page via Workers AI vision model. Writes nothing. */
+export async function importFromOcr(image: string): Promise<ImportPreview> {
+  return postPreview('/api/import/ocr', { image })
+}
+
+/** Phase E7: Extract recipe from social media video caption or transcript. Writes nothing. */
+export async function importFromSocialText(text: string, sourceUrl?: string | null): Promise<ImportPreview> {
+  return postPreview('/api/import/extract-text', { text, sourceUrl: sourceUrl ?? null })
+}
+
 // ── Phase 4: photo capture (§6.3, §9.5) ─────────────────────────────────
 
 export interface RecipePhoto {

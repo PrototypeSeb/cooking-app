@@ -6,7 +6,18 @@ building a feature. Do not re-derive decisions already logged there (§13).
 The Cooking App Expansion has been fully promoted into `docs/PRD.md` as the
 single source of truth.
 
-## Current state (2026-10-28, Session 17 — Phase E6 Grocery Streamlining, deployed `1ef9f4b4`)
+## Current state (2026-10-28, Session 18 — Phase E7 Frictionless Ingestion, deployed `1fc9bd06`)
+
+Read the newest `docs/PROGRESS.md` entry ("Phase E7 — Frictionless Ingestion").
+Phase E7 of `docs/PRD.md §10.1` shipped:
+- **`HowToSection` → `part_label` Mapping (`workers/api/src/import/scrape.ts` & `steps.ts`):** Schema.org / JSON-LD section groupings (`itemListElement`, `steps`, `recipeInstructions`) parsed to markdown headers (`## <Section Name>`), mapped directly to `part_label` on steps, and resetting `depends_on_steps` to `[]` at part boundaries.
+- **HTML5 Microdata Fallback (`workers/api/src/import/scrape.ts`):** `extractMicrodataRecipe(html)` extracts recipe metadata, ingredients, and instructions when JSON-LD is absent or incomplete.
+- **Cookbook OCR Ingestion (`POST /api/import/ocr`, `wrangler.jsonc`, `src/lib/photo.ts`, `AddRecipe.tsx`):** Workers AI vision model (`@cf/meta/llama-3.2-11b-vision-instruct`) extracts structured recipe draft under free tier. Camera file input (`<input type="file" accept="image/*" capture="environment">`) with client-side downscaling (≤1600px).
+- **Social Video & Raw Text Extraction (`POST /api/import/extract-text`):** Social caption/transcript parsing via `@cf/meta/llama-3.1-8b-instruct-fp8` (with heuristic fallback).
+- **Prompt Safety Invariants (PRD-EXPANSION §3.6):** Zero household data in prompts, models have no tools, drafts render on uncommitted confirmation screen requiring human approval.
+- **Step & Section Refinement UI (`src/pages/AddRecipe.tsx`):** Multi-part section badges, inline section label editing, and step splitting at sentence boundaries.
+
+## Earlier state (2026-10-28, Session 17 — Phase E6 Grocery Streamlining, deployed `1ef9f4b4`)
 
 Read the newest `docs/PROGRESS.md` entry ("Phase E6 — Grocery Streamlining (Mise Benchmark)").
 Phase E6 of `docs/PRD.md §10.1` shipped:

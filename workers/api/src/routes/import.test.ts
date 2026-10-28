@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildPreview } from './import'
+import { buildPreview, previewOcr, previewSocialText } from './import'
 import type { MasterIngredient } from '../import/match'
 import type { ScrapedDraft } from '../import/scrape'
 
@@ -139,5 +139,122 @@ describe('buildPreview — what the confirmation screen needs', () => {
     expect(preview.draft).not.toHaveProperty('ingredientLines')
     expect(preview.draft).not.toHaveProperty('stepTexts')
     expect(preview.draft.title).toBe('Test Recipe')
+  })
+})
+
+function fakeDb(rows: Array<{ id: number; name: string; aliases: string | null; contains_allergens: string | null }> = []): D1Database {
+  return {
+    prepare: () => ({
+      bind: () => ({ all: async () => ({ results: rows }) }),
+      all: async () => ({ results: rows }),
+    }),
+  } as unknown as D1Database
+}
+
+function fakeAi(responseString: string): Ai {
+  return {
+    run: async () => ({ response: responseString }),
+  } as unknown as Ai
+}
+
+describe('previewOcr endpoint', () => {
+  const dummyDb = fakeDb([
+    { id: 1, name: 'Chicken Breast', aliases: null, contains_allergens: null },
+    { id: 2, name: 'Garlic', aliases: null, contains_allergens: null },
+  ])
+
+  it('rejects missing or empty image with 400', async () => {
+    const res = await previewOcr(dummyDb, fakeAi(''), {})
+    expect(res.status).toBe(400)
+    const data = (await res.json()) as { reason: string }
+    expect(data.reason).toBe('invalid_image')
+  })
+
+  it('rejects with 503 if Workers AI is not bound', async () => {
+    const res = await previewOcr(dummyDb, undefined, { image: 'data:image/jpeg;base64,ZmFrZQ==' })
+    expect(res.status).toBe(503)
+    const data = (await res.json()) as { reason: string }
+    expect(data.reason).toBe('ai_unavailable')
+  })
+
+  it('parses valid vision OCR output into an ImportPreview draft', async () => {
+    const aiResponse = JSON.stringify({
+      title: 'Cookbook Lemon Chicken',
+      servings: 4,
+      cookTimeMinutes: 20,
+      prepTimeMinutes: 10,
+      ingredientLines: ['1 lb chicken breast', '2 cloves garlic, minced'],
+      stepTexts: ['## Prep', 'Mince the garlic.', '## Cook', 'Sear chicken breast in skillet for 10 minutes.'],
+      notes: 'From Grandma’s recipe notebook.',
+    })
+    const ai = fakeAi(aiResponse)
+    const res = await previewOcr(dummyDb, ai, { image: 'data:image/jpeg;base64,ZmFrZQ==' })
+    expect(res.status).toBe(200)
+    const data = (await res.json()) as { draft: { title: string }; steps: Array<{ partLabel: string | null }>; lines: unknown[] }
+    expect(data.draft.title).toBe('Cookbook Lemon Chicken')
+    expect(data.lines).toHaveLength(2)
+    expect(data.steps).toHaveLength(2)
+    expect(data.steps[0].partLabel).toBe('Prep')
+    expect(data.steps[1].partLabel).toBe('Cook')
+  })
+
+  it('handles markdown code block wrappers in AI vision output', async () => {
+    const aiResponse = `Here is the extracted recipe:\n\`\`\`json\n{\n  "title": "Wrapped Recipe",\n  "ingredientLines": ["1 cup flour"],\n  "stepTexts": ["Bake it."]\n}\n\`\`\``
+    const ai = fakeAi(aiResponse)
+    const res = await previewOcr(dummyDb, ai, { image: 'ZmFrZQ==' })
+    expect(res.status).toBe(200)
+    const data = (await res.json()) as { draft: { title: string } }
+    expect(data.draft.title).toBe('Wrapped Recipe')
+  })
+})
+
+describe('previewSocialText endpoint', () => {
+  const dummyDb = fakeDb()
+
+  it('rejects empty text with 400', async () => {
+    const res = await previewSocialText(dummyDb, undefined, { text: '   ' })
+    expect(res.status).toBe(400)
+    const data = (await res.json()) as { reason: string }
+    expect(data.reason).toBe('empty_text')
+  })
+
+  it('extracts recipe using Workers AI text model', async () => {
+    const aiResponse = JSON.stringify({
+      title: 'Viral Garlic Butter Pasta',
+      servings: 2,
+      cookTimeMinutes: 15,
+      ingredientLines: ['8 oz pasta', '3 tbsp butter', '4 cloves garlic'],
+      stepTexts: ['Boil pasta.', 'Melt butter with garlic in pan.', 'Toss pasta with sauce.'],
+    })
+    const ai = fakeAi(aiResponse)
+    const res = await previewSocialText(dummyDb, ai, {
+      text: 'Hey guys! Today we make this incredible pasta! #food #viral\n8 oz pasta, 3 tbsp butter...',
+      sourceUrl: 'https://tiktok.com/@chef/video/123',
+    })
+    expect(res.status).toBe(200)
+    const data = (await res.json()) as { draft: { title: string; sourceUrl: string }; lines: unknown[]; steps: unknown[] }
+    expect(data.draft.title).toBe('Viral Garlic Butter Pasta')
+    expect(data.draft.sourceUrl).toBe('https://tiktok.com/@chef/video/123')
+    expect(data.lines).toHaveLength(3)
+    expect(data.steps).toHaveLength(3)
+  })
+
+  it('falls back to heuristic parsing when AI model fails or is unavailable', async () => {
+    const rawCaption = `
+      Crispy Sesame Beef
+      Ingredients:
+      - 1 lb flank steak
+      - 2 tbsp soy sauce
+      - 1 tbsp sesame oil
+      Directions:
+      1. Slice flank steak thinly.
+      2. Sear in hot wok for 4 minutes.
+    `
+    const res = await previewSocialText(dummyDb, undefined, { text: rawCaption })
+    expect(res.status).toBe(200)
+    const data = (await res.json()) as { draft: { title: string }; lines: unknown[]; steps: unknown[] }
+    expect(data.draft.title).toBe('Crispy Sesame Beef')
+    expect(data.lines.length).toBeGreaterThanOrEqual(2)
+    expect(data.steps.length).toBeGreaterThanOrEqual(1)
   })
 })

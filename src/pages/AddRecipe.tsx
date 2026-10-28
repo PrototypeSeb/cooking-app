@@ -1,6 +1,6 @@
 /**
- * §6.8 — "paste a URL → scraper → parse → confirm". Three ways in, one
- * confirmation screen.
+ * §6.8 — "paste a URL → scraper → parse → confirm". Four ways in (web link,
+ * cookbook photo OCR, social video caption, manual entry), one confirmation screen.
  *
  * Design rules this screen is bound by:
  *
@@ -12,36 +12,39 @@
  * - **Maizah is the acceptance test.** If a screen needs explaining, it's a
  *   bug — so the confirm step is a list of ingredients with taps, not a form
  *   of database fields.
- * - **Nothing is written until confirmed** (§6.8). The preview endpoints
- *   write nothing at all; the save is one `recipe.create` op.
+ * - **Nothing is written until confirmed** (§6.8, PRD-EXPANSION §3.6). The preview
+ *   endpoints write nothing at all; the save is one `recipe.create` op.
  * - **Never dropped.** Every line is saved, always — as a link when we have
  *   one, as plain text when we don't. An undecided line defaults to text
  *   rather than blocking the save.
  *
- * Steps are shown read-only here, deliberately. They arrive already carrying
- * §6.12b/D-21's four timeline fields (duration, passive, station,
- * dependencies), parsed server-side from the step text. Letting someone edit
- * the text on this screen without re-parsing would leave those fields
- * describing a sentence that no longer exists — silently corrupting exactly
- * the data D-21 exists to protect. Authoring happens in the paste/manual
- * step; changing a saved recipe is `recipe.update`, which has no UI yet.
+ * Phase E7 (Frictionless Ingestion):
+ * - Microdata fallback on web scraper.
+ * - Cookbook vision OCR endpoint.
+ * - Social video transcript and caption extraction.
+ * - Surface partLabel section groupings with splitting and part editing in ConfirmStep.
  */
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import {
   ImportError,
   OfflineError,
   UnauthorizedError,
+  importFromOcr,
+  importFromSocialText,
   importFromText,
   importFromUrl,
   lineNeedsDecision,
   submitOp,
   type ImportLine,
   type ImportPreview,
+  type ImportStep,
 } from '../lib/api'
+import { prepareOcrImage } from '../lib/photo'
 import { uniqueSlug } from '../lib/slug'
 import { navigate } from '../router'
 
 type Stage = 'start' | 'paste' | 'confirm'
+type StartTab = 'link' | 'camera' | 'social'
 
 /** What the user decided to do with one ingredient line. */
 type Decision =
@@ -61,18 +64,6 @@ function initialDecision(line: ImportLine): Decision {
 /**
  * The name to store for a line we couldn't link, and the name to give a
  * brand-new ingredient.
- *
- * NOT the raw source line. Found live importing from Budget Bytes, which
- * embeds per-ingredient costs and footnote markers directly in its ingredient
- * text: "8 oz angel hair pasta*** ($0.54)". Storing that raw would put a
- * price and a stray "***" in the recipe's ingredient list forever, and
- * duplicate the amount — which already lives in its own column, so the recipe
- * would render "8 oz | 8 oz angel hair pasta*** ($0.54)".
- *
- * The server's parser already strips parentheticals into `descriptor`; this
- * additionally drops trailing footnote markers. Falls back to the raw line
- * rather than ever returning empty, since a line with no text and no link is
- * rejected outright (and would roll back the whole recipe).
  */
 function ingredientName(line: ImportLine): string {
   const cleaned = line.descriptor.replace(/[*†‡\s]+$/g, '').trim()
@@ -89,42 +80,33 @@ function splitLines(text: string): string[] {
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <label className="flex flex-col gap-1.5">
-      {/* neutral-600, not -500: -500 measured ~3.6:1 against this
-          background, under WCAG AA's 4.5:1 — same token fixed on every
-          other screen this session. */}
       <span className="text-xs font-medium tracking-wide text-neutral-600 uppercase">{label}</span>
       {children}
     </label>
   )
 }
 
-// Real bug, found live: the Minutes field ran off the right edge of the
-// screen. Root cause was two compounding gaps, neither hypothetical —
-//   1. No `w-full`. A bare <input> has no intrinsic width tied to its
-//      container; it renders at the browser's default (~20 characters).
-//      Two such inputs side by side in a `flex gap-3` row (Serves +
-//      Minutes) both wanting ~180px on a ~370px-wide phone overflow the
-//      row outright, and the second one is what visibly runs off-screen.
-//   2. `text-sm` is 14px. iOS Safari auto-zooms the viewport on focusing
-//      any input under 16px, which — on top of #1 — is what made the
-//      layout look actively broken rather than merely cramped once tapped.
-// `w-full` (below) plus `min-w-0` on each flex-1 wrapper (see the Serves/
-// Minutes row) fixes #1; `text-base` fixes #2.
 const inputClass =
   'w-full rounded-lg border border-neutral-300 px-3 py-2 text-base text-neutral-800 placeholder:text-neutral-600 focus:border-accent-500 focus:outline-none'
 
 export function AddRecipe({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [stage, setStage] = useState<Stage>('start')
+  const [startTab, setStartTab] = useState<StartTab>('link')
   const [url, setUrl] = useState('')
+  const [socialText, setSocialText] = useState('')
+  const [socialUrl, setSocialUrl] = useState('')
   const [busy, setBusy] = useState(false)
+  const [busyMessage, setBusyMessage] = useState('Reading…')
   const [error, setError] = useState<string | null>(null)
   const [offline, setOffline] = useState(false)
+  const fileInputRef = useRef<HTMLInputElement>(null)
 
   const [pasteTitle, setPasteTitle] = useState('')
   const [pasteIngredients, setPasteIngredients] = useState('')
   const [pasteSteps, setPasteSteps] = useState('')
 
   const [preview, setPreview] = useState<ImportPreview | null>(null)
+  const [steps, setSteps] = useState<ImportStep[]>([])
   const [origin, setOrigin] = useState<'Web' | 'Manual'>('Web')
   const [decisions, setDecisions] = useState<Decision[]>([])
   const [title, setTitle] = useState('')
@@ -133,6 +115,7 @@ export function AddRecipe({ onUnauthorized }: { onUnauthorized: () => void }) {
 
   function enterConfirm(p: ImportPreview, from: 'Web' | 'Manual') {
     setPreview(p)
+    setSteps(p.steps)
     setOrigin(from)
     setDecisions(p.lines.map(initialDecision))
     setTitle(p.draft.title ?? '')
@@ -142,8 +125,9 @@ export function AddRecipe({ onUnauthorized }: { onUnauthorized: () => void }) {
   }
 
   /** Every network call on this screen funnels through here for one error policy. */
-  async function run(fn: () => Promise<ImportPreview>, from: 'Web' | 'Manual') {
+  async function run(fn: () => Promise<ImportPreview>, from: 'Web' | 'Manual', message = 'Reading…') {
     setBusy(true)
+    setBusyMessage(message)
     setError(null)
     setOffline(false)
     try {
@@ -157,9 +141,26 @@ export function AddRecipe({ onUnauthorized }: { onUnauthorized: () => void }) {
         // with no readable recipe data hands the user straight to it, with
         // whatever they typed preserved.
         if (err.reason === 'no_recipe_found') setStage('paste')
-      } else setError('Something went wrong reading that page.')
+      } else setError('Something went wrong importing that recipe.')
     }
     setBusy(false)
+  }
+
+  async function handleImageFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0]
+    if (!file) return
+    try {
+      setBusy(true)
+      setBusyMessage('Preparing photo…')
+      setError(null)
+      const dataUrl = await prepareOcrImage(file)
+      await run(() => importFromOcr(dataUrl), 'Manual', 'Scanning cookbook page with Workers AI…')
+    } catch (err) {
+      setError((err as Error).message || 'Failed to process photo.')
+      setBusy(false)
+    } finally {
+      if (fileInputRef.current) fileInputRef.current.value = ''
+    }
   }
 
   async function save() {
@@ -195,11 +196,11 @@ export function AddRecipe({ onUnauthorized }: { onUnauthorized: () => void }) {
       notes: preview.draft.notes,
       newIngredients,
       ingredients,
-      steps: preview.steps.map((s) => ({
+      steps: steps.map((s, idx) => ({
         text: s.text,
         durationMinutes: s.durationMinutes,
         isPassive: s.isPassive,
-        dependsOnSteps: s.dependsOnSteps,
+        dependsOnSteps: s.dependsOnSteps ?? (idx === 0 || s.partLabel !== steps[idx - 1]?.partLabel ? [] : [idx]),
         station: s.station,
         partLabel: s.partLabel,
       })),
@@ -225,37 +226,134 @@ export function AddRecipe({ onUnauthorized }: { onUnauthorized: () => void }) {
       {error && <p className="rounded-lg border border-neutral-200 bg-neutral-50 p-3 text-sm text-neutral-700">{error}</p>}
 
       {stage === 'start' && (
-        <div className="flex flex-col gap-4">
-          <Field label="Recipe link">
-            <input
-              type="url"
-              inputMode="url"
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
-              placeholder="https://…"
-              className={inputClass}
-            />
-          </Field>
-          <div className="flex items-center gap-3">
+        <div className="flex flex-col gap-5">
+          {/* Method selector tabs */}
+          <div className="flex rounded-lg bg-neutral-100 p-1">
             <button
               type="button"
-              disabled={busy || url.trim().length === 0}
-              onClick={() => run(() => importFromUrl(url.trim()), 'Web')}
-              className="rounded-lg bg-accent-700 px-4 py-3 text-sm font-medium text-white hover:bg-accent-800 disabled:opacity-50"
+              onClick={() => setStartTab('link')}
+              className={`flex-1 rounded-md py-2 text-xs font-semibold transition-colors ${
+                startTab === 'link' ? 'bg-neutral-0 text-neutral-900 shadow-sm' : 'text-neutral-600 hover:text-neutral-900'
+              }`}
             >
-              {busy ? 'Reading the page…' : 'Import'}
+              Recipe Link
+            </button>
+            <button
+              type="button"
+              onClick={() => setStartTab('camera')}
+              className={`flex-1 rounded-md py-2 text-xs font-semibold transition-colors ${
+                startTab === 'camera' ? 'bg-neutral-0 text-neutral-900 shadow-sm' : 'text-neutral-600 hover:text-neutral-900'
+              }`}
+            >
+              Scan Cookbook
+            </button>
+            <button
+              type="button"
+              onClick={() => setStartTab('social')}
+              className={`flex-1 rounded-md py-2 text-xs font-semibold transition-colors ${
+                startTab === 'social' ? 'bg-neutral-0 text-neutral-900 shadow-sm' : 'text-neutral-600 hover:text-neutral-900'
+              }`}
+            >
+              Social / Caption
             </button>
           </div>
-          <div className="flex flex-col gap-1 pt-2 text-sm">
-            {/* Previously two buttons here: "Paste the text instead" (real,
-                functional) and "Type it in myself" (a dead end — it jumped
-                straight to the confirm screen with a hardcoded empty
-                preview, which has no ingredient/step entry UI at all, so it
-                could only ever save a title with nothing in it). Both
-                typing and pasting work fine in the same textareas below, so
-                one correctly-labeled entry point replaces both. */}
-            <button type="button" onClick={() => setStage('paste')} className="self-start py-3 text-accent-800 hover:underline">
-              Enter it myself
+
+          {startTab === 'link' && (
+            <div className="flex flex-col gap-4">
+              <Field label="Recipe link">
+                <input
+                  type="url"
+                  inputMode="url"
+                  value={url}
+                  onChange={(e) => setUrl(e.target.value)}
+                  placeholder="https://…"
+                  className={inputClass}
+                />
+              </Field>
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  disabled={busy || url.trim().length === 0}
+                  onClick={() => run(() => importFromUrl(url.trim()), 'Web', 'Reading the page…')}
+                  className="rounded-lg bg-accent-700 px-4 py-3 text-sm font-medium text-white hover:bg-accent-800 disabled:opacity-50"
+                >
+                  {busy ? busyMessage : 'Import'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {startTab === 'camera' && (
+            <div className="flex flex-col gap-4">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                onChange={handleImageFile}
+                className="hidden"
+                data-testid="camera-input"
+              />
+              <div className="rounded-lg border-2 border-dashed border-neutral-300 p-6 text-center">
+                <p className="text-sm font-medium text-neutral-800">Photograph a cookbook or handwritten recipe page</p>
+                <p className="mt-1 text-xs text-neutral-600">Workers AI vision extracts the title, ingredients, and instructions.</p>
+                <div className="mt-4 flex justify-center">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => fileInputRef.current?.click()}
+                    className="flex items-center gap-2 rounded-lg bg-accent-700 px-4 py-3 text-sm font-medium text-white hover:bg-accent-800 disabled:opacity-50"
+                  >
+                    <span>📷</span>
+                    {busy ? busyMessage : 'Scan recipe photo'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {startTab === 'social' && (
+            <div className="flex flex-col gap-4">
+              <Field label="Social video caption or transcript">
+                <textarea
+                  value={socialText}
+                  onChange={(e) => setSocialText(e.target.value)}
+                  rows={6}
+                  className={inputClass}
+                  placeholder="Paste caption or transcript from TikTok, Instagram Reels, or YouTube Shorts…"
+                />
+              </Field>
+              <Field label="Source link (optional)">
+                <input
+                  type="url"
+                  value={socialUrl}
+                  onChange={(e) => setSocialUrl(e.target.value)}
+                  placeholder="https://tiktok.com/@chef/video/…"
+                  className={inputClass}
+                />
+              </Field>
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  disabled={busy || socialText.trim().length === 0}
+                  onClick={() =>
+                    run(
+                      () => importFromSocialText(socialText.trim(), socialUrl.trim() || null),
+                      'Manual',
+                      'Extracting recipe from text…',
+                    )
+                  }
+                  className="rounded-lg bg-accent-700 px-4 py-3 text-sm font-medium text-white hover:bg-accent-800 disabled:opacity-50"
+                >
+                  {busy ? busyMessage : 'Extract recipe'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className="flex flex-col gap-1 pt-2 text-sm border-t border-neutral-200">
+            <button type="button" onClick={() => setStage('paste')} className="self-start py-2 text-accent-800 hover:underline">
+              Enter lines manually
             </button>
           </div>
         </div>
@@ -292,11 +390,12 @@ export function AddRecipe({ onUnauthorized }: { onUnauthorized: () => void }) {
                       sourceUrl: url.trim() || null,
                     }),
                   'Manual',
+                  'Checking ingredients…',
                 )
               }
               className="rounded-lg bg-accent-700 px-4 py-3 text-sm font-medium text-white hover:bg-accent-800 disabled:opacity-50"
             >
-              {busy ? 'Checking ingredients…' : 'Continue'}
+              {busy ? busyMessage : 'Continue'}
             </button>
             <button type="button" onClick={() => setStage('start')} className="py-3 text-sm text-neutral-600 hover:underline">
               Back
@@ -308,6 +407,8 @@ export function AddRecipe({ onUnauthorized }: { onUnauthorized: () => void }) {
       {stage === 'confirm' && preview && (
         <ConfirmStep
           preview={preview}
+          steps={steps}
+          setSteps={setSteps}
           decisions={decisions}
           setDecisions={setDecisions}
           title={title}
@@ -327,6 +428,8 @@ export function AddRecipe({ onUnauthorized }: { onUnauthorized: () => void }) {
 
 function ConfirmStep({
   preview,
+  steps,
+  setSteps,
   decisions,
   setDecisions,
   title,
@@ -340,6 +443,8 @@ function ConfirmStep({
   onBack,
 }: {
   preview: ImportPreview
+  steps: ImportStep[]
+  setSteps: (s: ImportStep[]) => void
   decisions: Decision[]
   setDecisions: (d: Decision[]) => void
   title: string
@@ -358,11 +463,63 @@ function ConfirmStep({
 
   const pending = preview.lines.filter((line, i) => lineNeedsDecision(line) && decisions[i]?.kind === 'text').length
 
+  function updateStepPart(idx: number, newPart: string | null) {
+    const trimmed = newPart ? newPart.trim().slice(0, 40) : null
+    setSteps(
+      steps.map((s, i) => {
+        if (i !== idx) return s
+        return { ...s, partLabel: trimmed || null }
+      }),
+    )
+  }
+
+  function splitStep(idx: number) {
+    const s = steps[idx]
+    if (!s) return
+    const matches = Array.from(s.text.matchAll(/[.!?](\s+)/g))
+    let splitPoint = -1
+    let matchLen = 1
+    if (matches.length > 0) {
+      const mid = Math.floor(s.text.length / 2)
+      let bestDist = Infinity
+      for (const m of matches) {
+        if (m.index === undefined) continue
+        const dist = Math.abs(m.index - mid)
+        if (dist < bestDist) {
+          bestDist = dist
+          splitPoint = m.index
+          matchLen = 1 + (m[1]?.length ?? 1)
+        }
+      }
+    }
+    if (splitPoint !== -1) {
+      const firstText = s.text.slice(0, splitPoint + 1).trim()
+      const secondText = s.text.slice(splitPoint + matchLen).trim()
+      if (firstText && secondText) {
+        const newSteps = [
+          ...steps.slice(0, idx),
+          { ...s, text: firstText },
+          { ...s, stepNumber: s.stepNumber + 1, text: secondText },
+          ...steps.slice(idx + 1).map((st) => ({ ...st, stepNumber: st.stepNumber + 1 })),
+        ]
+        setSteps(newSteps)
+        return
+      }
+    }
+    const entered = window.prompt?.('Split into next step text:', '')
+    if (entered && entered.trim()) {
+      const newSteps = [
+        ...steps.slice(0, idx + 1),
+        { ...s, stepNumber: s.stepNumber + 1, text: entered.trim() },
+        ...steps.slice(idx + 1).map((st) => ({ ...st, stepNumber: st.stepNumber + 1 })),
+      ]
+      setSteps(newSteps)
+    }
+  }
+
   return (
     <div className="flex flex-col gap-5">
-      {/* Warnings are never dismissible — the peanut one especially. D6 is
-          the household's one absolute rule, and this importer is the first
-          path that can introduce a peanut ingredient at all. */}
+      {/* Warnings are never dismissible — the peanut one especially. */}
       {preview.warnings.map((w) => (
         <p
           key={w}
@@ -404,16 +561,61 @@ function ConfirmStep({
         ))}
       </section>
 
-      {preview.steps.length > 0 && (
+      {steps.length > 0 && (
         <section className="flex flex-col gap-2">
-          <h2 className="text-sm font-medium text-neutral-700">Steps</h2>
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-medium text-neutral-700">Steps</h2>
+            <span className="text-xs text-neutral-600">
+              {steps.length} {steps.length === 1 ? 'step' : 'steps'}
+            </span>
+          </div>
+
           <ol className="flex list-decimal flex-col gap-2 pl-5 text-sm text-neutral-700">
-            {preview.steps.map((s) => (
-              <li key={s.stepNumber}>
-                {s.partLabel && <span className="mr-1.5 font-medium text-neutral-800">{s.partLabel}:</span>}
-                {s.text}
-              </li>
-            ))}
+            {steps.map((s, idx) => {
+              const prevPart = idx > 0 ? steps[idx - 1]?.partLabel : null
+              const isSectionStart = s.partLabel && s.partLabel !== prevPart
+
+              return (
+                <li key={s.stepNumber} className="group flex flex-col gap-1 py-1">
+                  {isSectionStart && (
+                    <div className="flex items-center gap-2 mb-1 -ml-4">
+                      <span className="rounded bg-accent-100 px-2 py-0.5 text-xs font-semibold text-accent-800">
+                        {s.partLabel}
+                      </span>
+                    </div>
+                  )}
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      {s.partLabel && <span className="mr-1.5 font-medium text-neutral-800">{s.partLabel}:</span>}
+                      <span>{s.text}</span>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1.5 opacity-80 group-hover:opacity-100">
+                      <button
+                        type="button"
+                        aria-label={`Edit section for step ${s.stepNumber}`}
+                        onClick={() => {
+                          const val = window.prompt?.('Section label for this step (or blank for none):', s.partLabel ?? '')
+                          if (val !== undefined && val !== null) {
+                            updateStepPart(idx, val)
+                          }
+                        }}
+                        className="rounded border border-neutral-300 px-1.5 py-0.5 text-[11px] text-neutral-600 hover:border-accent-500"
+                      >
+                        {s.partLabel ? s.partLabel : '+ Part'}
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Split step ${s.stepNumber}`}
+                        onClick={() => splitStep(idx)}
+                        className="rounded border border-neutral-300 px-1.5 py-0.5 text-[11px] text-neutral-600 hover:border-accent-500"
+                      >
+                        Split
+                      </button>
+                    </div>
+                  </div>
+                </li>
+              )
+            })}
           </ol>
         </section>
       )}
@@ -442,8 +644,6 @@ function IngredientRow({ line, decision, onDecide }: { line: ImportLine; decisio
     <div className={`rounded-lg border p-3 ${needs ? 'border-accent-300 bg-accent-50' : 'border-neutral-200'}`}>
       <div className="flex items-baseline justify-between gap-3">
         <span className="text-sm text-neutral-800">{line.raw}</span>
-        {/* neutral-600, not -500: this is the exact signal a user needs to
-            trust the parser matched the right ingredient. */}
         {decision?.kind === 'linked' && <span className="shrink-0 text-xs text-neutral-600">{decision.name}</span>}
         {decision?.kind === 'new' && <span className="shrink-0 text-xs text-accent-700">new ingredient</span>}
       </div>
@@ -471,11 +671,6 @@ function IngredientRow({ line, decision, onDecide }: { line: ImportLine; decisio
         </div>
       )}
 
-      {/* The one place machinery is allowed to surface, because it's a safety
-          control rather than plumbing: what a brand-new ingredient will be
-          recorded as containing. Pre-ticked from the name, confirmed by a
-          human — the importer never decides a dietary RULE (Phase 3's
-          0005/0006 lesson), only composition. */}
       {decision?.kind === 'new' && line.suggestedAllergens.length > 0 && (
         <div className="mt-2 flex flex-wrap items-center gap-2">
           {line.suggestedAllergens.map((a) => {

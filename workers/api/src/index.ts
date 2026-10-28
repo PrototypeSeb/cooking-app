@@ -24,7 +24,7 @@ import { getGroceryList, rebuildGroceryList } from './routes/grocery'
 import { getPickOptions, postPick } from './routes/pick'
 import { getPantry, getSettings } from './routes/pantry'
 import { applyOps, type OpRequest } from './routes/ops'
-import { previewImport, previewPastedText } from './routes/import'
+import { previewImport, previewPastedText, previewOcr, previewSocialText } from './routes/import'
 import { addRecipePhoto, getRecipePhotos } from './routes/photos'
 import { sweepExpiredComponents } from './pantry/expiry'
 import type { Env } from './types'
@@ -235,6 +235,17 @@ export default {
       if (pathname === '/api/import/paste' && request.method === 'POST') {
         const body = await request.json<Record<string, unknown>>().catch((): Record<string, unknown> => ({}))
         return previewPastedText(env.DB, body)
+      }
+
+      // Phase E7: OCR & Social Video / Text Extraction
+      if (pathname === '/api/import/ocr' && request.method === 'POST') {
+        const body = await request.json<Record<string, unknown>>().catch((): Record<string, unknown> => ({}))
+        return previewOcr(env.DB, env.AI, body)
+      }
+
+      if (pathname === '/api/import/extract-text' && request.method === 'POST') {
+        const body = await request.json<Record<string, unknown>>().catch((): Record<string, unknown> => ({}))
+        return previewSocialText(env.DB, env.AI, body)
       }
 
       // Phase 4 (§6.3/§9.5): photo capture. The upload is deliberately not

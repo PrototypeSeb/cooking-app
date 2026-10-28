@@ -180,3 +180,33 @@ export async function buildPhotoVariants(file: File): Promise<PhotoVariants> {
     full: encodeBestEffort(img, WIDTHS.full, MAX_FULL_BYTES, format),
   }
 }
+
+/**
+ * Phase E7: Prepares an image for Workers AI OCR by resizing to a maximum 1600px
+ * dimension and encoding as a balanced JPEG or WebP data URL.
+ */
+export async function prepareOcrImage(file: File): Promise<string> {
+  const img = await loadImage(file)
+  const format = supportedFormat()
+  const maxDim = 1600
+  let targetWidth = img.naturalWidth || img.width
+  let targetHeight = img.naturalHeight || img.height
+
+  if (targetWidth > maxDim || targetHeight > maxDim) {
+    if (targetWidth > targetHeight) {
+      targetHeight = Math.round((targetHeight * maxDim) / targetWidth)
+      targetWidth = maxDim
+    } else {
+      targetWidth = Math.round((targetWidth * maxDim) / targetHeight)
+      targetHeight = maxDim
+    }
+  }
+
+  const canvas = document.createElement('canvas')
+  canvas.width = targetWidth
+  canvas.height = targetHeight
+  const ctx = canvas.getContext('2d')
+  if (!ctx) throw new Error('Could not initialize canvas context for image processing.')
+  ctx.drawImage(img, 0, 0, targetWidth, targetHeight)
+  return canvas.toDataURL(format, 0.85)
+}

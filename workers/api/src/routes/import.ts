@@ -11,11 +11,13 @@
  *
  * What this assembles, in order:
  *   1. `import/scrape.ts`   — fetch the page, pull schema.org JSON-LD out
- *                             with HTMLRewriter, normalise to a draft.
+ *                             with HTMLRewriter (falling back to HTML5 Microdata),
+ *                             normalise to a draft.
  *   2. `import/match.ts`    — fuzzy-match each ingredient line against the
  *                             389-row master using names and aliases.
  *   3. `import/steps.ts`    — populate §6.12b/D-21's four timeline fields
- *                             from what the step text actually states.
+ *                             from what the step text actually states, including
+ *                             part_label mapping and dependency resets.
  *   4. `import/allergens.ts`— prefill `contains_allergens[]` for ingredients
  *                             that don't exist yet.
  *
@@ -34,7 +36,15 @@
  * for why matching against all 389 candidates is a different problem from
  * the per-recipe matching Phase 1 did.
  */
-import { ImportFetchError, extractJsonLdBlocks, fetchRecipeHtml, findRecipeNode, toDraft, type ScrapedDraft } from '../import/scrape'
+import {
+  ImportFetchError,
+  extractJsonLdBlocks,
+  extractMicrodataRecipe,
+  fetchRecipeHtml,
+  findRecipeNode,
+  toDraft,
+  type ScrapedDraft,
+} from '../import/scrape'
 import { matchIngredientLines, type MasterIngredient, type MatchedLine } from '../import/match'
 import { needsTimelineEnrichment, parseSteps, type ParsedStep } from '../import/steps'
 import { containsPeanuts, detectAllergens } from '../import/allergens'
@@ -192,9 +202,23 @@ export async function previewImport(db: D1Database, body: Record<string, unknown
     throw err
   }
 
-  const node = findRecipeNode(await extractJsonLdBlocks(html))
-  if (node === null) {
-    // R4's mitigation, and §6.8's stated fallback: a site without JSON-LD is
+  let node = findRecipeNode(await extractJsonLdBlocks(html))
+  let draft = node ? toDraft(node) : null
+
+  // Microdata fallback: if JSON-LD is absent or incomplete (no ingredients and no steps)
+  if (!draft || (draft.ingredientLines.length === 0 && draft.stepTexts.length === 0)) {
+    const microNode = extractMicrodataRecipe(html)
+    if (microNode) {
+      const microDraft = toDraft(microNode)
+      if (microDraft.ingredientLines.length > 0 || microDraft.stepTexts.length > 0) {
+        node = microNode
+        draft = microDraft
+      }
+    }
+  }
+
+  if (node === null || draft === null) {
+    // R4's mitigation, and §6.8's stated fallback: a site without JSON-LD or Microdata is
     // an expected outcome, not a failure. The client offers paste-text from
     // here, so this must stay a clean, specific answer rather than an error.
     return Response.json(
@@ -203,7 +227,6 @@ export async function previewImport(db: D1Database, body: Record<string, unknown
     )
   }
 
-  const draft = toDraft(node)
   if (draft.sourceUrl === null) draft.sourceUrl = url
 
   const { master, allergensById } = await loadMaster(db)
@@ -230,6 +253,266 @@ export async function previewPastedText(db: D1Database, body: Record<string, unk
     stepTexts,
     imageUrl: null,
     notes: typeof body.notes === 'string' ? body.notes : null,
+  }
+
+  const { master, allergensById } = await loadMaster(db)
+  return Response.json(buildPreview(draft, master, allergensById, 'manual'))
+}
+
+// ---------------------------------------------------------------------------
+// Phase E7: OCR & Social Video Ingestion (PRD §6.8, §10.1, §3.6)
+// ---------------------------------------------------------------------------
+
+const OCR_RECIPE_PROMPT = `You are an expert recipe OCR transcription assistant.
+Examine this image of a cookbook page or printed recipe. Extract the recipe details into a single valid JSON object.
+Do NOT include any conversational response or markdown wrapper; output ONLY the raw JSON object.
+JSON structure:
+{
+  "title": string or null,
+  "servings": number or null,
+  "cookTimeMinutes": number or null,
+  "prepTimeMinutes": number or null,
+  "ingredientLines": string[],
+  "stepTexts": string[],
+  "notes": string or null
+}
+
+Rules:
+- For ingredientLines: Include each ingredient with its amount and unit as a separate string.
+- For stepTexts: Include each instruction step. If the recipe has named sections (e.g. "Sauce", "Dough", "Filling", "Assembly"), insert a heading line prefixed with "## " (e.g. "## Sauce") right before that section's steps.
+- If servings or times are not mentioned, set them to null.
+- Output ONLY the JSON object.`
+
+const SOCIAL_RECIPE_PROMPT = `You are an expert culinary assistant specializing in social media recipe extraction.
+Analyze this social video caption or transcript (TikTok, Instagram Reels, YouTube Shorts).
+Filter out all emojis, intro banter ("Hey guys!", "Make this tonight!"), outro calls to action ("Like and follow!"), hashtags, and unrelated metadata.
+Extract ONLY the actual culinary recipe details into a single valid JSON object.
+Do NOT include any conversational response or markdown wrapper; output ONLY the raw JSON object.
+JSON structure:
+{
+  "title": string or null,
+  "servings": number or null,
+  "cookTimeMinutes": number or null,
+  "prepTimeMinutes": number or null,
+  "ingredientLines": string[],
+  "stepTexts": string[],
+  "notes": string or null
+}
+
+Rules:
+- For ingredientLines: Extract each ingredient with its amount and unit as a separate string.
+- For stepTexts: Break the directions into sequential cooking steps. If the recipe has multiple parts (e.g. "Sauce", "Marinade", "Assembly"), insert a heading line prefixed with "## " (e.g. "## Sauce") right before those steps.
+- If servings or cook times are not stated, set them to null.
+- Output ONLY the JSON object.`
+
+export function extractJsonFromText(rawText: string): Record<string, unknown> | null {
+  const trimmed = rawText.trim()
+  try {
+    return JSON.parse(trimmed)
+  } catch {}
+
+  const codeBlockMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)\s*```/)
+  if (codeBlockMatch) {
+    try {
+      return JSON.parse(codeBlockMatch[1].trim())
+    } catch {}
+  }
+
+  const firstBrace = trimmed.indexOf('{')
+  const lastBrace = trimmed.lastIndexOf('}')
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    try {
+      return JSON.parse(trimmed.slice(firstBrace, lastBrace + 1))
+    } catch {}
+  }
+
+  return null
+}
+
+export function heuristicExtractSocialRecipe(text: string): Record<string, unknown> {
+  const lines = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+
+  const ingredientLines: string[] = []
+  const stepTexts: string[] = []
+  let title: string | null = null
+
+  // Clean lines of common social hashtags and emoji noise
+  const cleanLine = (l: string) => l.replace(/#[a-zA-Z0-9_]+/g, '').replace(/[\u0080-\uFFFF]/g, ' ').trim()
+
+  const ingredientIndicators = /^\s*(?:[-*•]\s*)?(?:\d+[\d/.,]*\s*(?:cup|cups|tbsp|tsp|tablespoon|teaspoon|oz|ounce|lb|pound|gram|g|kg|clove|cloves|can|cans|pinch|slice|slices|bunch)\b|\d+\s+)/i
+  const stepIndicators = /^\s*(?:step\s*\d+|\d+[.)]|\b(?:heat|stir|cook|bake|whisk|simmer|roast|fry|combine|mix|chop|dice|pour|serve|season|place|drain|preheat)\b)/i
+
+  for (const raw of lines) {
+    const cleaned = cleanLine(raw)
+    if (!cleaned) continue
+
+    // Detect section headers like "Sauce:" or "Filling:"
+    if (/^[a-zA-Z\s]{2,30}:$/.test(cleaned) || /^##\s+[a-zA-Z\s]{2,30}$/.test(cleaned)) {
+      const label = cleaned.replace(/[:#]/g, '').trim()
+      stepTexts.push(`## ${label}`)
+      continue
+    }
+
+    if (ingredientIndicators.test(cleaned)) {
+      ingredientLines.push(cleaned.replace(/^[-*•]\s*/, ''))
+    } else if (stepIndicators.test(cleaned)) {
+      stepTexts.push(cleaned.replace(/^\d+[.)]\s*/, ''))
+    } else if (!title && cleaned.length > 3 && cleaned.length < 60 && !/follow|tiktok|instagram|recipe|subscribe/i.test(cleaned)) {
+      title = cleaned
+    }
+  }
+
+  return {
+    title,
+    servings: null,
+    cookTimeMinutes: null,
+    prepTimeMinutes: null,
+    ingredientLines,
+    stepTexts,
+    notes: null,
+  }
+}
+
+/**
+ * POST /api/import/ocr — Cookbook page vision OCR via Workers AI vision model.
+ * Invariants (PRD-EXPANSION §3.6):
+ * 1. Prompts contain zero household data.
+ * 2. Models have no tools or system access.
+ * 3. Model output is strictly an uncommitted draft rendered on the confirmation screen.
+ */
+export async function previewOcr(db: D1Database, ai: Ai | undefined, body: Record<string, unknown>): Promise<Response> {
+  let imageBase64 = typeof body.image === 'string' ? body.image : (typeof body.imageBase64 === 'string' ? body.imageBase64 : '')
+  if (!imageBase64) {
+    return Response.json({ error: 'No image data provided for OCR.', reason: 'invalid_image' }, { status: 400 })
+  }
+
+  // Strip data URL prefix if present
+  if (imageBase64.includes(',')) {
+    imageBase64 = imageBase64.slice(imageBase64.indexOf(',') + 1)
+  }
+
+  let bytes: Uint8Array
+  try {
+    const binary = atob(imageBase64)
+    bytes = new Uint8Array(binary.length)
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i)
+    }
+  } catch {
+    return Response.json({ error: 'Invalid base64 image data.', reason: 'invalid_image' }, { status: 400 })
+  }
+
+  if (!ai) {
+    return Response.json({ error: 'Workers AI vision service is currently unavailable.', reason: 'ai_unavailable' }, { status: 503 })
+  }
+
+  let aiResult: { response?: string }
+  try {
+    aiResult = (await ai.run('@cf/meta/llama-3.2-11b-vision-instruct', {
+      prompt: OCR_RECIPE_PROMPT,
+      image: [...bytes],
+      max_tokens: 2048,
+    })) as { response?: string }
+  } catch (err) {
+    return Response.json(
+      { error: `OCR extraction failed: ${(err as Error).message || 'Vision model error'}`, reason: 'ocr_failed' },
+      { status: 502 },
+    )
+  }
+
+  const parsed = extractJsonFromText(aiResult.response ?? '')
+  if (!parsed) {
+    return Response.json(
+      { error: 'Could not extract structured recipe text from that photo. Try a clearer or closer shot.', reason: 'ocr_failed' },
+      { status: 422 },
+    )
+  }
+
+  const ingredientLines = Array.isArray(parsed.ingredientLines)
+    ? parsed.ingredientLines.filter((l): l is string => typeof l === 'string' && l.trim().length > 0)
+    : []
+  const stepTexts = Array.isArray(parsed.stepTexts)
+    ? parsed.stepTexts.filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+    : []
+
+  if (ingredientLines.length === 0 && stepTexts.length === 0) {
+    return Response.json(
+      { error: 'No ingredients or steps could be read from that photo. Try a clearer shot or enter it manually.', reason: 'ocr_failed' },
+      { status: 422 },
+    )
+  }
+
+  const draft: ScrapedDraft = {
+    title: typeof parsed.title === 'string' && parsed.title.trim().length > 0 ? parsed.title.trim() : null,
+    sourceUrl: null,
+    servings: typeof parsed.servings === 'number' && Number.isFinite(parsed.servings) ? parsed.servings : null,
+    cookTimeMinutes: typeof parsed.cookTimeMinutes === 'number' && Number.isFinite(parsed.cookTimeMinutes) ? parsed.cookTimeMinutes : null,
+    prepTimeMinutes: typeof parsed.prepTimeMinutes === 'number' && Number.isFinite(parsed.prepTimeMinutes) ? parsed.prepTimeMinutes : null,
+    ingredientLines,
+    stepTexts,
+    imageUrl: null,
+    notes: typeof parsed.notes === 'string' && parsed.notes.trim().length > 0 ? parsed.notes.trim() : null,
+  }
+
+  const { master, allergensById } = await loadMaster(db)
+  return Response.json(buildPreview(draft, master, allergensById, 'manual'))
+}
+
+/**
+ * POST /api/import/extract-text — Social media caption/transcript extraction via Workers AI LLM.
+ * Falls back to heuristic extraction if AI is unavailable.
+ */
+export async function previewSocialText(db: D1Database, ai: Ai | undefined, body: Record<string, unknown>): Promise<Response> {
+  const text = typeof body.text === 'string' ? body.text.trim() : ''
+  if (!text) {
+    return Response.json({ error: 'Paste a caption or transcript first.', reason: 'empty_text' }, { status: 400 })
+  }
+
+  let parsed: Record<string, unknown> | null = null
+
+  if (ai) {
+    try {
+      const aiResult = (await ai.run('@cf/meta/llama-3.1-8b-instruct-fp8', {
+        prompt: `${SOCIAL_RECIPE_PROMPT}\n\nSocial Caption / Transcript:\n${text}`,
+        max_tokens: 2048,
+      })) as { response?: string }
+      parsed = extractJsonFromText(aiResult.response ?? '')
+    } catch {
+      // Gracefully fall through to heuristic parser
+    }
+  }
+
+  if (!parsed) {
+    parsed = heuristicExtractSocialRecipe(text)
+  }
+
+  const ingredientLines = Array.isArray(parsed.ingredientLines)
+    ? parsed.ingredientLines.filter((l): l is string => typeof l === 'string' && l.trim().length > 0)
+    : []
+  const stepTexts = Array.isArray(parsed.stepTexts)
+    ? parsed.stepTexts.filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+    : []
+
+  if (ingredientLines.length === 0 && stepTexts.length === 0) {
+    return Response.json(
+      { error: 'Could not extract ingredients or directions from that text. Try pasting lines directly.', reason: 'no_recipe_found' },
+      { status: 422 },
+    )
+  }
+
+  const draft: ScrapedDraft = {
+    title: typeof parsed.title === 'string' && parsed.title.trim().length > 0 ? parsed.title.trim() : null,
+    sourceUrl: typeof body.sourceUrl === 'string' && body.sourceUrl.trim().length > 0 ? body.sourceUrl.trim() : null,
+    servings: typeof parsed.servings === 'number' && Number.isFinite(parsed.servings) ? parsed.servings : null,
+    cookTimeMinutes: typeof parsed.cookTimeMinutes === 'number' && Number.isFinite(parsed.cookTimeMinutes) ? parsed.cookTimeMinutes : null,
+    prepTimeMinutes: typeof parsed.prepTimeMinutes === 'number' && Number.isFinite(parsed.prepTimeMinutes) ? parsed.prepTimeMinutes : null,
+    ingredientLines,
+    stepTexts,
+    imageUrl: null,
+    notes: typeof parsed.notes === 'string' && parsed.notes.trim().length > 0 ? parsed.notes.trim() : null,
   }
 
   const { master, allergensById } = await loadMaster(db)

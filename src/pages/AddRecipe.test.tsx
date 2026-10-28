@@ -2,6 +2,7 @@ import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { AddRecipe } from './AddRecipe'
 import * as api from '../lib/api'
+import * as photo from '../lib/photo'
 
 vi.mock('../router', () => ({ navigate: vi.fn() }))
 
@@ -31,6 +32,21 @@ function line(over: Partial<api.ImportLine> = {}): api.ImportLine {
     suggestions: [],
     suggestedAllergens: [],
     existingAllergens: [],
+    ...over,
+  }
+}
+
+
+function step(over: Partial<api.ImportStep> = {}): api.ImportStep {
+  return {
+    stepNumber: 1,
+    text: 'Do step.',
+    durationMinutes: null,
+    isPassive: false,
+    dependsOnSteps: [],
+    station: 'stove',
+    durationInferred: false,
+    partLabel: null,
     ...over,
   }
 }
@@ -190,7 +206,7 @@ describe('AddRecipe — saving', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Save recipe' }))
 
     await waitFor(() => expect(submitOp).toHaveBeenCalled())
-    const steps = submitOp.mock.calls[0][1].steps as Array<Record<string, unknown>>
+    const steps = submitOp.mock.calls[0][1].steps as Array<Record<string, unknown>> as Array<Record<string, unknown>>
     expect(steps[0]).toMatchObject({ durationMinutes: 20, isPassive: true, dependsOnSteps: [], station: 'stove' })
   })
 
@@ -211,5 +227,148 @@ describe('AddRecipe — saving', () => {
     await importUrl()
     fireEvent.click(await screen.findByRole('button', { name: 'Save recipe' }))
     expect(await screen.findByText(/Couldn't save that recipe/)).toBeInTheDocument()
+  })
+})
+
+
+describe('AddRecipe — scanning cookbook photo', () => {
+  it('triggers camera OCR and shows confirmation screen', async () => {
+    vi.spyOn(photo, 'prepareOcrImage').mockResolvedValue('data:image/jpeg;base64,mock')
+    const importSpy = vi.spyOn(api, 'importFromOcr').mockResolvedValue(
+      preview({
+        draft: { title: 'Cookbook Carbonara', sourceUrl: null, servings: 2, cookTimeMinutes: 20, prepTimeMinutes: 10, imageUrl: null, notes: null },
+        lines: [line({ raw: '200g guanciale', descriptor: 'guanciale' })],
+        steps: [step({ stepNumber: 1, text: 'Crisp the guanciale in a dry pan.', durationMinutes: 10, isPassive: false, dependsOnSteps: [], station: 'stove' })],
+      }),
+    )
+    render(<AddRecipe onUnauthorized={noop} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Scan Cookbook' }))
+    const input = screen.getByTestId('camera-input')
+    const file = new File(['mock content'], 'page.jpg', { type: 'image/jpeg' })
+    fireEvent.change(input, { target: { files: [file] } })
+
+    expect(await screen.findByDisplayValue('Cookbook Carbonara')).toBeInTheDocument()
+    expect(importSpy).toHaveBeenCalledWith('data:image/jpeg;base64,mock')
+  })
+
+  it('displays error if OCR processing fails', async () => {
+    vi.spyOn(photo, 'prepareOcrImage').mockRejectedValue(new Error('Failed to compress image'))
+    render(<AddRecipe onUnauthorized={noop} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Scan Cookbook' }))
+    const input = screen.getByTestId('camera-input')
+    const file = new File(['mock content'], 'page.jpg', { type: 'image/jpeg' })
+    fireEvent.change(input, { target: { files: [file] } })
+
+    expect(await screen.findByText('Failed to compress image')).toBeInTheDocument()
+  })
+})
+
+describe('AddRecipe — social video and caption extraction', () => {
+  it('extracts recipe fields from pasted social caption', async () => {
+    const socialSpy = vi.spyOn(api, 'importFromSocialText').mockResolvedValue(
+      preview({
+        draft: { title: 'Viral Tomato Feta Pasta', sourceUrl: 'https://tiktok.com/@chef/video/1', servings: 4, cookTimeMinutes: 35, prepTimeMinutes: 5, imageUrl: null, notes: null },
+        lines: [line({ raw: '1 block feta cheese', descriptor: 'feta cheese' })],
+      }),
+    )
+    render(<AddRecipe onUnauthorized={noop} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Social / Caption' }))
+
+    const textarea = screen.getByPlaceholderText(/Paste caption or transcript/i)
+    fireEvent.change(textarea, { target: { value: 'Bake 1 block feta cheese and cherry tomatoes at 400F for 35 mins.' } })
+    const urlInput = screen.getByPlaceholderText('https://tiktok.com/@chef/video/…')
+    fireEvent.change(urlInput, { target: { value: 'https://tiktok.com/@chef/video/1' } })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Extract recipe' }))
+
+    expect(await screen.findByDisplayValue('Viral Tomato Feta Pasta')).toBeInTheDocument()
+    expect(socialSpy).toHaveBeenCalledWith(
+      'Bake 1 block feta cheese and cherry tomatoes at 400F for 35 mins.',
+      'https://tiktok.com/@chef/video/1',
+    )
+  })
+})
+
+describe('AddRecipe — multi-part steps and editing', () => {
+  it('renders section badges and part labels for multi-part steps', async () => {
+    vi.spyOn(api, 'importFromUrl').mockResolvedValue(
+      preview({
+        steps: [
+          step({ stepNumber: 1, text: 'Boil salted water and cook pasta.', partLabel: 'Pasta', durationMinutes: 10, isPassive: true, dependsOnSteps: [], station: 'stove' }),
+          step({ stepNumber: 2, text: 'Whisk eggs with pecorino.', partLabel: 'Sauce', durationMinutes: 3, isPassive: false, dependsOnSteps: [], station: 'prep' }),
+        ],
+      }),
+    )
+    render(<AddRecipe onUnauthorized={noop} />)
+    await importUrl()
+
+    expect((await screen.findAllByText('Pasta')).length).toBeGreaterThanOrEqual(1)
+    expect(screen.getAllByText('Sauce').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getByText(/Whisk eggs with pecorino/)).toBeInTheDocument()
+  })
+
+  it('allows editing step section label', async () => {
+    vi.spyOn(api, 'importFromUrl').mockResolvedValue(
+      preview({
+        steps: [
+          step({ stepNumber: 1, text: 'Boil pasta.', partLabel: null, durationMinutes: 10, isPassive: true, dependsOnSteps: [], station: 'stove' }),
+        ],
+      }),
+    )
+    vi.spyOn(window, 'prompt').mockReturnValue('Pasta Base')
+    render(<AddRecipe onUnauthorized={noop} />)
+    await importUrl()
+
+    await screen.findByDisplayValue('Garlic Noodles')
+    fireEvent.click(screen.getByRole('button', { name: 'Edit section for step 1' }))
+
+    expect((await screen.findAllByText('Pasta Base')).length).toBeGreaterThanOrEqual(1)
+  })
+
+  it('splits a multi-sentence step into two distinct steps', async () => {
+    vi.spyOn(api, 'importFromUrl').mockResolvedValue(
+      preview({
+        steps: [
+          step({ stepNumber: 1, text: 'Heat oil in a skillet. Add garlic and cook until fragrant.', partLabel: 'Sauce', durationMinutes: 5, isPassive: false, dependsOnSteps: [], station: 'stove' }),
+        ],
+      }),
+    )
+    render(<AddRecipe onUnauthorized={noop} />)
+    await importUrl()
+
+    await screen.findByDisplayValue('Garlic Noodles')
+    expect(screen.getByText(/Heat oil in a skillet/)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Split step 1' }))
+
+    expect(await screen.findByText('Heat oil in a skillet.')).toBeInTheDocument()
+    expect(screen.getByText('Add garlic and cook until fragrant.')).toBeInTheDocument()
+  })
+
+  it('saves steps with correct partLabels and dependsOnSteps reset at part boundaries', async () => {
+    const submitOp = vi.spyOn(api, 'submitOp').mockResolvedValue(true)
+    vi.spyOn(api, 'importFromUrl').mockResolvedValue(
+      preview({
+        steps: [
+          step({ stepNumber: 1, text: 'Cook pasta.', partLabel: 'Pasta', durationMinutes: 10, isPassive: false, dependsOnSteps: [], station: 'stove' }),
+          step({ stepNumber: 2, text: 'Drain pasta.', partLabel: 'Pasta', durationMinutes: 1, isPassive: false, dependsOnSteps: [1], station: 'sink' }),
+          step({ stepNumber: 3, text: 'Mix sauce.', partLabel: 'Sauce', durationMinutes: 5, isPassive: false, dependsOnSteps: [], station: 'prep' }),
+        ],
+      }),
+    )
+    render(<AddRecipe onUnauthorized={noop} />)
+    await importUrl()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Save recipe' }))
+    await waitFor(() => expect(submitOp).toHaveBeenCalled())
+
+    const steps = submitOp.mock.calls[0][1].steps as Array<Record<string, unknown>>
+    expect(steps).toHaveLength(3)
+    expect(steps[0].partLabel).toBe('Pasta')
+    expect(steps[0].dependsOnSteps).toEqual([])
+    expect(steps[1].partLabel).toBe('Pasta')
+    expect(steps[1].dependsOnSteps).toEqual([1])
+    expect(steps[2].partLabel).toBe('Sauce')
+    expect(steps[2].dependsOnSteps).toEqual([])
   })
 })

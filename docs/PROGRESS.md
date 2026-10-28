@@ -5782,3 +5782,52 @@ Third phase of `Project Planning/Cooking-App-Expansion/PRD-EXPANSION.md`
   - Web import microdata and `HowToSection` → `part_label` mapping.
   - Cookbook OCR spike (`POST /api/import/ocr` via Workers AI vision model).
   - Social video transcript extraction spike.
+
+
+## Phase E7 — Frictionless Ingestion (2026-10-28, Session 18)
+
+### Shipped
+
+- **Schema.org / JSON-LD `HowToSection` → `part_label` Mapping (`workers/api/src/import/scrape.ts` & `steps.ts`):**
+  - Updated `flattenInstructionNodes` with `isHowToSection` and `getNestedInstructionElements` to handle `itemListElement`, `steps`, `recipeInstructions`, and `instructions` groupings.
+  - Automatically emits markdown section headers (`## <Section Name>`) preserved through `parseSteps`.
+  - Maps section names directly to `part_label` on steps and resets `depends_on_steps` to `[]` at part boundaries.
+  - Tested in `scrape.test.ts` across multiple JSON-LD structures (104 tests passing) and `steps.test.ts` (48 tests passing).
+
+- **HTML5 Microdata Fallback Extraction (`workers/api/src/import/scrape.ts` & `routes/import.ts`):**
+  - Added `extractMicrodataRecipe(html)` fallback parser when JSON-LD is missing or lacks recipe ingredients/steps.
+  - Parses Microdata itemscopes with `itemtype` / `itemprop`: `name`, `recipeIngredient` / `ingredients`, `recipeInstructions` (including sectioned containers), `recipeYield`, `cookTime`, `prepTime`, `totalTime`, `image`, and `description`.
+  - Tested with full unit tests in `scrape.test.ts`.
+
+- **Cookbook Page OCR Ingestion (`POST /api/import/ocr`, `wrangler.jsonc`, `types.ts`, `photo.ts`):**
+  - Added Cloudflare Workers AI binding (`AI`) in `wrangler.jsonc` (G6 free-tier constraint).
+  - Implemented `POST /api/import/ocr` using `@cf/meta/llama-3.2-11b-vision-instruct` to extract recipe title, servings, times, ingredients, and steps from base64 image data.
+  - Added `prepareOcrImage(file)` in `src/lib/photo.ts` to downscale camera photos client-side to ≤1600px dimension and encode as balanced JPEG/WebP data URLs before upload, conserving worker execution time and kitchen bandwidth.
+  - Added camera photo input (`<input type="file" accept="image/*" capture="environment">`) with scanning spinner and error feedback on the "Scan Cookbook" tab in `AddRecipe.tsx`.
+
+- **Social Video & Raw Text Extraction (`POST /api/import/extract-text`, `routes/import.ts`, `AddRecipe.tsx`):**
+  - Implemented `POST /api/import/extract-text` using `@cf/meta/llama-3.1-8b-instruct-fp8` with automatic heuristic fallback (`heuristicExtractSocialRecipe`) for pasting raw social captions or transcripts (TikTok / Instagram Reels / YouTube Shorts).
+  - Added "Social / Caption" tab in `AddRecipe.tsx` with caption textarea and optional source URL.
+
+- **Prompt Safety & Ingestion Invariants Strictly Preserved (PRD-EXPANSION §3.6):**
+  - Prompts contain zero household data.
+  - Models have no tools or system access.
+  - Model output is strictly an uncommitted draft rendered on the existing confirmation screen — nothing is written to D1 or IndexedDB without explicit human approval.
+
+- **Interactive Section & Step Refinement in Preview (`src/pages/AddRecipe.tsx` & `AddRecipe.test.tsx`):**
+  - Confirmation screen displays multi-part section badges and step prefixes.
+  - Users can edit section labels via `updateStepPart` or split multi-sentence steps into two via `splitStep` (matching sentence boundaries closest to center) before saving.
+  - Unmatched ingredients continue to use the standard decision review loop ("never a dead end").
+
+### Ship
+
+- 1,470 tests green (up from 1,450), 90 test files (including new test suites in `AddRecipe.test.tsx`, `scrape.test.ts`, `steps.test.ts`, and `import.test.ts`).
+- `npm run build` (`tsc -b && vite build`) and `npm run lint` (`oxlint`) clean (0 errors); Worker typecheck verified (`workers/api/tsconfig.json` excluding tests).
+- Deployed to Cloudflare production (Version ID `1fc9bd06-3e53-4a76-bf47-325296adc045`).
+
+### What the next session needs to know
+
+- **Expansion Roadmap Complete:** Phases E0 through E7 are all shipped and live in production!
+- Future roadmap items (PRD §10.1 Post-Expansion):
+  - Personal macro target tracking, daily intake logging, and personal nutritional goals.
+  - Continued kitchen use and feedback loops.

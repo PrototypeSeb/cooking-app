@@ -423,6 +423,22 @@ function stepTextOf(item: unknown): string | null {
   return null
 }
 
+function isHowToSection(obj: Record<string, unknown>): boolean {
+  const type = obj['@type']
+  if (typeof type === 'string' && type.toLowerCase() === 'howtosection') return true
+  if (Array.isArray(type) && type.some((t) => typeof t === 'string' && t.toLowerCase() === 'howtosection')) return true
+  return false
+}
+
+function getNestedInstructionElements(obj: Record<string, unknown>): unknown[] | null {
+  const candidates = [obj['itemListElement'], obj['steps'], obj['recipeInstructions'], obj['instructions']]
+  for (const c of candidates) {
+    if (Array.isArray(c)) return c
+    if (c && typeof c === 'object') return [c]
+  }
+  return null
+}
+
 /**
  * Flattens `HowToStep`/`HowToSection` nodes (and arrays of them) into an
  * ordered list of step strings, descending into `itemListElement` wherever
@@ -434,8 +450,8 @@ function flattenInstructionNodes(nodes: unknown[]): string[] {
   for (const node of nodes) {
     if (node && typeof node === 'object' && !Array.isArray(node)) {
       const obj = node as Record<string, unknown>
-      const nested = obj['itemListElement']
-      if (Array.isArray(nested)) {
+      const nested = getNestedInstructionElements(obj)
+      if (nested) {
         const innerSteps = flattenInstructionNodes(nested)
         if (innerSteps.length > 0 && typeof obj['name'] === 'string') {
           const sectionLabel = cleanText(obj['name']).replace(/:\s*$/, '').slice(0, 40).trim()
@@ -444,6 +460,16 @@ function flattenInstructionNodes(nodes: unknown[]): string[] {
           }
         }
         steps.push(...innerSteps)
+        continue
+      }
+      if (isHowToSection(obj) && typeof obj['name'] === 'string') {
+        const sectionLabel = cleanText(obj['name']).replace(/:\s*$/, '').slice(0, 40).trim()
+        if (sectionLabel.length > 0) {
+          steps.push(`## ${sectionLabel}`)
+        }
+        if (typeof obj['text'] === 'string') {
+          steps.push(obj['text'])
+        }
         continue
       }
     }
@@ -596,6 +622,182 @@ export function parseIsoDuration(value: unknown): number | null {
   const totalMinutes =
     (days ? Number(days) * 24 * 60 : 0) + (hours ? Number(hours) * 60 : 0) + (minutes ? Number(minutes) : 0) + (seconds ? Number(seconds) / 60 : 0)
   return Math.round(totalMinutes)
+}
+
+/**
+ * Extracts a schema.org Recipe from HTML5 Microdata (e.g. itemprop="recipeIngredient",
+ * itemprop="recipeInstructions", itemprop="name", etc.) when JSON-LD is absent or incomplete.
+ */
+export function extractMicrodataRecipe(html: string): RecipeNode | null {
+  if (!/(?:recipeIngredient|ingredients|recipeInstructions|HowToStep|HowToSection)/i.test(html)) {
+    return null
+  }
+
+  function getAttr(tag: string, attr: string): string | null {
+    const re = new RegExp(`\\b${attr}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i')
+    const m = tag.match(re)
+    if (!m) return null
+    return m[1] ?? m[2] ?? m[3] ?? null
+  }
+
+  // 1. Ingredients
+  const ingredientLines: string[] = []
+  const ingRegex = /<([a-z0-9]+)[^>]*\bitemprop\s*=\s*["'](?:recipeIngredient|ingredients)["'][^>]*>([\s\S]*?)<\/\1>/gi
+  let ingMatch: RegExpExecArray | null
+  while ((ingMatch = ingRegex.exec(html)) !== null) {
+    const cleaned = cleanText(ingMatch[2])
+    if (cleaned) ingredientLines.push(cleaned)
+  }
+  if (ingredientLines.length === 0) {
+    const metaIngRegex = /<meta[^>]*\bitemprop\s*=\s*["'](?:recipeIngredient|ingredients)["'][^>]*>/gi
+    let metaMatch: RegExpExecArray | null
+    while ((metaMatch = metaIngRegex.exec(html)) !== null) {
+      const content = getAttr(metaMatch[0], 'content')
+      if (content) {
+        const cleaned = cleanText(content)
+        if (cleaned) ingredientLines.push(cleaned)
+      }
+    }
+  }
+
+  // 2. Instructions (including HowToSection detection)
+  const instructionNodes: unknown[] = []
+
+  // Check for HowToSection blocks
+  const sectionRegex = /<([a-z0-9]+)[^>]*\bitemtype\s*=\s*["'][^"']*HowToSection["'][^>]*>([\s\S]*?)<\/\1>/gi
+  let secMatch: RegExpExecArray | null
+  while ((secMatch = sectionRegex.exec(html)) !== null) {
+    const sectionHtml = secMatch[2]
+    const nameMatch = sectionHtml.match(/<([a-z0-9]+)[^>]*\bitemprop\s*=\s*["']name["'][^>]*>([\s\S]*?)<\/\1>/i)
+    const secName = nameMatch ? cleanText(nameMatch[2]) : undefined
+
+    const secSteps: string[] = []
+    const stepRegex = /<([a-z0-9]+)[^>]*\b(?:itemprop\s*=\s*["'](?:itemListElement|recipeInstructions|text)["']|itemtype\s*=\s*["'][^"']*HowToStep["'])[^>]*>([\s\S]*?)<\/\1>/gi
+    let stepM: RegExpExecArray | null
+    while ((stepM = stepRegex.exec(sectionHtml)) !== null) {
+      const text = cleanText(stepM[2])
+      if (text) secSteps.push(text)
+    }
+
+    if (secSteps.length > 0) {
+      instructionNodes.push({
+        '@type': 'HowToSection',
+        name: secName,
+        itemListElement: secSteps.map((s) => ({ '@type': 'HowToStep', text: s })),
+      })
+    }
+  }
+
+  // If no sections were found, extract regular instruction steps
+  if (instructionNodes.length === 0) {
+    const instRegex = /<([a-z0-9]+)[^>]*\bitemprop\s*=\s*["'](?:recipeInstructions|instruction)["'][^>]*>([\s\S]*?)<\/\1>/gi
+    let instMatch: RegExpExecArray | null
+    while ((instMatch = instRegex.exec(html)) !== null) {
+      const innerHtml = instMatch[2]
+      const listItems = innerHtml.match(/<li[^>]*>([\s\S]*?)<\/li>/gi)
+      if (listItems && listItems.length > 1) {
+        for (const li of listItems) {
+          const t = cleanText(li)
+          if (t) instructionNodes.push(t)
+        }
+      } else {
+        const paragraphs = innerHtml.match(/<p[^>]*>([\s\S]*?)<\/p>/gi)
+        if (paragraphs && paragraphs.length > 1) {
+          for (const p of paragraphs) {
+            const t = cleanText(p)
+            if (t) instructionNodes.push(t)
+          }
+        } else {
+          const t = cleanText(innerHtml)
+          if (t) instructionNodes.push(t)
+        }
+      }
+    }
+  }
+
+  // Also check for individual HowToStep items if still empty
+  if (instructionNodes.length === 0) {
+    const stepRegex = /<([a-z0-9]+)[^>]*\bitemtype\s*=\s*["'][^"']*HowToStep["'][^>]*>([\s\S]*?)<\/\1>/gi
+    let stepM: RegExpExecArray | null
+    while ((stepM = stepRegex.exec(html)) !== null) {
+      const t = cleanText(stepM[2])
+      if (t) instructionNodes.push(t)
+    }
+  }
+
+  if (ingredientLines.length === 0 && instructionNodes.length === 0) {
+    return null
+  }
+
+  // 3. Name / Title
+  let name: string | null = null
+  const hNameMatch = html.match(/<(h[1-3])[^>]*\bitemprop\s*=\s*["']name["'][^>]*>([\s\S]*?)<\/\1>/i)
+  if (hNameMatch) {
+    name = cleanText(hNameMatch[2])
+  } else {
+    const genNameMatch = html.match(/<([a-z0-9]+)[^>]*\bitemprop\s*=\s*["']name["'][^>]*>([\s\S]*?)<\/\1>/i)
+    if (genNameMatch) {
+      name = cleanText(genNameMatch[2])
+    } else {
+      const metaNameMatch = html.match(/<meta[^>]*\bitemprop\s*=\s*["']name["'][^>]*>/i)
+      if (metaNameMatch) {
+        const content = getAttr(metaNameMatch[0], 'content')
+        if (content) name = cleanText(content)
+      }
+    }
+  }
+
+  // 4. Yield / Servings
+  let recipeYield: string | null = null
+  const yieldMatch = html.match(/<([a-z0-9]+)[^>]*\bitemprop\s*=\s*["'](?:recipeYield|yield)["'][^>]*>(?:[\s\S]*?<\/\1>)?/i)
+  if (yieldMatch) {
+    recipeYield = getAttr(yieldMatch[0], 'content')
+    if (!recipeYield && yieldMatch[0].includes('</')) {
+      const inner = yieldMatch[0].replace(/^<[^>]+>/, '').replace(/<\/[^>]+>$/, '')
+      recipeYield = cleanText(inner)
+    }
+  }
+
+  // 5. Times
+  function extractTime(prop: string): string | null {
+    const m = html.match(new RegExp(`<([a-z0-9]+)[^>]*\\bitemprop\\s*=\\s*["']${prop}["'][^>]*>`, 'i'))
+    if (!m) return null
+    return getAttr(m[0], 'content') ?? getAttr(m[0], 'datetime') ?? null
+  }
+  const cookTime = extractTime('cookTime')
+  const prepTime = extractTime('prepTime')
+  const totalTime = extractTime('totalTime')
+
+  // 6. Image
+  let image: string | null = null
+  const imgMatch = html.match(/<(?:img|meta|link)[^>]*\bitemprop\s*=\s*["']image["'][^>]*>/i)
+  if (imgMatch) {
+    image = getAttr(imgMatch[0], 'src') ?? getAttr(imgMatch[0], 'href') ?? getAttr(imgMatch[0], 'content') ?? null
+  }
+
+  // 7. Description
+  let description: string | null = null
+  const descMatch = html.match(/<([a-z0-9]+)[^>]*\bitemprop\s*=\s*["']description["'][^>]*>(?:[\s\S]*?<\/\1>)?/i)
+  if (descMatch) {
+    description = getAttr(descMatch[0], 'content')
+    if (!description && descMatch[0].includes('</')) {
+      const inner = descMatch[0].replace(/^<[^>]+>/, '').replace(/<\/[^>]+>$/, '')
+      description = cleanText(inner)
+    }
+  }
+
+  return {
+    '@type': 'Recipe',
+    name,
+    recipeIngredient: ingredientLines,
+    recipeInstructions: instructionNodes,
+    recipeYield,
+    cookTime,
+    prepTime,
+    totalTime,
+    image,
+    description,
+  }
 }
 
 /**

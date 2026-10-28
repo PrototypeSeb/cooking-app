@@ -226,6 +226,25 @@ describe('parseSteps — part headers and per-part dependsOnSteps (Expansion §2
     expect(parsePartHeader('  ## Pasta & bake  ')).toBe('Pasta & bake')
     expect(parsePartHeader('### For the Glaze:')).toBe('For the Glaze')
   })
+
+  it('resets dependsOnSteps at HowToSection boundaries generated during web scrape', () => {
+    const rawStepTexts = [
+      '## Filling',
+      'Brown ground beef for 8 minutes.',
+      'Add taco seasoning and simmer for 5 minutes.',
+      '## Assembly',
+      'Warm the tortillas.',
+      'Fill with beef and shredded cheese.',
+    ]
+    const steps = parseSteps(rawStepTexts)
+    expect(steps).toHaveLength(4)
+    expect(steps.map((s) => s.partLabel)).toEqual(['Filling', 'Filling', 'Assembly', 'Assembly'])
+    // Step 1: Filling, dependsOn: []
+    // Step 2: Filling, dependsOn: [1]
+    // Step 3: Assembly (section boundary!), dependsOn: []
+    // Step 4: Assembly, dependsOn: [3]
+    expect(steps.map((s) => s.dependsOnSteps)).toEqual([[], [1], [], [3]])
+  })
 })
 
 describe('needsTimelineEnrichment', () => {
