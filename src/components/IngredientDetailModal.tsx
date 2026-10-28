@@ -8,6 +8,7 @@ import {
   type IngredientSearchResult,
 } from '../lib/api'
 import { getCachedIngredientMaster } from '../lib/offline/cache'
+import { STORES } from '../lib/stores'
 import { useVisualViewport } from '../lib/useVisualViewport'
 import { Link } from '../router'
 
@@ -66,11 +67,9 @@ const ROLE_LABELS: Record<string, string> = {
   Frying: 'For frying',
 }
 
-// The six values 0001_initial_schema.sql's `default_store` CHECK constraint
-// allows — a real `<select>` over exactly those, not a free-text field.
-// Exported (Session 9) so IngredientEditor.tsx's full editor reuses the same
-// list rather than a second hand-typed copy that could drift from it.
-export const STORE_OPTIONS = ['Food Lion', 'GMart', 'Aldi', 'Compare Foods', "Sam's Club", 'Online'] as const
+// Re-exports `STORES` from `../lib/stores` so `IngredientDetailModal` and
+// `IngredientEditor` share the single canonical store list.
+export const STORE_OPTIONS = STORES
 
 type LoadState = 'loading' | 'ready' | 'offline' | 'error'
 
@@ -439,18 +438,18 @@ export function IngredientDetailModal({ ingredientId, onClose }: { ingredientId:
       >
         <div className="flex items-center justify-between border-b border-neutral-200 p-4">
           <h2 className="text-base font-medium text-neutral-800">{title}</h2>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2">
             {status === 'ready' &&
               (editing ? (
-                <button type="button" onClick={() => setEditing(false)} className="text-sm text-neutral-700 hover:text-neutral-700">
+                <button type="button" onClick={() => setEditing(false)} className="inline-flex min-h-11 items-center px-2 text-sm text-neutral-700 hover:text-neutral-700">
                   Cancel
                 </button>
               ) : (
-                <button type="button" onClick={() => setEditing(true)} className="text-sm font-medium text-accent-800 hover:underline">
+                <button type="button" onClick={() => setEditing(true)} className="inline-flex min-h-11 items-center px-2 text-sm font-medium text-accent-800 hover:underline">
                   Edit
                 </button>
               ))}
-            <button type="button" onClick={onClose} className="text-sm text-neutral-700 hover:text-neutral-700">
+            <button type="button" onClick={onClose} className="inline-flex min-h-11 items-center px-2 text-sm text-neutral-700 hover:text-neutral-700">
               Close
             </button>
           </div>

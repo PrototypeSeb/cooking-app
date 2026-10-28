@@ -109,10 +109,16 @@ export function useHideOnScroll(headerRef?: RefObject<HTMLElement | null>): UseH
 
     const onScroll = (e: Event) => {
       const target = e.target
-      const offset =
-        target === document || target === document.documentElement
-          ? window.scrollY
-          : (target as HTMLElement).scrollTop
+      const isDocumentScroll =
+        target === document || target === document.documentElement || target === document.body
+      // Ignore scroll events from inner scrollable elements (dropdown menus,
+      // horizontal carousels, modals) unless they actually contain headerRef.
+      if (!isDocumentScroll) {
+        if (!headerRef?.current || !(target instanceof Node) || !target.contains(headerRef.current)) {
+          return
+        }
+      }
+      const offset = isDocumentScroll ? window.scrollY : (target as HTMLElement).scrollTop
 
       const now = Date.now()
       const idleElapsed = now - lastEventTimeRef.current > GESTURE_IDLE_MS

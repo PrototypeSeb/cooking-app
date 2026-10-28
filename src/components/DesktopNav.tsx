@@ -88,7 +88,6 @@ export function DesktopNav({
           <li>
             <Link
               to="/settings"
-              onClick={() => navigate('/settings')}
               aria-current={settingsActive ? 'page' : undefined}
               className={`flex min-h-11 w-full items-center gap-3 rounded-[14px] px-3 py-2 text-[14px] font-semibold ${FOCUS_RING} ${
                 settingsActive ? ROW_ACTIVE : ROW_INACTIVE

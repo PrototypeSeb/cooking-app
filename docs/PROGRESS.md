@@ -5253,24 +5253,23 @@ module extracted from `workers/api/src/import/steps.ts`.
   `held` | `released` | `unsupported` | `denied`), `visibilitychange` +
   `pageshow` + `focus` re-acquisition, and sentinel `'release'` listener.
 - **In-store wake-lock toggle on Grocery (`src/pages/Grocery.tsx`, §3.5.3)** —
-  reuses `useWakeLock`, persisted in `sessionStorage` (`grocery-wakelock:v1`)
-  so tab switches mid-trip preserve the user's choice while a fresh session
-  starts off (`false`). Renders `"Keep screen on"` on first visit (`localStorage`
-  `grocery-wakelock-seen:v1`), collapses to a 44×44px icon button thereafter,
-  and hides completely when `state === 'unsupported'`.
+  reuses `useWakeLock`, persisted in `localStorage` (`grocery-keep-screen-on`)
+  so the user's choice is remembered across visits. Renders `"Keep screen on"` on
+  first visit (`localStorage` `grocery-wake-lock-seen`), collapses to a 44×44px
+  icon button thereafter, and hides completely when `status === 'unsupported'`.
 - **Cook Mode session persistence (`src/lib/cook/session.ts`, §2.4)** —
   device-local `localStorage` under `cook-session:v1:<slug>` with a 12-hour TTL
-  on `updatedAt`. Opening Cook Mode with a fresh session at `currentStepIndex > 0`
-  or with active timers prompts `"Resume at Step M of N?"` (`Resume` / `Start over`).
+  on `lastInteractionAt`. Opening Cook Mode with a fresh session at `stepIndex > 0`
+  or with active timers prompts `"Pick up where you left off?"` (`Resume` / `Start over`).
 - **Wall-clock timer engine (`src/lib/cook/timers.ts`) + Web Audio chime
   (`src/lib/cook/chime.ts`, §2.1)** —
-  - Timers store `endsAtMs` (wall-clock epoch ms), never a tick counter, so
+  - Timers store `endsAt` (wall-clock epoch ms), never a tick counter, so
     iOS/Android background tab freezes or reload recovery never drift.
   - Range spans (`3–4 minutes`) set `durationSec = minSec` (180s) so the cook
     checks early rather than burning food, carry `maxDurationSec = maxSec`
     (240s), and display `"3–4 min range"` while ringing.
   - Synthesized two-tone chime (A5 880 Hz → E5 660 Hz, triangle wave with
-    exponential decay, repeating every 2.5s for up to 30s) via Web Audio API,
+    exponential decay, repeating every 4s for up to 60s) via Web Audio API,
     unlocked on the first user gesture in Cook Mode, with
     `navigator.audioSession.type = 'playback'` where supported and
     `navigator.vibrate([200, 100, 200])` on Android.
@@ -5286,7 +5285,7 @@ module extracted from `workers/api/src/import/steps.ts`.
   - **Hands-free knuckle tap zones (§2.5)** on the step body (left 30% back,
     right 70% next, 350ms debounce, 10px pointer-movement guard so scrolling
     and text selection never advance steps, interactive element exclusion, and
-    a one-time faint chevron watermark on first use via `cook-tap-hint-seen:v1`).
+    a one-time faint chevron watermark on first use via `cook-knuckle-hint-shown`).
   - Wake-lock status pill in the top bar for `denied` (`"Screen may dim — tap
     to retry"`) and `unsupported` (`"Keep-awake unavailable"`).
 
@@ -5480,115 +5479,6 @@ Third phase of `Project Planning/Cooking-App-Expansion/PRD-EXPANSION.md`
   `npx tsc --noEmit -p workers/api/tsconfig.json` verified with zero new errors.
 - `node scripts/fix-fluid-ounces.ts --apply` applied and verified idempotent against both `--local` (`id=4611`) and `--remote` (`id=2337`) D1 (`gazpacho` `48 oz Tomato Juice` → `fl_oz`).
 - Migration `0012_recipe_step_parts.sql` + 41 `part_label` rows applied to `--remote` D1, and Phases E1–E3 deployed live (`npm run deploy`, version `7a26d487-d17e-450a-9ffb-7e611cf1a303`).
-
-### What the next session needs to know
-
-- Next up in `PRD-EXPANSION.md` is **Phase E4 — Grocery Polish** (§3.4, §3.5, §5):
-  `shared/substitutions.ts` (`SUBSTITUTIONS` table, ~25 entries, symmetric lookup
-  gated on `pantry_state.status = 'in_stock'`), `workers/api/src/grocery/substitutes.ts`
-  and `routes/grocery.ts` (`availableSubstitutes` on needed grocery rows),
-  one-tap `"Swap for <X> (in pantry)"` pill in `Grocery.tsx`, and the collapse
-  all / expand all aisle toggle (`sessionStorage` per list).
-
-## Phase E3 — Units and scaler (2026-10-28, Session 14)
-
-Third phase of `Project Planning/Cooking-App-Expansion/PRD-EXPANSION.md`
-(§3.2, §3.3, §5, Appendix C).
-
-### Two audits run against local D1 before shipping — read these first
-
-1. **All 55 mass rows in `recipe_ingredients` audited by hand (§3.2.4):**
-   - `27` rows have `unit = 'lb'` (all solid meats, vegetables, or pasta).
-   - `28` rows have `unit = 'oz'`: **27** are solid ingredients measured by
-     weight (`Block Cream Cheese`, `Broccoli`, `Cabbage`, `Chicken Thigh` ×2,
-     `Cremini Mushrooms`, `Dominican Salami`, `Green Onion`, `Ground Beef` ×2,
-     `Lettuce`, `Parmesan`, `Queso de Freír`, `Rice Vermicelli`,
-     `Shiitake Mushrooms (Fresh)` ×2, `Shirataki Noodles`, `Shishito Peppers`,
-     `Spam`, `beef flank`, `dried ancho chili peppers`, `ground chicken`,
-     `pork belly or bacon`, `shredded low-moisture mozzarella...`, `snow peas`,
-     `thin egg noodles`, `thinly sliced beef`).
-   - **1 row is a liquid measured by fluid volume:** `id = 4611`,
-     `slug = 'gazpacho'`, `48 oz` `Tomato Juice`. Reconciled to `unit = 'fl_oz'`
-     via `scripts/fix-fluid-ounces.ts` (matched by `(slug, ingredientName, amount)`,
-     idempotent, supports `--dry-run`, `--apply`, and `--revert`).
-2. **Step-prose mass mentions audited across all 325 `recipe_steps` rows (§3.2.3):**
-   - Searching step prose for `oz|ounce|lb|pound` turned up equipment fluid
-     capacities (`"40-ounce Food Processor Bowl"`, `"16-ounce Nutri Ninja Cup"`,
-     `"16-ounce Chopper"`), `"48 oz tomato juice"` (fluid), and `"¼ pound (113 g)"`
-     (already annotated in prose).
-   - Per §3.2.3's rule (*"If any doubt remains after the 55-row review, drop it"*),
-     optional step-prose mass annotation was deliberately dropped so equipment
-     capacities and unscaled step text are never mis-annotated.
-
-### Shipped
-
-- **Precision mass conversion (`shared/convert.ts` & `shared/convert.test.ts`, §3.2.2)** —
-  - Exact constants `GRAMS_PER_OZ = 28.349523125` and `GRAMS_PER_LB = 453.59237`.
-  - Pure helpers `isMassUnit`, `toGrams`, `fromGrams`, and
-    `formatMass(grams, 'g' | 'oz')` following all five §3.2.2 rounding rules
-    (grams: `<10 g` to `0.5 g`, `10–100 g` to `1 g`, `100–999 g` to `5 g`,
-    `>=1000 g` as `X.XX kg` trimmed to 2 decimals; US weight: `<16 oz` to `0.25 oz`
-    with Unicode fractions `¼ ½ ¾`, `>=16 oz` as `N lb` or `N lb M oz` to nearest
-    whole oz with `16 oz` rollover).
-  - Strictly enforces D-39: zero volume units (`tsp`, `tbsp`, `cup`, `fl_oz`,
-    `ml`, `l`, `pinch`, `dash`) or count units are accepted by `convert.ts`.
-- **Dynamic servings scaler & culinary fraction formatter (`shared/scale.ts` &
-  `shared/scale.test.ts`, §3.3.2)** —
-  - `formatScaledIngredient(line, scale, massDisplay)` scales `amount * scale`
-    at full floating-point precision before display rounding:
-    - US volume (`tsp` / `tbsp` / `cup`): promotes `< 1/8 tsp` to `"a pinch"`,
-      `>= 3 tsp` (`< 12 tsp`) to `N tbsp + R tsp`, `>= 4 tbsp` (`>= 12 tsp`) to
-      cups (or clean `1/4` / `1/3` / `1/2` / `2/3` / `3/4 cup`, plus `5 tbsp + 1 tsp`
-      compounds when not a clean cup fraction), and decomposes sub-cup remainders
-      on scaled cups (`1 cup + 2 tbsp`).
-    - Metric volume (`ml` / `l`): rounds `<100 ml` to `1 ml`, `100–999 ml` to
-      `5 ml`, `>=1000 ml` to `X.XX l`.
-    - Mass (`g`, `kg`, `oz`, `lb`): converts to grams and formats via `formatMass`
-      in the active display system (`as_written`, `g`, `oz`).
-    - Count / whole items (`unit: null`, `'each'`, `'clove'`, `'can'`, `'stalk'`,
-      `'leaf'`, `'slice'`, `'piece'`, `'head'`, `'bunch'`, `'sprig'`, `'package'`,
-      `'bag'`, `'packet'`): rounds to nearest `0.5` (`>= 0.5`) and prefixes
-      `"about "` whenever relative rounding error exceeds `10%` (e.g. `1 egg` at
-      `0.5×` → `"about ½"`). Pluralizes count units when `scaled > 1` (`cloves`,
-      `leaves`, `bunches`, `cans`) and omits the literal word `'each'`.
-    - `pinch`, `dash`, `splash` and `prepNote` containing `"to taste"` stay
-      unscaled (`isUnscaled: true`); `amount === null` renders `"amount not specified"`
-      (`isMissingAmount: true`).
-- **Shared `MeasurementsDrawer` (`src/components/MeasurementsDrawer.tsx` &
-  `src/components/MeasurementsDrawer.test.tsx`, §2.3.5, §3.2.3, §3.3.3)** —
-  - Quick-scale chips (`½×`, `1×`, `2×`, `3×`) + synchronized `– N servings +`
-    stepper (`scale = targetServings / baseServings`, clamped `1..99`, hidden
-    when `baseServings` is null).
-  - Compact `oz | g` segmented control in the header (persisted in
-    `localStorage['mass-display']`, hidden when a recipe has zero mass lines;
-    tapping the active pill returns to `as_written`).
-  - Tapping any individual mass row cycles its unit inline (`as_written → g → oz`).
-  - Undismissable prose-mismatch note (`"ⓘ Steps still show amounts for N servings.
-    Use these for M."`) whenever `scale !== 1`.
-- **Wired into `CookMode.tsx` & `RecipeDetail.tsx` (D-37)** —
-  - `CookMode.tsx` adds the bottom `"Amounts"` drawer trigger (`"Amounts · 2×"`
-    when scaled) alongside the step nav, persists `scale` and `massDisplay` in
-    `CookSession` (`cook-session:v1:<slug>`), and keeps single-part recipes
-    DOM-identical to E1/E2 when `ingredients` is omitted.
-  - `RecipeDetail.tsx` keeps the on-page ingredient list amount-free (`D-37`,
-    preserving `RecipeDetail.test.tsx`'s `"lists every ingredient by name, without
-    any amount"` invariant) and adds an `"Amounts"` button next to
-    `GroceryItemsBucket` that opens `MeasurementsDrawer`.
-- **Fluid-ounce parser support (`workers/api/src/shared/units.ts` &
-  `workers/api/src/shared/units.test.ts`, §3.2.4)** —
-  - `parseIngredientLine` now recognizes multi-word `fl oz` / `fl. oz.` /
-    `fluid ounce` / `fluid ounces` before single-token unit matching and maps
-    them to `'fl_oz'`, while plain `oz` / `ounce` / `ounces` continues to map to
-    `'oz'`.
-
-### Ship
-
-- 1,400 tests green (up from 1,375), 87 test files (3 new suites + expanded
-  `units.test.ts`, `RecipeDetail.test.tsx`, `CookMode.test.tsx`).
-- `npm run build` (`tsc -b && vite build`) and `npm run lint` (`oxlint`) clean;
-  `npx tsc --noEmit -p workers/api/tsconfig.json` verified with zero new errors.
-- `node scripts/fix-fluid-ounces.ts --apply --local` applied and verified
-  idempotent against local D1 (`gazpacho` `48 oz Tomato Juice` → `fl_oz`).
 
 ### What the next session needs to know
 
@@ -5831,3 +5721,24 @@ Third phase of `Project Planning/Cooking-App-Expansion/PRD-EXPANSION.md`
 - Future roadmap items (PRD §10.1 Post-Expansion):
   - Personal macro target tracking, daily intake logging, and personal nutritional goals.
   - Continued kitchen use and feedback loops.
+
+## Post-Expansion Code Review & Hardening (2026-10-28, Session 19 — deployed `47431b0a`)
+
+### Shipped
+
+- **Permanent Fix for Floating Bottom Navigation Bar (`src/components/TabBar.tsx`, `src/App.tsx`, `src/lib/useHideOnScroll.ts`):**
+  - Removed `transform-gpu will-change-transform` and `style={{ transform: 'translate3d(0, 0, 0)' }}` from `<nav>` in `TabBar.tsx`, which promoted the `position: fixed; bottom: 0` bar to a detached GPU compositor layer on iOS WebKit and caused it to float above the bottom edge during downward scrolling.
+  - Added an `after:` bottom skirt (`after:top-full after:h-24 after:bg-neutral-0`) to `TabBar.tsx` so rubber-band overscroll at the bottom of a page never exposes content underneath the nav bar.
+  - Upgraded the iOS viewport/keyboard listener in `App.tsx` to blur focused text/search inputs on outside `touchmove`, schedule delayed `window.scrollTo(0, window.scrollY)` realignments (`120ms`, `320ms`) after the iOS keyboard dismiss animation completes, and realign on `visualViewport` `resize` when `offsetTop !== 0`.
+  - Updated `useHideOnScroll.ts` so scroll events captured from inner scroll containers (popovers, horizontal carousels) that do not contain `headerRef` are ignored.
+- **Bug Fixes & Race Condition Elimination:**
+  - Changed `GET /api/recipes/:slug` in `workers/api/src/routes/recipes.ts` from `'Cache-Control': 'private, max-age=60'` to `'Cache-Control': 'private, no-cache'` so saving in `EditRecipe`, updating nutrition/unit weights, or changing hero photos immediately reflects on `RecipeDetail`.
+  - Fixed rapid check-off race condition in `Grocery.tsx` (`handleCheckOff`) where overlapping 500ms `load()` timers fired background `GET /api/grocery-list` requests while `POST /api/ops` mutations were still in flight.
+  - Removed duplicate `onClick={() => navigate('/settings')}` on `<Link to="/settings">` in `DesktopNav.tsx` that pushed double history entries.
+  - Included component ingredients (`componentIngredients`) in `GET /api/recipes/:slug` (`recipes.ts`, `recipe-mappers.ts`) and wired `CookMode.tsx` to display the active component's ingredients in `MeasurementsDrawer` when cooking a merged component part.
+  - Replaced blocking `window.prompt` in `AddRecipe.tsx` step section editing and step splitting with inline section label editing and automatic midpoint clause/word fallback splitting, and enlarged step action touch targets.
+  - Added all 22 missing op labels to `OP_LABELS` in `PendingChangesIndicator.tsx`.
+  - Enforced a 4 MB payload limit on `POST /api/import/ocr` in `workers/api/src/routes/import.ts`.
+- **Design System & Code Hygiene:**
+  - Replaced off-palette `emerald-*` and `amber-*` classes in `NutritionGapsSheet.tsx` and `RecipeDetail.tsx` with Blend's `sage-*` and `accent-*` tokens, and increased touch targets in `NutritionGapsSheet.tsx` and `IngredientDetailModal.tsx` to `>= 44px`.
+  - Consolidated duplicate `STORE_OPTIONS`, `parseAmountInput`, and `parseJsonArray` helpers, removed dead `isToday` helper from `src/lib/format.ts`, and pruned 4 stale `.claude/worktrees/` git worktrees.

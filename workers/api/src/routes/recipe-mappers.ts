@@ -15,7 +15,7 @@ import {
 
 export type { NutritionUnitWeightInput, RecipeNutrition }
 
-function parseJsonArray(text: string | null): string[] {
+export function parseJsonArray(text: string | null): string[] {
   if (!text) return []
   try {
     const parsed = JSON.parse(text)
@@ -200,6 +200,10 @@ export interface RecipeComponentStepRow extends RecipeStepRow {
   component_slug: string
 }
 
+export interface RecipeComponentIngredientRow extends RecipeIngredientRow {
+  component_slug: string
+}
+
 export interface RecipeComponentView {
   slug: string
   title: string
@@ -207,14 +211,20 @@ export interface RecipeComponentView {
   heroImageKey: string | null
   inStock: boolean
   /**
-   * Expansion §2.3.5 / §2.4.1: embedding component steps in the parent detail
-   * payload makes multi-part Cook Mode work offline without needing separate
-   * cache entries for unplanned components.
+   * Expansion §2.3.5 / §2.4.1: embedding component steps and ingredients in
+   * the parent detail payload makes multi-part Cook Mode and its Amounts
+   * drawer work offline without needing separate cache entries for unplanned
+   * components.
    */
   steps: RecipeStepView[]
+  ingredients: RecipeIngredientView[]
 }
 
-export function mapRecipeComponent(row: RecipeComponentRow, steps: RecipeStepView[] = []): RecipeComponentView {
+export function mapRecipeComponent(
+  row: RecipeComponentRow,
+  steps: RecipeStepView[] = [],
+  ingredients: RecipeIngredientView[] = [],
+): RecipeComponentView {
   return {
     slug: row.slug,
     title: row.title,
@@ -222,6 +232,7 @@ export function mapRecipeComponent(row: RecipeComponentRow, steps: RecipeStepVie
     heroImageKey: row.hero_image_key,
     inStock: row.in_stock === 1,
     steps,
+    ingredients,
   }
 }
 
@@ -250,6 +261,7 @@ export function mapRecipeDetail(
   componentRows: RecipeComponentRow[],
   componentStepRows: RecipeComponentStepRow[] = [],
   unitWeightRows: NutritionUnitWeightInput[] = [],
+  componentIngredientRows: RecipeComponentIngredientRow[] = [],
 ): RecipeDetail {
   const stepsByComponentSlug = new Map<string, RecipeStepView[]>()
   for (const csRow of componentStepRows) {
@@ -258,7 +270,16 @@ export function mapRecipeDetail(
     stepsByComponentSlug.set(csRow.component_slug, list)
   }
 
-  const components = componentRows.map((c) => mapRecipeComponent(c, stepsByComponentSlug.get(c.slug) ?? []))
+  const ingredientsByComponentSlug = new Map<string, RecipeIngredientView[]>()
+  for (const ciRow of componentIngredientRows) {
+    const list = ingredientsByComponentSlug.get(ciRow.component_slug) ?? []
+    list.push(mapRecipeIngredient(ciRow))
+    ingredientsByComponentSlug.set(ciRow.component_slug, list)
+  }
+
+  const components = componentRows.map((c) =>
+    mapRecipeComponent(c, stepsByComponentSlug.get(c.slug) ?? [], ingredientsByComponentSlug.get(c.slug) ?? []),
+  )
 
   const nutrition =
     ingredientRows.length > 0

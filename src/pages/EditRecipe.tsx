@@ -61,7 +61,10 @@ import {
   type RedundantBlankFinding,
   type RepeatedUseFinding,
 } from '../lib/duplicateIngredients'
+import { parseAmountInput } from '../lib/format'
 import { navigate } from '../router'
+
+export { parseAmountInput }
 
 // Mirrors workers/api/src/import/allergens.ts's ALLERGENS exactly — the
 // client has no endpoint that returns this list, and it changes rarely
@@ -100,65 +103,6 @@ const inputClass =
   'w-full rounded-lg border border-neutral-300 px-3 py-2 text-base text-neutral-800 placeholder:text-neutral-600 focus:border-accent-500 focus:outline-none'
 const smallInputClass =
   'w-full rounded-md border border-neutral-300 px-2 py-2 text-sm text-neutral-800 placeholder:text-neutral-600 focus:border-accent-500 focus:outline-none'
-
-// Notion's data is full of fractions ("1/2 cup", "1 1/2 tsp", "½ tsp") that
-// `Number(t)` silently turns into `null` — the amount would just vanish on
-// save. Handles: plain decimals, "a/b", "a b/c" mixed numbers, the common
-// Unicode vulgar fractions, and a mixed unicode form like "1½". Anything
-// else still returns null — never throws, never guesses.
-const VULGAR_FRACTIONS: Record<string, number> = {
-  '½': 1 / 2,
-  '⅓': 1 / 3,
-  '⅔': 2 / 3,
-  '¼': 1 / 4,
-  '¾': 3 / 4,
-  '⅕': 1 / 5,
-  '⅖': 2 / 5,
-  '⅗': 3 / 5,
-  '⅘': 4 / 5,
-  '⅙': 1 / 6,
-  '⅚': 5 / 6,
-  '⅛': 1 / 8,
-  '⅜': 3 / 8,
-  '⅝': 5 / 8,
-  '⅞': 7 / 8,
-}
-const VULGAR_CHARS = Object.keys(VULGAR_FRACTIONS).join('')
-
-export function parseAmountInput(v: string): number | null {
-  const t = v.trim()
-  if (t === '') return null
-
-  // Unicode vulgar fraction, optionally preceded by a whole number:
-  // "½", "1½", "1 ½".
-  const vulgar = t.match(new RegExp(`^(\\d+(?:\\.\\d+)?)?\\s*([${VULGAR_CHARS}])$`))
-  if (vulgar) {
-    const whole = vulgar[1] === undefined ? 0 : Number(vulgar[1])
-    const frac = VULGAR_FRACTIONS[vulgar[2]]
-    if (Number.isFinite(whole)) return whole + frac
-  }
-
-  // Mixed number: "1 1/2".
-  const mixed = t.match(/^(\d+)\s+(\d+)\/(\d+)$/)
-  if (mixed) {
-    const whole = Number(mixed[1])
-    const num = Number(mixed[2])
-    const den = Number(mixed[3])
-    if (den !== 0) return whole + num / den
-  }
-
-  // Simple fraction: "1/2".
-  const simple = t.match(/^(\d+)\/(\d+)$/)
-  if (simple) {
-    const num = Number(simple[1])
-    const den = Number(simple[2])
-    if (den !== 0) return num / den
-  }
-
-  // Plain decimal.
-  const n = Number(t)
-  return Number.isFinite(n) ? n : null
-}
 
 // `lg:` ingredient grid — shared by the column-header row and every desktop
 // row so they can never drift out of alignment with each other.
@@ -1174,12 +1118,12 @@ export function EditRecipe({ slug, onUnauthorized }: { slug: string; onUnauthori
       </section>
 
       {/* Sticky so Save is always reachable on a long form. The bottom
-          offset clears the mobile tab bar (`fixed`, ~72px plus its own
+          offset clears the mobile tab bar (`fixed`, ~69px plus its own
           safe-area padding — see TabBar.tsx) below `lg:`; the tab bar is
           gone above `lg:` (replaced by DesktopNav's left rail), so the bar
           sticks flush to the viewport bottom there instead. */}
       <div
-        className="sticky bottom-[calc(env(safe-area-inset-bottom)+72px)] z-10 -mx-4 flex items-center gap-3 border-t border-neutral-200 bg-neutral-50 px-4 py-3 sm:-mx-6 sm:px-6 lg:bottom-0"
+        className="sticky bottom-[calc(env(safe-area-inset-bottom)+69px)] z-10 -mx-4 flex items-center gap-3 border-t border-neutral-200 bg-neutral-50 px-4 py-3 sm:-mx-6 sm:px-6 lg:bottom-0"
       >
         <button
           type="button"

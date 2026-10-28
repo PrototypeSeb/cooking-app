@@ -169,7 +169,6 @@ export function CookMode({
 }) {
   const sessionSlug = slug ?? defaultSlugFromTitle(title)
   const wakeLock = useWakeLock(true)
-  const hasIngredients = Boolean(ingredients && ingredients.length > 0)
 
   const parts = useMemo(() => buildCookParts({ title, steps, components }), [title, steps, components])
   const stockedComponentTitles = useMemo(() => getStockedComponentTitles(components), [components])
@@ -214,6 +213,15 @@ export function CookMode({
     () => parts.find((p) => p.id === activePartId) ?? parts[0],
     [parts, activePartId],
   )
+  const activeDrawerIngredients = useMemo(() => {
+    if (activePart?.source === 'component' && activePart.id.startsWith('c:')) {
+      const compSlug = activePart.id.slice(2)
+      const compIngs = components?.find((c) => c.slug === compSlug)?.ingredients
+      if (compIngs && compIngs.length > 0) return compIngs
+    }
+    return ingredients
+  }, [activePart, components, ingredients])
+  const hasIngredients = Boolean(activeDrawerIngredients && activeDrawerIngredients.length > 0)
   const activePartSteps = activePart?.steps ?? []
   const rawActiveCursor = cursors[activePart?.id ?? SINGLE_PART_ID] ?? {
     stepIndex: 0,
@@ -1157,15 +1165,15 @@ export function CookMode({
         </button>
       </footer>
 
-      {hasIngredients && amountsOpen && ingredients && (
+      {hasIngredients && amountsOpen && activeDrawerIngredients && (
         <MeasurementsDrawer
-          ingredients={ingredients}
+          ingredients={activeDrawerIngredients}
           baseServings={servings}
           scale={scale}
           onScaleChange={setScale}
           massDisplay={massDisplay}
           onMassDisplayChange={setMassDisplay}
-          nutrition={nutrition}
+          nutrition={activePart?.source === 'component' ? null : nutrition}
           onClose={() => setAmountsOpen(false)}
         />
       )}

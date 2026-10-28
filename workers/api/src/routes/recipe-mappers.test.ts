@@ -202,6 +202,7 @@ describe('mapRecipeDetail', () => {
     expect(result.components).toHaveLength(1)
     expect(result.components[0].steps).toHaveLength(1)
     expect(result.components[0].steps[0].text).toBe('Simmer the ragù for 45 minutes.')
+    expect(result.components[0].ingredients).toEqual([])
   })
 
   it('computes nutrition payload and reflects unit weights and excluded components', () => {

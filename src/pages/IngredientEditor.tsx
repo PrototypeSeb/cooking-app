@@ -57,7 +57,7 @@ import {
   type IngredientNutrition,
   type IngredientUpdatePayload,
 } from '../lib/api'
-import { STORE_OPTIONS } from '../components/IngredientDetailModal'
+import { STORES as STORE_OPTIONS } from '../lib/stores'
 import { navigate } from '../router'
 
 // The server's exact two values — see the module docblock above for the

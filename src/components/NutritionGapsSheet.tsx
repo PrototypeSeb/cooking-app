@@ -87,7 +87,7 @@ export function NutritionGapsSheet({
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-neutral-500 hover:bg-neutral-100"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-neutral-500 hover:bg-neutral-100"
           >
             <IconClose />
           </button>
@@ -97,30 +97,30 @@ export function NutritionGapsSheet({
         <div className="mt-3 flex-1 overflow-y-auto pr-1 text-sm">
           {/* Status badge & explanation */}
           {coverage.status === 'complete' && (
-            <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3.5 text-emerald-950">
+            <div className="rounded-xl border border-sage-100 bg-sage-50 p-3.5 text-sage-800">
               <div className="flex items-center gap-2">
-                <span className="inline-flex rounded-full bg-emerald-600 px-2 py-0.5 text-xs font-semibold text-white">
+                <span className="inline-flex rounded-full bg-sage-700 px-2 py-0.5 text-xs font-semibold text-white">
                   100% complete
                 </span>
                 <span className="text-xs font-medium">All ingredients accounted for</span>
               </div>
-              <p className="mt-1.5 text-xs text-emerald-800">
+              <p className="mt-1.5 text-xs text-sage-800">
                 All {coverage.eligible} non-optional ingredients have verified amounts, unit weights, and USDA FoodData Central nutrition data.
               </p>
             </div>
           )}
 
           {coverage.status === 'partial' && (
-            <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-3.5 text-amber-950">
+            <div className="rounded-xl border border-accent-200 bg-accent-50 p-3.5 text-accent-900">
               <div className="flex items-center gap-2">
-                <span className="inline-flex rounded-full bg-amber-600 px-2 py-0.5 text-xs font-semibold text-white">
+                <span className="inline-flex rounded-full bg-accent-700 px-2 py-0.5 text-xs font-semibold text-white">
                   Partial data
                 </span>
                 <span className="text-xs font-medium">
                   {coverage.counted} of {coverage.eligible} ingredients counted
                 </span>
               </div>
-              <p className="mt-1.5 text-xs text-amber-800">
+              <p className="mt-1.5 text-xs text-accent-800">
                 Total and per-serving macros are approximate (indicated by ≈) because some ingredients are missing amounts, nutrition data, or unit weights.
               </p>
             </div>

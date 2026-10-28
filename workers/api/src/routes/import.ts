@@ -48,22 +48,13 @@ import {
 import { matchIngredientLines, type MasterIngredient, type MatchedLine } from '../import/match'
 import { needsTimelineEnrichment, parseSteps, type ParsedStep } from '../import/steps'
 import { containsPeanuts, detectAllergens } from '../import/allergens'
+import { parseJsonArray } from './recipe-mappers'
 
 interface MasterRow {
   id: number
   name: string
   aliases: string | null
   contains_allergens: string | null
-}
-
-function parseJsonArray(text: string | null): string[] {
-  if (!text) return []
-  try {
-    const parsed = JSON.parse(text)
-    return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : []
-  } catch {
-    return []
-  }
 }
 
 async function loadMaster(db: D1Database): Promise<{ master: MasterIngredient[]; allergensById: Map<number, string[]> }> {
@@ -394,9 +385,25 @@ export async function previewOcr(db: D1Database, ai: Ai | undefined, body: Recor
     imageBase64 = imageBase64.slice(imageBase64.indexOf(',') + 1)
   }
 
+  // Reject oversized payloads (>4 MB decoded, ~5.4 MB base64) before allocating
+  // an array of numbers for Workers AI vision input.
+  const MAX_OCR_BYTES = 4 * 1024 * 1024
+  if (imageBase64.length > Math.ceil((MAX_OCR_BYTES * 4) / 3) + 64) {
+    return Response.json(
+      { error: 'Image is too large for OCR (max 4 MB). Try a compressed photo.', reason: 'invalid_image' },
+      { status: 413 },
+    )
+  }
+
   let bytes: Uint8Array
   try {
     const binary = atob(imageBase64)
+    if (binary.length > MAX_OCR_BYTES) {
+      return Response.json(
+        { error: 'Image is too large for OCR (max 4 MB). Try a compressed photo.', reason: 'invalid_image' },
+        { status: 413 },
+      )
+    }
     bytes = new Uint8Array(binary.length)
     for (let i = 0; i < binary.length; i++) {
       bytes[i] = binary.charCodeAt(i)
@@ -413,7 +420,7 @@ export async function previewOcr(db: D1Database, ai: Ai | undefined, body: Recor
   try {
     aiResult = (await ai.run('@cf/meta/llama-3.2-11b-vision-instruct', {
       prompt: OCR_RECIPE_PROMPT,
-      image: [...bytes],
+      image: Array.from(bytes),
       max_tokens: 2048,
     })) as { response?: string }
   } catch (err) {

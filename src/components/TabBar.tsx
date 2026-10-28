@@ -50,16 +50,19 @@ export function TabBar({
 
   return (
     <nav
-      className="fixed inset-x-0 bottom-0 z-20 border-t border-neutral-300 bg-neutral-0 transform-gpu will-change-transform lg:hidden"
+      className="fixed inset-x-0 bottom-0 z-20 border-t border-neutral-300 bg-neutral-0 after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-24 after:bg-neutral-0 after:content-[''] lg:hidden"
       // `position: fixed` is measured from the raw viewport, so body's
       // safe-area padding (index.css) never reaches this — it needs its own,
       // for the home-indicator strip every Face ID iPhone reserves along
-      // the bottom edge. `translate3d(0, 0, 0)` forces a dedicated GPU
-      // compositing layer on WebKit / iOS Safari so the bar never stays
-      // stranded mid-screen after virtual keyboard dismissal.
+      // the bottom edge. Do NOT add `will-change: transform` or
+      // `translate3d(0, 0, 0)` here: on iOS WebKit, promoting a bottom-0
+      // fixed bar to its own compositor layer detaches it from dynamic
+      // viewport updates during downward scrolling, leaving the bar floating
+      // above the bottom edge over page content. The `after:` skirt covers
+      // rubber-band overscroll below the bottom edge so page content never
+      // peeks underneath.
       style={{
         paddingBottom: 'calc(env(safe-area-inset-bottom) + 8px)',
-        transform: 'translate3d(0, 0, 0)',
       }}
       aria-label="Primary"
     >

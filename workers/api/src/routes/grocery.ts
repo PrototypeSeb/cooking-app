@@ -27,6 +27,7 @@ import {
 } from '../grocery/generate'
 import { isSpecialtyStore } from '../grocery/routing'
 import { getOrCreateActiveList, getOrCreateCurrentPlan } from '../grocery/plan-lookup'
+import { parseJsonArray } from './recipe-mappers'
 
 interface ListStatusRow {
   id: number
@@ -36,16 +37,6 @@ interface ListStatusRow {
 async function getActiveListStatus(db: D1Database, listId: number): Promise<ListStatusRow> {
   const row = await db.prepare(`SELECT id, completed_at FROM grocery_lists WHERE id = ?;`).bind(listId).first<ListStatusRow>()
   return row!
-}
-
-function parseJsonArray(text: string | null): string[] {
-  if (!text) return []
-  try {
-    const parsed = JSON.parse(text)
-    return Array.isArray(parsed) ? parsed : []
-  } catch {
-    return []
-  }
 }
 
 export async function buildGenerateInput(db: D1Database, planId: number): Promise<GenerateInput> {

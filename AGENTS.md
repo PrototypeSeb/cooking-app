@@ -6,7 +6,15 @@ building a feature. Do not re-derive decisions already logged there (§13).
 The Cooking App Expansion has been fully promoted into `docs/PRD.md` as the
 single source of truth.
 
-## Current state (2026-10-28, Session 18 — Phase E7 Frictionless Ingestion, deployed `1fc9bd06`)
+## Current state (2026-10-28, Session 19 — Post-Expansion Review & Hardening, deployed `47431b0a`)
+
+Read the newest `docs/PROGRESS.md` entry ("Post-Expansion Code Review & Hardening").
+Session 19 shipped:
+- **Permanent Fix for Floating Bottom Navigation Bar (`src/components/TabBar.tsx`, `src/App.tsx`, `src/lib/useHideOnScroll.ts`):** Removed GPU transform layer (`transform-gpu will-change-transform`) and `style={{ transform: 'translate3d(0, 0, 0)' }}` from `<nav>` in `TabBar.tsx` that promoted the bottom bar to a detached GPU compositor layer on iOS WebKit and caused it to float above the bottom edge during scroll. Added an `after:` bottom skirt (`after:top-full after:h-24 after:bg-neutral-0`) to cover rubber-band overscroll, and added delayed scroll realignments on keyboard blur/viewport resize in `App.tsx`.
+- **Bug Fixes & Race Condition Elimination:** Changed `GET /api/recipes/:slug` to `Cache-Control: private, no-cache` so recipe and nutrition updates reflect immediately; fixed rapid check-off re-fetch race condition in `Grocery.tsx`; removed duplicate `onClick` in `DesktopNav.tsx` causing double history navigation; included component ingredients for merged component parts in `CookMode.tsx`; replaced blocking `window.prompt` in `AddRecipe.tsx` step section editing and step splitting with inline controls; added missing op labels in `PendingChangesIndicator.tsx`; added 4 MB limit on OCR import in `workers/api/src/routes/import.ts`.
+- **Design System & Code Hygiene:** Replaced off-palette colors in `NutritionGapsSheet.tsx` and `RecipeDetail.tsx` with Blend design tokens; enlarged touch targets to `>= 44px`; consolidated duplicate helpers across pages.
+
+## Earlier state (2026-10-28, Session 18 — Phase E7 Frictionless Ingestion, deployed `1fc9bd06`)
 
 Read the newest `docs/PROGRESS.md` entry ("Phase E7 — Frictionless Ingestion").
 Phase E7 of `docs/PRD.md §10.1` shipped:

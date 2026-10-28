@@ -57,6 +57,18 @@ describe('TabBar — four tabs and a create button', () => {
     render(<TabBar current="home" groceryCount={0} onPlus={vi.fn()} />)
     expect(screen.queryByText('0')).not.toBeInTheDocument()
   })
+
+  it('pins to bottom-0 without compositor transform promotion that detaches on iOS scroll', () => {
+    render(<TabBar current="home" onPlus={vi.fn()} />)
+    const nav = screen.getByRole('navigation', { name: 'Primary' })
+
+    expect(nav.className).toContain('fixed')
+    expect(nav.className).toContain('bottom-0')
+    expect(nav.className).toContain('after:top-full')
+    expect(nav.className).not.toContain('will-change-transform')
+    expect(nav.className).not.toContain('transform-gpu')
+    expect(nav.style.transform).toBe('')
+  })
 })
 
 describe('PlusMenu', () => {

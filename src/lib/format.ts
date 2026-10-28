@@ -71,14 +71,62 @@ export function shortDateLabel(date: string | null): string {
   return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
 }
 
-/** True when `assignedDate` is today's calendar date. */
-export function isToday(assignedDate: string | null, now: Date = new Date()): boolean {
-  if (assignedDate === null) return false
-  const todayStr = toDateString(now)
-  return assignedDate === todayStr
+// Notion's data is full of fractions ("1/2 cup", "1 1/2 tsp", "½ tsp") that
+// `Number(t)` silently turns into `null` — the amount would just vanish on
+// save. Handles: plain decimals, "a/b", "a b/c" mixed numbers, the common
+// Unicode vulgar fractions, and a mixed unicode form like "1½". Anything
+// else still returns null — never throws, never guesses.
+const VULGAR_FRACTIONS: Record<string, number> = {
+  '½': 1 / 2,
+  '⅓': 1 / 3,
+  '⅔': 2 / 3,
+  '¼': 1 / 4,
+  '¾': 3 / 4,
+  '⅕': 1 / 5,
+  '⅖': 2 / 5,
+  '⅗': 3 / 5,
+  '⅘': 4 / 5,
+  '⅙': 1 / 6,
+  '⅚': 5 / 6,
+  '⅛': 1 / 8,
+  '⅜': 3 / 8,
+  '⅝': 5 / 8,
+  '⅞': 7 / 8,
 }
+const VULGAR_CHARS = Object.keys(VULGAR_FRACTIONS).join('')
 
-function toDateString(d: Date): string {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+export function parseAmountInput(v: string): number | null {
+  const t = v.trim()
+  if (t === '') return null
+
+  // Unicode vulgar fraction, optionally preceded by a whole number:
+  // "½", "1½", "1 ½".
+  const vulgar = t.match(new RegExp(`^(\\d+(?:\\.\\d+)?)?\\s*([${VULGAR_CHARS}])$`))
+  if (vulgar) {
+    const whole = vulgar[1] === undefined ? 0 : Number(vulgar[1])
+    const frac = VULGAR_FRACTIONS[vulgar[2]]
+    if (Number.isFinite(whole)) return whole + frac
+  }
+
+  // Mixed number: "1 1/2".
+  const mixed = t.match(/^(\d+)\s+(\d+)\/(\d+)$/)
+  if (mixed) {
+    const whole = Number(mixed[1])
+    const num = Number(mixed[2])
+    const den = Number(mixed[3])
+    if (den !== 0) return whole + num / den
+  }
+
+  // Simple fraction: "1/2".
+  const simple = t.match(/^(\d+)\/(\d+)$/)
+  if (simple) {
+    const num = Number(simple[1])
+    const den = Number(simple[2])
+    if (den !== 0) return num / den
+  }
+
+  // Plain decimal.
+  const n = Number(t)
+  return Number.isFinite(n) ? n : null
 }
 

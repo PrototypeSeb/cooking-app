@@ -697,7 +697,7 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
         return
       }
 
-      void submitOp('grocery.set_status', { itemId: item.id, status: 'bought' })
+      const opPromise = submitOp('grocery.set_status', { itemId: item.id, status: 'bought' })
 
       // Phase 1: Strike through (120ms)
       setAnimatingIds((prev) => new Map(prev).set(item.id, 'striking'))
@@ -731,7 +731,21 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
           next.delete(item.id)
           return next
         })
-        load()
+        setList((prev) => {
+          if (!prev) return prev
+          const markBought = (row: GroceryItem) =>
+            row.id === item.id ? { ...row, status: 'bought' as const } : row
+          return {
+            ...prev,
+            items: prev.items.map(markBought),
+            staples: prev.staples.map(markBought),
+          }
+        })
+        if (checkOffTimersRef.current.size === 0) {
+          void opPromise.then((ok) => {
+            if (ok && checkOffTimersRef.current.size === 0) load()
+          })
+        }
       }, 500)
       checkOffTimersRef.current.add(t3)
     },

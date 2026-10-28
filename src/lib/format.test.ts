@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatAmount, isToday } from './format'
+import { formatAmount, parseAmountInput } from './format'
 
 describe('formatAmount', () => {
   it('renders common cooking fractions as glyphs', () => {
@@ -41,17 +41,14 @@ describe('formatAmount', () => {
   })
 })
 
-describe('isToday', () => {
-  it('is true when the assigned date matches the given now', () => {
-    expect(isToday('2026-08-06', new Date(2026, 7, 6, 9, 0))).toBe(true)
-  })
-
-  it('is false for a different date', () => {
-    expect(isToday('2026-08-05', new Date(2026, 7, 6, 9, 0))).toBe(false)
-  })
-
-  it('is false for an unassigned meal', () => {
-    expect(isToday(null, new Date(2026, 7, 6))).toBe(false)
+describe('parseAmountInput', () => {
+  it('parses decimals, simple fractions, mixed numbers, and unicode vulgar fractions', () => {
+    expect(parseAmountInput('2.5')).toBe(2.5)
+    expect(parseAmountInput('1/2')).toBe(0.5)
+    expect(parseAmountInput('1 1/2')).toBe(1.5)
+    expect(parseAmountInput('½')).toBe(0.5)
+    expect(parseAmountInput('1½')).toBe(1.5)
+    expect(parseAmountInput('')).toBeNull()
   })
 })
 

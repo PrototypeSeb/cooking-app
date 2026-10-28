@@ -14,6 +14,7 @@
  */
 import { getOrCreateCurrentPlan } from '../grocery/plan-lookup'
 import { soloLunchOnlyWarnings, type DietaryRule, type RuleIngredient } from '../grocery/rules'
+import { parseJsonArray } from './recipe-mappers'
 
 interface EntryRow {
   id: number
@@ -50,16 +51,6 @@ interface FreezerRow {
   title: string
   expires_at: string | null
   hero_image_key: string | null
-}
-
-function parseJsonArray(text: string | null): string[] {
-  if (!text) return []
-  try {
-    const parsed = JSON.parse(text)
-    return Array.isArray(parsed) ? parsed : []
-  } catch {
-    return []
-  }
 }
 
 export async function getPlan(db: D1Database): Promise<Response> {

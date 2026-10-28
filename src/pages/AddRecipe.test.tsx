@@ -307,7 +307,7 @@ describe('AddRecipe — multi-part steps and editing', () => {
     expect(screen.getByText(/Whisk eggs with pecorino/)).toBeInTheDocument()
   })
 
-  it('allows editing step section label', async () => {
+  it('allows editing step section label inline', async () => {
     vi.spyOn(api, 'importFromUrl').mockResolvedValue(
       preview({
         steps: [
@@ -315,12 +315,15 @@ describe('AddRecipe — multi-part steps and editing', () => {
         ],
       }),
     )
-    vi.spyOn(window, 'prompt').mockReturnValue('Pasta Base')
     render(<AddRecipe onUnauthorized={noop} />)
     await importUrl()
 
     await screen.findByDisplayValue('Garlic Noodles')
     fireEvent.click(screen.getByRole('button', { name: 'Edit section for step 1' }))
+
+    const input = screen.getByRole('textbox', { name: 'Section label for step 1' })
+    fireEvent.change(input, { target: { value: 'Pasta Base' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
 
     expect((await screen.findAllByText('Pasta Base')).length).toBeGreaterThanOrEqual(1)
   })

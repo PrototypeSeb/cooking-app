@@ -1,17 +1,36 @@
 import { fireEvent, render, screen } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { DesktopNav } from './DesktopNav'
 import * as router from '../router'
 
 vi.mock('../router', async () => {
   const actual = await vi.importActual<typeof import('../router')>('../router')
+  const navigate = vi.fn()
   return {
     ...actual,
-    navigate: vi.fn(),
+    navigate,
+    Link: ({ to, children, className, onClick, ...rest }: any) => (
+      <a
+        {...rest}
+        href={to}
+        className={className}
+        onClick={(e) => {
+          e.preventDefault()
+          onClick?.()
+          navigate(to)
+        }}
+      >
+        {children}
+      </a>
+    ),
   }
 })
 
 describe('DesktopNav — the >=lg rail', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
   it('renders the four tabs plus Settings', () => {
     render(<DesktopNav current="home" onPlus={vi.fn()} />)
 

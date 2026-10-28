@@ -457,6 +457,9 @@ function ConfirmStep({
   onSave: () => void
   onBack: () => void
 }) {
+  const [editingPartIdx, setEditingPartIdx] = useState<number | null>(null)
+  const [partDraft, setPartDraft] = useState('')
+
   function setDecision(index: number, decision: Decision) {
     setDecisions(decisions.map((d, i) => (i === index ? decision : d)))
   }
@@ -471,6 +474,7 @@ function ConfirmStep({
         return { ...s, partLabel: trimmed || null }
       }),
     )
+    setEditingPartIdx(null)
   }
 
   function splitStep(idx: number) {
@@ -506,14 +510,34 @@ function ConfirmStep({
         return
       }
     }
-    const entered = window.prompt?.('Split into next step text:', '')
-    if (entered && entered.trim()) {
-      const newSteps = [
-        ...steps.slice(0, idx + 1),
-        { ...s, stepNumber: s.stepNumber + 1, text: entered.trim() },
-        ...steps.slice(idx + 1).map((st) => ({ ...st, stepNumber: st.stepNumber + 1 })),
-      ]
-      setSteps(newSteps)
+    // Fallback for single-sentence steps: split at the clause or word boundary
+    // closest to the midpoint so we never block on window.prompt in standalone PWA.
+    const wordMatches = Array.from(s.text.matchAll(/(?:[,;—]\s+|\s+)/g))
+    if (wordMatches.length > 0) {
+      const mid = Math.floor(s.text.length / 2)
+      let bestMatch = wordMatches[0]
+      let bestDist = Infinity
+      for (const m of wordMatches) {
+        if (m.index === undefined) continue
+        const dist = Math.abs(m.index - mid)
+        if (dist < bestDist) {
+          bestDist = dist
+          bestMatch = m
+        }
+      }
+      if (bestMatch.index !== undefined) {
+        const firstText = s.text.slice(0, bestMatch.index).trim()
+        const secondText = s.text.slice(bestMatch.index + bestMatch[0].length).trim()
+        if (firstText && secondText) {
+          const newSteps = [
+            ...steps.slice(0, idx),
+            { ...s, text: firstText },
+            { ...s, stepNumber: s.stepNumber + 1, text: secondText },
+            ...steps.slice(idx + 1).map((st) => ({ ...st, stepNumber: st.stepNumber + 1 })),
+          ]
+          setSteps(newSteps)
+        }
+      }
     }
   }
 
@@ -594,12 +618,10 @@ function ConfirmStep({
                         type="button"
                         aria-label={`Edit section for step ${s.stepNumber}`}
                         onClick={() => {
-                          const val = window.prompt?.('Section label for this step (or blank for none):', s.partLabel ?? '')
-                          if (val !== undefined && val !== null) {
-                            updateStepPart(idx, val)
-                          }
+                          setEditingPartIdx(idx)
+                          setPartDraft(s.partLabel ?? '')
                         }}
-                        className="rounded border border-neutral-300 px-1.5 py-0.5 text-[11px] text-neutral-600 hover:border-accent-500"
+                        className="min-h-9 rounded-md border border-neutral-300 px-2.5 py-1 text-xs font-medium text-neutral-600 hover:border-accent-500"
                       >
                         {s.partLabel ? s.partLabel : '+ Part'}
                       </button>
@@ -607,12 +629,47 @@ function ConfirmStep({
                         type="button"
                         aria-label={`Split step ${s.stepNumber}`}
                         onClick={() => splitStep(idx)}
-                        className="rounded border border-neutral-300 px-1.5 py-0.5 text-[11px] text-neutral-600 hover:border-accent-500"
+                        className="min-h-9 rounded-md border border-neutral-300 px-2.5 py-1 text-xs font-medium text-neutral-600 hover:border-accent-500"
                       >
                         Split
                       </button>
                     </div>
                   </div>
+                  {editingPartIdx === idx && (
+                    <div className="mt-1 flex items-center gap-2">
+                      <input
+                        type="text"
+                        aria-label={`Section label for step ${s.stepNumber}`}
+                        value={partDraft}
+                        onChange={(e) => setPartDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault()
+                            updateStepPart(idx, partDraft)
+                          } else if (e.key === 'Escape') {
+                            setEditingPartIdx(null)
+                          }
+                        }}
+                        placeholder="Section label (e.g. Sauce)"
+                        className="min-w-0 flex-1 rounded-md border border-neutral-300 px-2.5 py-1.5 text-sm text-neutral-800 focus:border-accent-500 focus:outline-none"
+                        autoFocus
+                      />
+                      <button
+                        type="button"
+                        onClick={() => updateStepPart(idx, partDraft)}
+                        className="min-h-9 rounded-md bg-accent-700 px-3 py-1 text-xs font-medium text-white hover:bg-accent-800"
+                      >
+                        Apply
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingPartIdx(null)}
+                        className="min-h-9 rounded-md px-2 py-1 text-xs text-neutral-600 hover:underline"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  )}
                 </li>
               )
             })}

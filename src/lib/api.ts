@@ -70,6 +70,7 @@ export interface RecipeStepView {
 
 export interface RecipeComponentView {
   steps?: RecipeStepView[]
+  ingredients?: RecipeIngredientView[]
   slug: string
   title: string
   isRequired: boolean

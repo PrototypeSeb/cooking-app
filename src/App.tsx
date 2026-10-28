@@ -177,13 +177,22 @@ function AppShell({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [sheetMode, setSheetMode] = useState<QuickAddMode | null>(null)
   const { message, flash } = useToast()
 
-  // iOS WebKit keyboard dismissal: when an input blurs, realign the visual
-  // viewport with the layout viewport so fixed chrome (TabBar) doesn't stay
-  // floating mid-screen over content.
+  // iOS WebKit viewport & keyboard discipline:
+  // 1. When an input/textarea/select blurs, realign the visual viewport with
+  //    the layout viewport both immediately and after the ~250ms iOS keyboard
+  //    dismiss animation completes so fixed chrome (TabBar) never stays
+  //    stranded mid-screen over content.
+  // 2. When scrolling the page via touch while a search/text input is focused,
+  //    blur the input so iOS doesn't keep the layout viewport in keyboard-open
+  //    mode while the user scrolls downwards through content.
   useEffect(() => {
-    const handleFocusOut = (e: FocusEvent) => {
+    const isFormField = (el: EventTarget | Element | null): el is HTMLElement =>
+      el instanceof HTMLInputElement ||
+      el instanceof HTMLTextAreaElement ||
+      el instanceof HTMLSelectElement
+
+    const realignViewport = () => {
       if (
-        (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) &&
         typeof window !== 'undefined' &&
         typeof window.scrollTo === 'function' &&
         !navigator.userAgent.includes('jsdom')
@@ -193,8 +202,53 @@ function AppShell({ onUnauthorized }: { onUnauthorized: () => void }) {
         } catch {}
       }
     }
+
+    const timers = new Set<ReturnType<typeof setTimeout>>()
+    const scheduleRealign = (delayMs: number) => {
+      const id = setTimeout(() => {
+        timers.delete(id)
+        if (!isFormField(document.activeElement)) {
+          realignViewport()
+        }
+      }, delayMs)
+      timers.add(id)
+    }
+
+    const handleFocusOut = (e: FocusEvent) => {
+      if (isFormField(e.target)) {
+        realignViewport()
+        scheduleRealign(120)
+        scheduleRealign(320)
+      }
+    }
+
+    const handleTouchMove = (e: TouchEvent) => {
+      const active = document.activeElement
+      if (
+        (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) &&
+        e.target instanceof Node &&
+        !active.contains(e.target)
+      ) {
+        active.blur()
+      }
+    }
+
+    const vv = typeof window !== 'undefined' ? window.visualViewport : null
+    const handleViewportResize = () => {
+      if (vv && vv.offsetTop !== 0 && !isFormField(document.activeElement)) {
+        realignViewport()
+      }
+    }
+
     window.addEventListener('focusout', handleFocusOut)
-    return () => window.removeEventListener('focusout', handleFocusOut)
+    window.addEventListener('touchmove', handleTouchMove, { passive: true })
+    vv?.addEventListener('resize', handleViewportResize)
+    return () => {
+      window.removeEventListener('focusout', handleFocusOut)
+      window.removeEventListener('touchmove', handleTouchMove)
+      vv?.removeEventListener('resize', handleViewportResize)
+      for (const id of timers) clearTimeout(id)
+    }
   }, [])
   // Keyed so switching screens always mounts a fresh boundary — a crash on
   // one screen shouldn't follow you to the next, and shouldn't take the

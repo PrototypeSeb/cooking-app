@@ -134,4 +134,24 @@ describe('useHideOnScroll', () => {
     scrollTo(302) // +2px, under the floor: no state change
     expect(result.current.hidden).toBe(true)
   })
+
+  it('ignores scroll events from inner scroll containers that do not wrap the header', () => {
+    const header = document.createElement('div')
+    const innerPopover = document.createElement('div')
+    document.body.appendChild(header)
+    document.body.appendChild(innerPopover)
+
+    const headerRef = { current: header }
+    const { result } = renderHook(() => useHideOnScroll(headerRef))
+
+    Object.defineProperty(innerPopover, 'scrollTop', { value: 250, configurable: true })
+    act(() => {
+      innerPopover.dispatchEvent(new Event('scroll'))
+    })
+
+    expect(result.current.hidden).toBe(false)
+
+    document.body.removeChild(header)
+    document.body.removeChild(innerPopover)
+  })
 })
