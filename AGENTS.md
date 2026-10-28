@@ -6,7 +6,17 @@ building a feature. Do not re-derive decisions already logged there (§13).
 The Cooking App Expansion has been fully promoted into `docs/PRD.md` as the
 single source of truth.
 
-## Current state (2026-10-28, Session 19 — Post-Expansion Review & Hardening, deployed `47431b0a`)
+## Current state (2026-10-28, Session 20 — Post-Expansion Enhancements Phases 1–5, deployed `41be9077`)
+
+Read the newest `docs/PROGRESS.md` entry ("Post-Expansion Enhancements").
+Session 20 shipped:
+- **Phase 1 (DB & Categories):** Migration `0014_categories_and_dismissals.sql` applied to local and remote D1 (11 canonical aisles; `ingredient_duplicate_dismissals` table created; op `ingredient.dismiss_duplicate` & `ingredient.undismiss_duplicate` implemented in `workers/api/src/routes/ops.ts`; dismissed pairs filtered in `workers/api/src/routes/duplicates.ts`).
+- **Phase 2 (Icon System & Visuals):** 11 Lucide category icons (`getCategoryIcon`) and 20 national/regional Circle-Flags (`getCuisineFlag`) in `src/components/BlendIcons.tsx`; visual badges updated in `RecipeCard`, `RecipeDetail`, and `RecipePlaceholderArt`; 11-category `TINTS` mapping in `src/lib/grocery-groups.ts`.
+- **Phase 3 (Pantry & Grocery UX):** Sticky horizontal category pill bar with location tint highlighting in `Pantry.tsx`; grocery row checkbox visual circle compacted to 24px (`h-6 w-6`, `IconCheck size={14}`) while preserving `>=44px` touch target floor; two-column `WhyPanel` redesign (recipe title left, tabular amount right); and in-app data refresh buttons on `/cleanup`, `/gaps`, `/staples`, and `Settings.tsx` hub cards.
+- **Phase 4 (Recipe Ingestion & Cleanup):** Inline searchable ingredient combobox in `src/pages/AddRecipe.tsx` (`IngredientRow`), linking raw strings to master ingredients; scraped open-graph/hero image extraction & R2 upload pipeline (`extractOgImage` in `workers/api/src/import/scrape.ts`, `addRecipePhoto` remote fetch in `workers/api/src/routes/photos.ts`, and cover photo preview/toggle in `src/pages/AddRecipe.tsx`); "hide the machinery" copy hygiene; "Keep both (Not a duplicate)" dismissal action in `src/pages/IngredientCleanup.tsx` (`DuplicatePairCard` and `VagueIngredientCard`) with undo affordances; robust multi-part ingestion in `steps.ts` and `scrape.ts`.
+- **Phase 5 (Cook Mode & Meal Planning):** Step 0 "Mise en place" intro screen in `src/components/CookMode.tsx` with full scaled ingredient list (`½× / 1× / 2× / 3×` stepper, `oz / g` toggle, row conversion), guarded knuckle tap zones, and session persistence; unified meal planning recommendation box in `src/pages/Pick.tsx` without Dinners / Other Meals split, scoped reroll, slot badges, and quiet Batch Prep attribution.
+
+## Earlier state (2026-10-28, Session 19 — Post-Expansion Review & Hardening, deployed `47431b0a`)
 
 Read the newest `docs/PROGRESS.md` entry ("Post-Expansion Code Review & Hardening").
 Session 19 shipped:

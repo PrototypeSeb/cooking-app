@@ -819,6 +819,8 @@ export type OpType =
   | 'ingredient.clear_nutrition'
   | 'ingredient.set_unit_weight'
   | 'ingredient.clear_unit_weight'
+  | 'ingredient.dismiss_duplicate'
+  | 'ingredient.undismiss_duplicate'
 
 
 export interface IngredientSetNutritionPayload {
@@ -847,6 +849,11 @@ export interface IngredientSetUnitWeightPayload {
 export interface IngredientClearUnitWeightPayload {
   ingredientId: number
   unit: string
+}
+
+export interface IngredientDismissDuplicatePayload {
+  sourceId: number
+  targetId: number
 }
 
 export async function submitOp(type: OpType, payload: Record<string, unknown>): Promise<boolean> {
@@ -1431,10 +1438,13 @@ export interface RecipePhoto {
  */
 export const PHOTO_UPLOAD_TIMEOUT_MS = 30_000
 
-export async function uploadRecipePhoto(slug: string, variants: { thumb: string; card: string; full: string }): Promise<RecipePhoto | null> {
+export async function uploadRecipePhoto(
+  slug: string,
+  payload: { thumb: string; card: string; full: string; isHero?: boolean } | { imageUrl: string; isHero?: boolean },
+): Promise<RecipePhoto | null> {
   const res = await apiFetch(
     `/api/recipes/${encodeURIComponent(slug)}/photos`,
-    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(variants) },
+    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) },
     PHOTO_UPLOAD_TIMEOUT_MS,
   )
   if (!res.ok) {

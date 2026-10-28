@@ -49,6 +49,7 @@ interface Tables {
   grocery_items: Row[]
   ingredient_text_rules: Row[]
   ingredient_unit_weights: Row[]
+  ingredient_duplicate_dismissals: Row[]
 }
 
 function emptyTables(): Tables {
@@ -70,6 +71,7 @@ function emptyTables(): Tables {
     grocery_items: [],
     ingredient_text_rules: [],
     ingredient_unit_weights: [],
+    ingredient_duplicate_dismissals: [],
   }
 }
 
@@ -386,6 +388,22 @@ function applyWrite(tables: Tables, sql: string, params: unknown[]): void {
     const [ingredientId, unit] = params
     tables.ingredient_unit_weights = tables.ingredient_unit_weights.filter(
       (r) => !(r.ingredient_id === ingredientId && r.unit === unit)
+    )
+    return
+  }
+
+  // ── ingredient_duplicate_dismissals ───────────────────────────────────────
+  if (sql.startsWith('INSERT OR IGNORE INTO ingredient_duplicate_dismissals')) {
+    const [a, b, clientTs] = params as [number, number, string]
+    if (!tables.ingredient_duplicate_dismissals.some((r) => r.ingredient_a_id === a && r.ingredient_b_id === b)) {
+      tables.ingredient_duplicate_dismissals.push({ ingredient_a_id: a, ingredient_b_id: b, dismissed_at: clientTs })
+    }
+    return
+  }
+  if (sql.startsWith('DELETE FROM ingredient_duplicate_dismissals WHERE ingredient_a_id = ? AND ingredient_b_id = ?')) {
+    const [a, b] = params as [number, number]
+    tables.ingredient_duplicate_dismissals = tables.ingredient_duplicate_dismissals.filter(
+      (r) => !(r.ingredient_a_id === a && r.ingredient_b_id === b),
     )
     return
   }
@@ -1300,5 +1318,48 @@ describe('ingredient nutrition ops (Phase E4)', () => {
       }),
     ])
     expect(tables.ingredient_unit_weights).toHaveLength(0)
+  })
+
+  it('ingredient.dismiss_duplicate inserts sorted pair and undismiss_duplicate deletes it', async () => {
+    const { db, tables } = fakeDb({
+      ingredients: [
+        { id: 2, name: 'Salt', updated_at: '1970-01-01T00:00:00.000Z' },
+        { id: 5, name: 'Table Salt', updated_at: '1970-01-01T00:00:00.000Z' },
+      ],
+      ingredient_duplicate_dismissals: [],
+    })
+
+    // Dismiss with sourceId > targetId - handler must sort so a < b
+    await applyOps(db, [
+      op({
+        type: 'ingredient.dismiss_duplicate',
+        payload: { sourceId: 5, targetId: 2 },
+        clientTs: '2026-10-28T10:00:00.000Z',
+      }),
+    ])
+
+    expect(tables.ingredient_duplicate_dismissals).toHaveLength(1)
+    expect(tables.ingredient_duplicate_dismissals[0].ingredient_a_id).toBe(2)
+    expect(tables.ingredient_duplicate_dismissals[0].ingredient_b_id).toBe(5)
+
+    // Replay is idempotent
+    await applyOps(db, [
+      op({
+        opId: 'op-dup',
+        type: 'ingredient.dismiss_duplicate',
+        payload: { sourceId: 2, targetId: 5 },
+      }),
+    ])
+    expect(tables.ingredient_duplicate_dismissals).toHaveLength(1)
+
+    // Undismiss
+    await applyOps(db, [
+      op({
+        opId: 'op-undup',
+        type: 'ingredient.undismiss_duplicate',
+        payload: { sourceId: 5, targetId: 2 },
+      }),
+    ])
+    expect(tables.ingredient_duplicate_dismissals).toHaveLength(0)
   })
 })

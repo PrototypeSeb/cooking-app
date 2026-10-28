@@ -750,6 +750,35 @@ const ingredientSetNeverPurchase: Handler = async (db, payload, clientTs) => {
   ]
 }
 
+const ingredientDismissDuplicate: Handler = async (db, payload, clientTs) => {
+  const { sourceId, targetId } = payload as { sourceId: number; targetId: number }
+  if (typeof sourceId !== 'number' || typeof targetId !== 'number' || sourceId === targetId) {
+    throw new Error('ingredient.dismiss_duplicate requires distinct numeric sourceId and targetId')
+  }
+  const [a, b] = sourceId < targetId ? [sourceId, targetId] : [targetId, sourceId]
+  return [
+    db
+      .prepare(
+        `INSERT OR IGNORE INTO ingredient_duplicate_dismissals (ingredient_a_id, ingredient_b_id, dismissed_at)
+         VALUES (?, ?, ?);`,
+      )
+      .bind(a, b, clientTs),
+  ]
+}
+
+const ingredientUndismissDuplicate: Handler = async (db, payload) => {
+  const { sourceId, targetId } = payload as { sourceId: number; targetId: number }
+  if (typeof sourceId !== 'number' || typeof targetId !== 'number') {
+    throw new Error('ingredient.undismiss_duplicate requires numeric sourceId and targetId')
+  }
+  const [a, b] = sourceId < targetId ? [sourceId, targetId] : [targetId, sourceId]
+  return [
+    db
+      .prepare(`DELETE FROM ingredient_duplicate_dismissals WHERE ingredient_a_id = ? AND ingredient_b_id = ?;`)
+      .bind(a, b),
+  ]
+}
+
 /**
  * §6.9's ingredient detail popup, widened in Session 9 from just
  * `{defaultStore, groceryLocation}` to every field in `IngredientFields`
@@ -1049,6 +1078,8 @@ const HANDLERS: Record<string, Handler> = {
   'ingredient.clear_nutrition': ingredientClearNutrition,
   'ingredient.set_unit_weight': ingredientSetUnitWeight,
   'ingredient.clear_unit_weight': ingredientClearUnitWeight,
+  'ingredient.dismiss_duplicate': ingredientDismissDuplicate,
+  'ingredient.undismiss_duplicate': ingredientUndismissDuplicate,
 };
 
 function isDuplicateOpError(err: unknown): boolean {

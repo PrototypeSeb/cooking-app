@@ -24,7 +24,7 @@
  * - Social video transcript and caption extraction.
  * - Surface partLabel section groupings with splitting and part editing in ConfirmStep.
  */
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   ImportError,
   OfflineError,
@@ -34,10 +34,13 @@ import {
   importFromText,
   importFromUrl,
   lineNeedsDecision,
+  searchIngredients,
   submitOp,
+  uploadRecipePhoto,
   type ImportLine,
   type ImportPreview,
   type ImportStep,
+  type IngredientSearchResult,
 } from '../lib/api'
 import { prepareOcrImage } from '../lib/photo'
 import { uniqueSlug } from '../lib/slug'
@@ -112,6 +115,7 @@ export function AddRecipe({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [title, setTitle] = useState('')
   const [servings, setServings] = useState('')
   const [cookTime, setCookTime] = useState('')
+  const [includeCoverPhoto, setIncludeCoverPhoto] = useState(true)
 
   function enterConfirm(p: ImportPreview, from: 'Web' | 'Manual') {
     setPreview(p)
@@ -121,6 +125,7 @@ export function AddRecipe({ onUnauthorized }: { onUnauthorized: () => void }) {
     setTitle(p.draft.title ?? '')
     setServings(p.draft.servings === null ? '' : String(p.draft.servings))
     setCookTime(p.draft.cookTimeMinutes === null ? '' : String(p.draft.cookTimeMinutes))
+    setIncludeCoverPhoto(Boolean(p.draft.imageUrl))
     setStage('confirm')
   }
 
@@ -154,7 +159,7 @@ export function AddRecipe({ onUnauthorized }: { onUnauthorized: () => void }) {
       setBusyMessage('Preparing photo…')
       setError(null)
       const dataUrl = await prepareOcrImage(file)
-      await run(() => importFromOcr(dataUrl), 'Manual', 'Scanning cookbook page with Workers AI…')
+      await run(() => importFromOcr(dataUrl), 'Manual', 'Scanning cookbook page…')
     } catch (err) {
       setError((err as Error).message || 'Failed to process photo.')
       setBusy(false)
@@ -205,6 +210,14 @@ export function AddRecipe({ onUnauthorized }: { onUnauthorized: () => void }) {
         partLabel: s.partLabel,
       })),
     })
+
+    if (ok && includeCoverPhoto && preview.draft.imageUrl) {
+      try {
+        await uploadRecipePhoto(slug, { imageUrl: preview.draft.imageUrl, isHero: true })
+      } catch (err) {
+        console.warn('Cover photo upload failed:', err)
+      }
+    }
 
     setBusy(false)
     if (ok) navigate(`/recipes/${slug}`)
@@ -296,7 +309,6 @@ export function AddRecipe({ onUnauthorized }: { onUnauthorized: () => void }) {
               />
               <div className="rounded-lg border-2 border-dashed border-neutral-300 p-6 text-center">
                 <p className="text-sm font-medium text-neutral-800">Photograph a cookbook or handwritten recipe page</p>
-                <p className="mt-1 text-xs text-neutral-600">Workers AI vision extracts the title, ingredients, and instructions.</p>
                 <div className="mt-4 flex justify-center">
                   <button
                     type="button"
@@ -417,6 +429,8 @@ export function AddRecipe({ onUnauthorized }: { onUnauthorized: () => void }) {
           setServings={setServings}
           cookTime={cookTime}
           setCookTime={setCookTime}
+          includeCoverPhoto={includeCoverPhoto}
+          setIncludeCoverPhoto={setIncludeCoverPhoto}
           busy={busy}
           onSave={save}
           onBack={() => setStage('start')}
@@ -438,6 +452,8 @@ function ConfirmStep({
   setServings,
   cookTime,
   setCookTime,
+  includeCoverPhoto,
+  setIncludeCoverPhoto,
   busy,
   onSave,
   onBack,
@@ -453,6 +469,8 @@ function ConfirmStep({
   setServings: (v: string) => void
   cookTime: string
   setCookTime: (v: string) => void
+  includeCoverPhoto: boolean
+  setIncludeCoverPhoto: (v: boolean) => void
   busy: boolean
   onSave: () => void
   onBack: () => void
@@ -556,6 +574,25 @@ function ConfirmStep({
           {w}
         </p>
       ))}
+
+      {preview.draft.imageUrl && (
+        <div className="flex items-center gap-3 rounded-lg border border-neutral-200 bg-neutral-50 p-3">
+          <img
+            src={preview.draft.imageUrl}
+            alt="Scraped cover photo"
+            className="h-16 w-16 rounded-md object-cover border border-neutral-300 bg-neutral-100"
+          />
+          <label className="flex items-center gap-2 text-sm font-medium text-neutral-800 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={includeCoverPhoto}
+              onChange={(e) => setIncludeCoverPhoto(e.target.checked)}
+              className="h-4 w-4 rounded border-neutral-300 text-accent-700 focus:ring-accent-500"
+            />
+            <span>Include cover photo</span>
+          </label>
+        </div>
+      )}
 
       <Field label="Name">
         <input value={title} onChange={(e) => setTitle(e.target.value)} className={inputClass} />
@@ -696,16 +733,113 @@ function ConfirmStep({
 
 function IngredientRow({ line, decision, onDecide }: { line: ImportLine; decision: Decision | undefined; onDecide: (d: Decision) => void }) {
   const needs = lineNeedsDecision(line) && decision?.kind === 'text'
+  const [searching, setSearching] = useState(false)
+  const [query, setQuery] = useState('')
+  const [results, setResults] = useState<IngredientSearchResult[]>([])
+
+  useEffect(() => {
+    if (!searching || query.trim().length < 2) {
+      setResults([])
+      return
+    }
+    let cancelled = false
+    const timer = setTimeout(() => {
+      searchIngredients(query.trim())
+        .then((res) => {
+          if (!cancelled) setResults(res)
+        })
+        .catch(() => {
+          if (!cancelled) setResults([])
+        })
+    }, 200)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [searching, query])
 
   return (
     <div className={`rounded-lg border p-3 ${needs ? 'border-accent-300 bg-accent-50' : 'border-neutral-200'}`}>
       <div className="flex items-baseline justify-between gap-3">
         <span className="text-sm text-neutral-800">{line.raw}</span>
-        {decision?.kind === 'linked' && <span className="shrink-0 text-xs text-neutral-600">{decision.name}</span>}
+        {decision?.kind === 'linked' && (
+          <div className="flex shrink-0 items-center gap-2">
+            <span className="text-xs text-neutral-600">{decision.name}</span>
+            <button
+              type="button"
+              onClick={() => {
+                setSearching(true)
+                setQuery('')
+              }}
+              className="text-xs text-accent-800 hover:underline"
+            >
+              Change
+            </button>
+            <button
+              type="button"
+              onClick={() => onDecide({ kind: 'text' })}
+              className="text-xs text-neutral-500 hover:underline"
+            >
+              Unlink
+            </button>
+          </div>
+        )}
         {decision?.kind === 'new' && <span className="shrink-0 text-xs text-accent-700">new ingredient</span>}
       </div>
 
-      {needs && (
+      {searching && (
+        <div className="mt-2 flex flex-col gap-1.5 rounded-md border border-neutral-300 bg-neutral-0 p-2">
+          <div className="flex items-center gap-2">
+            <input
+              type="text"
+              role="combobox"
+              aria-expanded={results.length > 0}
+              aria-label="Search existing ingredient"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search existing ingredient…"
+              autoFocus
+              className="w-full rounded border border-neutral-300 px-2.5 py-1.5 text-xs text-neutral-800 placeholder:text-neutral-500 focus:border-accent-500 focus:outline-none"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                setSearching(false)
+                setQuery('')
+                setResults([])
+              }}
+              className="shrink-0 px-2 py-1 text-xs text-neutral-600 hover:underline"
+            >
+              Cancel
+            </button>
+          </div>
+          {query.trim().length >= 2 && results.length === 0 && (
+            <p className="px-1 py-1 text-xs text-neutral-500">No matching ingredients found.</p>
+          )}
+          {results.length > 0 && (
+            <div role="listbox" className="flex max-h-40 flex-col overflow-y-auto divide-y divide-neutral-100 rounded border border-neutral-200">
+              {results.map((r) => (
+                <button
+                  key={r.id}
+                  type="button"
+                  role="option"
+                  onClick={() => {
+                    onDecide({ kind: 'linked', ingredientId: r.id, name: r.name })
+                    setSearching(false)
+                    setQuery('')
+                    setResults([])
+                  }}
+                  className="w-full px-2.5 py-2 text-left text-xs font-medium text-neutral-800 hover:bg-accent-50 hover:text-accent-900"
+                >
+                  {r.name}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {!searching && needs && (
         <div className="mt-2 flex flex-wrap items-center gap-2">
           {line.suggestions.map((s) => (
             <button
@@ -724,7 +858,32 @@ function IngredientRow({ line, decision, onDecide }: { line: ImportLine; decisio
           >
             Add “{ingredientName(line)}”
           </button>
+          <button
+            type="button"
+            onClick={() => {
+              setSearching(true)
+              setQuery('')
+            }}
+            className="rounded-md border border-neutral-300 bg-neutral-0 px-2.5 py-3 text-xs text-neutral-700 hover:border-accent-400"
+          >
+            Link existing ingredient…
+          </button>
           <span className="text-xs text-neutral-600">or leave it as written</span>
+        </div>
+      )}
+
+      {!searching && decision?.kind === 'text' && !needs && (
+        <div className="mt-1 flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setSearching(true)
+              setQuery('')
+            }}
+            className="text-xs text-accent-800 hover:underline"
+          >
+            Link existing ingredient…
+          </button>
         </div>
       )}
 

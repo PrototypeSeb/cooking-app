@@ -52,6 +52,8 @@
  * browsers decode by the response header, not the URL).
  */
 
+import { assertPublicHttpUrl } from '../import/scrape'
+
 const VARIANTS = ['thumb', 'card', 'full'] as const
 type Variant = (typeof VARIANTS)[number]
 
@@ -87,37 +89,76 @@ export async function addRecipePhoto(db: D1Database, bucket: R2Bucket, slug: str
   const recipe = await db.prepare(`SELECT id FROM recipes WHERE slug = ?;`).bind(slug).first<{ id: number }>()
   if (!recipe) return new Response('Recipe not found', { status: 404 })
 
-  const decoded: Record<Variant, Decoded> = {} as Record<Variant, Decoded>
-  for (const variant of VARIANTS) {
-    const value = body[variant]
-    if (typeof value !== 'string' || value.length === 0) {
-      return Response.json({ error: `Missing image data for "${variant}".` }, { status: 400 })
-    }
-    try {
-      decoded[variant] = decodeBase64(value)
-    } catch {
-      return Response.json({ error: `Couldn't read the ${variant} image.` }, { status: 400 })
-    }
-  }
+  const prefix = `recipes/user-${crypto.randomUUID()}`
 
-  if (decoded.thumb.bytes.byteLength > MAX_THUMB_BYTES) {
-    return Response.json(
-      { error: `Thumbnail too large (${Math.round(decoded.thumb.bytes.byteLength / 1024)} KB). Offline shopping caps these at 40 KB.` },
-      { status: 413 },
+  if (typeof body.imageUrl === 'string' && body.imageUrl.trim().length > 0) {
+    let parsedUrl: URL
+    try {
+      parsedUrl = assertPublicHttpUrl(body.imageUrl.trim())
+    } catch (err) {
+      return Response.json({ error: (err as Error).message }, { status: 400 })
+    }
+
+    let imgRes: Response
+    try {
+      imgRes = await fetch(parsedUrl.toString(), {
+        headers: {
+          'user-agent': 'cooking-app-photo-importer/1.0 (+household PWA)',
+          accept: 'image/webp,image/jpeg,image/png,image/*;q=0.8',
+        },
+      })
+    } catch (err) {
+      return Response.json({ error: `Failed to download image from source URL: ${(err as Error).message}` }, { status: 422 })
+    }
+
+    if (!imgRes.ok) {
+      return Response.json({ error: `Source image download failed (${imgRes.status}).` }, { status: 422 })
+    }
+
+    const rawContentType = imgRes.headers.get('content-type') || 'image/jpeg'
+    const contentType = rawContentType.split(';')[0].trim().toLowerCase()
+    const allowed = new Set(['image/jpeg', 'image/jpg', 'image/webp', 'image/png'])
+    if (!allowed.has(contentType)) {
+      return Response.json({ error: `Unsupported image type "${contentType}".` }, { status: 422 })
+    }
+
+    const imageBytes = new Uint8Array(await imgRes.arrayBuffer())
+    if (imageBytes.byteLength > MAX_FULL_BYTES) {
+      return Response.json({ error: 'That photo is too large.' }, { status: 413 })
+    }
+
+    const finalContentType = contentType === 'image/jpg' ? 'image/jpeg' : contentType
+    await Promise.all(
+      VARIANTS.map((v) => bucket.put(`${prefix}/${v}.webp`, imageBytes, { httpMetadata: { contentType: finalContentType } })),
+    )
+  } else {
+    const decoded: Record<Variant, Decoded> = {} as Record<Variant, Decoded>
+    for (const variant of VARIANTS) {
+      const value = body[variant]
+      if (typeof value !== 'string' || value.length === 0) {
+        return Response.json({ error: `Missing image data for "${variant}".` }, { status: 400 })
+      }
+      try {
+        decoded[variant] = decodeBase64(value)
+      } catch {
+        return Response.json({ error: `Couldn't read the ${variant} image.` }, { status: 400 })
+      }
+    }
+
+    if (decoded.thumb.bytes.byteLength > MAX_THUMB_BYTES) {
+      return Response.json(
+        { error: `Thumbnail too large (${Math.round(decoded.thumb.bytes.byteLength / 1024)} KB). Offline shopping caps these at 40 KB.` },
+        { status: 413 },
+      )
+    }
+    if (decoded.full.bytes.byteLength > MAX_FULL_BYTES) {
+      return Response.json({ error: 'That photo is too large.' }, { status: 413 })
+    }
+
+    await Promise.all(
+      VARIANTS.map((v) => bucket.put(`${prefix}/${v}.webp`, decoded[v].bytes, { httpMetadata: { contentType: decoded[v].contentType } })),
     )
   }
-  if (decoded.full.bytes.byteLength > MAX_FULL_BYTES) {
-    return Response.json({ error: 'That photo is too large.' }, { status: 413 })
-  }
-
-  const prefix = `recipes/user-${crypto.randomUUID()}`
-  // R2 first, D1 second. Getting this order wrong leaves a row pointing at
-  // bytes that don't exist, which renders as a permanently broken image; the
-  // reverse leaves an orphaned object, which is invisible and costs a
-  // fraction of a cent.
-  await Promise.all(
-    VARIANTS.map((v) => bucket.put(`${prefix}/${v}.webp`, decoded[v].bytes, { httpMetadata: { contentType: decoded[v].contentType } })),
-  )
 
   const capturedBy = typeof body.capturedBy === 'number' ? body.capturedBy : null
   const now = new Date().toISOString()
@@ -130,7 +171,11 @@ export async function addRecipePhoto(db: D1Database, bucket: R2Bucket, slug: str
     .prepare(`SELECT id, source FROM images WHERE recipe_id = ? AND is_hero = 1 LIMIT 1;`)
     .bind(recipe.id)
     .first<{ id: number; source: string }>()
-  const shouldPromote = currentHero === null || currentHero.source === 'ai' || currentHero.source === 'stock' || currentHero.source === 'placeholder'
+  const isHeroExplicit = typeof body.isHero === 'boolean' ? body.isHero : null
+  const shouldPromote =
+    isHeroExplicit !== null
+      ? isHeroExplicit
+      : currentHero === null || currentHero.source === 'ai' || currentHero.source === 'stock' || currentHero.source === 'placeholder'
 
   const statements: D1PreparedStatement[] = []
   if (shouldPromote && currentHero !== null) {

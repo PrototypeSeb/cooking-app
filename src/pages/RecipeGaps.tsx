@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { fetchRecipeGaps, RECIPE_GAP_KEYS, UnauthorizedError, type RecipeGapKey, type RecipeGapQueue } from '../lib/api'
 import { Link } from '../router'
-import { IconArrowRight } from '../components/BlendIcons'
+import { IconArrowRight, IconRefresh } from '../components/BlendIcons'
 import { SkeletonBlock, SkeletonText } from '../components/Skeleton'
 
 /**
@@ -79,15 +79,18 @@ export function RecipeGaps({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [queue, setQueue] = useState<RecipeGapQueue | undefined>(undefined)
   const [error, setError] = useState(false)
   const [checks, setChecks] = useState<RecipeGapKey[]>(loadChecks)
+  const [refreshing, setRefreshing] = useState(false)
 
   const load = useCallback(() => {
     setError(false)
+    setRefreshing(true)
     fetchRecipeGaps()
       .then(setQueue)
       .catch((err) => {
         if (err instanceof UnauthorizedError) onUnauthorized()
         else setError(true)
       })
+      .finally(() => setRefreshing(false))
   }, [onUnauthorized])
 
   useEffect(load, [load])
@@ -146,9 +149,20 @@ export function RecipeGaps({ onUnauthorized }: { onUnauthorized: () => void }) {
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-3.5 pt-2 pb-28 sm:px-6 lg:pt-8 lg:pb-10">
       <div className="flex items-center justify-between gap-3">
         <h1 className="text-[26px]">What is missing</h1>
-        <Link to="/settings" className="inline-flex min-h-11 items-center text-[13px] font-bold text-accent-800 hover:text-accent-700">
-          Done
-        </Link>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={load}
+            disabled={refreshing}
+            aria-label="Refresh recipe gaps"
+            className="flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-neutral-700 hover:bg-neutral-100 disabled:opacity-50"
+          >
+            <IconRefresh size={18} className={refreshing ? 'animate-spin text-accent-800' : ''} />
+          </button>
+          <Link to="/settings" className="inline-flex min-h-11 items-center text-[13px] font-bold text-accent-800 hover:text-accent-700">
+            Done
+          </Link>
+        </div>
       </div>
 
       <p className="text-[13px] font-semibold text-neutral-700">

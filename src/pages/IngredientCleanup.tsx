@@ -17,6 +17,7 @@ import {
   type VagueIngredientGroup,
 } from '../lib/api'
 import { Link } from '../router'
+import { IconRefresh } from '../components/BlendIcons'
 import { splitCompoundText, suggestIngredientName } from '../lib/cleanupText'
 import { STORES } from '../lib/stores'
 
@@ -223,13 +224,19 @@ function DraftFields({
 function DuplicatePairCard({
   pair,
   merged,
+  dismissed,
   busy,
   onMerge,
+  onDismiss,
+  onUndoDismiss,
 }: {
   pair: DuplicatePair
   merged: boolean
+  dismissed: boolean
   busy: boolean
   onMerge: (keep: DuplicateIngredientView, drop: DuplicateIngredientView) => void
+  onDismiss: () => void
+  onUndoDismiss: () => void
 }) {
   const [confirming, setConfirming] = useState<{ keep: DuplicateIngredientView; drop: DuplicateIngredientView } | null>(null)
 
@@ -242,6 +249,22 @@ function DuplicatePairCard({
     return (
       <li className="rounded-xl border border-neutral-200 bg-neutral-50 p-3">
         <p className="text-sm font-medium text-neutral-700">Merged into “{pair.a.name}”.</p>
+      </li>
+    )
+  }
+
+  if (dismissed) {
+    return (
+      <li className="flex items-center justify-between rounded-xl border border-neutral-200 bg-neutral-50 p-3">
+        <p className="text-sm font-medium text-neutral-700">Kept both “{pair.a.name}” and “{pair.b.name}”.</p>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={onUndoDismiss}
+          className="rounded-lg px-2 py-1 text-xs font-medium text-accent-800 hover:underline disabled:opacity-50"
+        >
+          Undo
+        </button>
       </li>
     )
   }
@@ -284,6 +307,14 @@ function DuplicatePairCard({
             className="inline-flex min-h-11 items-center rounded-full px-3.5 text-xs font-bold text-neutral-700 hover:bg-neutral-100 disabled:opacity-50"
           >
             The other way
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onDismiss}
+            className="inline-flex min-h-11 items-center rounded-full border border-neutral-300 px-3.5 text-xs font-bold text-neutral-700 hover:bg-neutral-100 disabled:opacity-50"
+          >
+            Keep both (Not a duplicate)
           </button>
         </div>
       ) : (
@@ -335,13 +366,19 @@ function DuplicatePairCard({
 function VagueIngredientCard({
   group,
   merged,
+  dismissed,
   busy,
   onMerge,
+  onDismiss,
+  onUndoDismiss,
 }: {
   group: VagueIngredientGroup
   merged: boolean
+  dismissed: boolean
   busy: boolean
   onMerge: (keep: DuplicateIngredientView, drop: DuplicateIngredientView) => void
+  onDismiss: () => void
+  onUndoDismiss: () => void
 }) {
   const [confirming, setConfirming] = useState<DuplicateIngredientView | null>(null)
   const use = (n: number) => `${n} recipe${n === 1 ? '' : 's'}`
@@ -350,6 +387,22 @@ function VagueIngredientCard({
     return (
       <li className="rounded-xl border border-neutral-200 bg-neutral-50 p-3">
         <p className="text-sm font-medium text-neutral-700">“{group.ingredient.name}” merged away.</p>
+      </li>
+    )
+  }
+
+  if (dismissed) {
+    return (
+      <li className="flex items-center justify-between rounded-xl border border-neutral-200 bg-neutral-50 p-3">
+        <p className="text-sm font-medium text-neutral-700">Kept “{group.ingredient.name}” as distinct.</p>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={onUndoDismiss}
+          className="rounded-lg px-2 py-1 text-xs font-medium text-accent-800 hover:underline disabled:opacity-50"
+        >
+          Undo
+        </button>
       </li>
     )
   }
@@ -383,6 +436,19 @@ function VagueIngredientCard({
           </li>
         ))}
       </ul>
+
+      {confirming === null && (
+        <div className="flex flex-wrap gap-2 pt-1">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onDismiss}
+            className="inline-flex min-h-11 items-center rounded-full border border-neutral-300 px-3.5 text-xs font-bold text-neutral-700 hover:bg-neutral-100 disabled:opacity-50"
+          >
+            Keep both (Not a duplicate)
+          </button>
+        </div>
+      )}
 
       {confirming !== null && (
         <div className="flex flex-col gap-2 rounded-lg bg-accent-50 p-3">
@@ -779,6 +845,8 @@ export function IngredientCleanup({ onUnauthorized }: { onUnauthorized: () => vo
   /** Vague rows merged away this sitting, keyed by ingredient id — the
    * pair key doesn't apply here since a group has many candidates. */
   const [mergedVague, setMergedVague] = useState<Set<number>>(new Set())
+  const [dismissedPairs, setDismissedPairs] = useState<Set<string>>(new Set())
+  const [dismissedVague, setDismissedVague] = useState<Set<number>>(new Set())
   const [mergeBusy, setMergeBusy] = useState(false)
   const [dupVisible, setDupVisible] = useState(BATCH_SIZE)
   const [vagueVisible, setVagueVisible] = useState(BATCH_SIZE)
@@ -795,6 +863,7 @@ export function IngredientCleanup({ onUnauthorized }: { onUnauthorized: () => vo
   const [skipped, setSkipped] = useState<Set<string>>(new Set())
   const [readyVisible, setReadyVisible] = useState(BATCH_SIZE)
   const [decisionVisible, setDecisionVisible] = useState(BATCH_SIZE)
+  const [refreshing, setRefreshing] = useState(false)
 
   const load = useCallback(() => {
     setOffline(false)
@@ -806,7 +875,10 @@ export function IngredientCleanup({ onUnauthorized }: { onUnauthorized: () => vo
     setDupVisible(BATCH_SIZE)
     setMergedPairs(new Set())
     setMergedVague(new Set())
+    setDismissedPairs(new Set())
+    setDismissedVague(new Set())
     setVagueVisible(BATCH_SIZE)
+    setRefreshing(true)
     fetchDuplicateIngredients()
       .then(setDuplicates)
       .catch(() => setDuplicates(null))
@@ -820,6 +892,7 @@ export function IngredientCleanup({ onUnauthorized }: { onUnauthorized: () => vo
         else if (err instanceof OfflineError) setOffline(true)
         else setError(true)
       })
+      .finally(() => setRefreshing(false))
   }, [onUnauthorized])
 
   useEffect(load, [load])
@@ -892,6 +965,66 @@ export function IngredientCleanup({ onUnauthorized }: { onUnauthorized: () => vo
     const ok = await submitOp('ingredient.merge', { sourceId: drop.ingredientId, targetId: keep.ingredientId })
     setMergeBusy(false)
     if (ok) setMergedVague((prev) => new Set(prev).add(drop.ingredientId))
+  }
+
+  async function handleDismissPair(pair: DuplicatePair) {
+    setMergeBusy(true)
+    const ok = await submitOp('ingredient.dismiss_duplicate', {
+      sourceId: pair.a.ingredientId,
+      targetId: pair.b.ingredientId,
+    })
+    setMergeBusy(false)
+    if (ok) setDismissedPairs((prev) => new Set(prev).add(pairKey(pair)))
+  }
+
+  async function handleUndoDismissPair(pair: DuplicatePair) {
+    setMergeBusy(true)
+    const ok = await submitOp('ingredient.undismiss_duplicate', {
+      sourceId: pair.a.ingredientId,
+      targetId: pair.b.ingredientId,
+    })
+    setMergeBusy(false)
+    if (ok) {
+      setDismissedPairs((prev) => {
+        const next = new Set(prev)
+        next.delete(pairKey(pair))
+        return next
+      })
+    }
+  }
+
+  async function handleDismissVague(group: VagueIngredientGroup) {
+    setMergeBusy(true)
+    let allOk = true
+    for (const c of group.candidates) {
+      const ok = await submitOp('ingredient.dismiss_duplicate', {
+        sourceId: group.ingredient.ingredientId,
+        targetId: c.ingredientId,
+      })
+      if (!ok) allOk = false
+    }
+    setMergeBusy(false)
+    if (allOk) setDismissedVague((prev) => new Set(prev).add(group.ingredient.ingredientId))
+  }
+
+  async function handleUndoDismissVague(group: VagueIngredientGroup) {
+    setMergeBusy(true)
+    let allOk = true
+    for (const c of group.candidates) {
+      const ok = await submitOp('ingredient.undismiss_duplicate', {
+        sourceId: group.ingredient.ingredientId,
+        targetId: c.ingredientId,
+      })
+      if (!ok) allOk = false
+    }
+    setMergeBusy(false)
+    if (allOk) {
+      setDismissedVague((prev) => {
+        const next = new Set(prev)
+        next.delete(group.ingredient.ingredientId)
+        return next
+      })
+    }
   }
 
   /** Aisle is a single free-text field here but `grocery_location` is a JSON
@@ -979,12 +1112,20 @@ export function IngredientCleanup({ onUnauthorized }: { onUnauthorized: () => vo
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-4 pt-4 pb-24 sm:px-6 lg:pt-8 lg:pb-10">
       <div className="flex items-center justify-between">
         <h1 className="text-xl font-medium text-neutral-800">Ingredient cleanup</h1>
-        {/* min-h-11: this measured 20px — a pre-existing miss from Phase 8
-            that blend-preview caught this session. It is the only way back
-            off this screen other than the tab bar. */}
-        <Link to="/settings" className="inline-flex min-h-11 items-center text-sm font-medium text-accent-800 hover:underline">
-          Settings
-        </Link>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={load}
+            disabled={refreshing}
+            aria-label="Refresh cleanup queue"
+            className="flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-neutral-700 hover:bg-neutral-100 disabled:opacity-50"
+          >
+            <IconRefresh size={18} className={refreshing ? 'animate-spin text-accent-800' : ''} />
+          </button>
+          <Link to="/settings" className="inline-flex min-h-11 items-center text-sm font-medium text-accent-800 hover:underline">
+            Settings
+          </Link>
+        </div>
       </div>
 
       {total === 0 ? (
@@ -1095,8 +1236,11 @@ export function IngredientCleanup({ onUnauthorized }: { onUnauthorized: () => vo
                 key={pairKey(pair)}
                 pair={pair}
                 merged={mergedPairs.has(pairKey(pair))}
+                dismissed={dismissedPairs.has(pairKey(pair))}
                 busy={mergeBusy}
                 onMerge={(keep, drop) => handleMerge(pair, keep, drop)}
+                onDismiss={() => handleDismissPair(pair)}
+                onUndoDismiss={() => handleUndoDismissPair(pair)}
               />
             ))}
           </ul>
@@ -1131,8 +1275,11 @@ export function IngredientCleanup({ onUnauthorized }: { onUnauthorized: () => vo
                 key={g.ingredient.ingredientId}
                 group={g}
                 merged={mergedVague.has(g.ingredient.ingredientId)}
+                dismissed={dismissedVague.has(g.ingredient.ingredientId)}
                 busy={mergeBusy}
                 onMerge={handleVagueMerge}
+                onDismiss={() => handleDismissVague(g)}
+                onUndoDismiss={() => handleUndoDismissVague(g)}
               />
             ))}
           </ul>

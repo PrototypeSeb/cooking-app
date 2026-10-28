@@ -375,3 +375,151 @@ describe('AddRecipe — multi-part steps and editing', () => {
     expect(steps[2].dependsOnSteps).toEqual([])
   })
 })
+
+describe('AddRecipe — cover photo preview and upload', () => {
+  it('renders thumbnail preview and uploads cover photo when enabled', async () => {
+    vi.spyOn(api, 'importFromUrl').mockResolvedValue(
+      preview({
+        draft: {
+          title: 'Creamy Mushroom Pasta',
+          sourceUrl: 'https://example.com/pasta',
+          servings: 4,
+          cookTimeMinutes: 30,
+          prepTimeMinutes: null,
+          imageUrl: 'https://example.com/pasta.jpg',
+          notes: null,
+        },
+      }),
+    )
+    const submitOp = vi.spyOn(api, 'submitOp').mockResolvedValue(true)
+    const uploadPhoto = vi.spyOn(api, 'uploadRecipePhoto').mockResolvedValue({
+      id: 1,
+      r2Key: 'recipes/user-123',
+      isHero: true,
+      source: 'user_photo',
+      capturedAt: null,
+    })
+
+    render(<AddRecipe onUnauthorized={noop} />)
+    await importUrl()
+
+    const img = await screen.findByRole('img', { name: 'Scraped cover photo' })
+    expect(img).toHaveAttribute('src', 'https://example.com/pasta.jpg')
+
+    const checkbox = screen.getByRole('checkbox', { name: /Include cover photo/i })
+    expect(checkbox).toBeChecked()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save recipe' }))
+
+    await waitFor(() => expect(submitOp).toHaveBeenCalled())
+    await waitFor(() =>
+      expect(uploadPhoto).toHaveBeenCalledWith(expect.any(String), {
+        imageUrl: 'https://example.com/pasta.jpg',
+        isHero: true,
+      }),
+    )
+  })
+
+  it('skips photo upload when "Include cover photo" is unchecked', async () => {
+    vi.spyOn(api, 'importFromUrl').mockResolvedValue(
+      preview({
+        draft: {
+          title: 'Creamy Mushroom Pasta',
+          sourceUrl: 'https://example.com/pasta',
+          servings: 4,
+          cookTimeMinutes: 30,
+          prepTimeMinutes: null,
+          imageUrl: 'https://example.com/pasta.jpg',
+          notes: null,
+        },
+      }),
+    )
+    vi.spyOn(api, 'submitOp').mockResolvedValue(true)
+    const uploadPhoto = vi.spyOn(api, 'uploadRecipePhoto').mockResolvedValue({
+      id: 1,
+      r2Key: 'recipes/user-123',
+      isHero: true,
+      source: 'user_photo',
+      capturedAt: null,
+    })
+
+    render(<AddRecipe onUnauthorized={noop} />)
+    await importUrl()
+
+    const checkbox = await screen.findByRole('checkbox', { name: /Include cover photo/i })
+    fireEvent.click(checkbox)
+    expect(checkbox).not.toBeChecked()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save recipe' }))
+
+    await waitFor(() => expect(api.submitOp).toHaveBeenCalled())
+    expect(uploadPhoto).not.toHaveBeenCalled()
+  })
+})
+
+describe('AddRecipe — searchable ingredient combobox', () => {
+  it('allows searching and linking an existing master ingredient', async () => {
+    const searchSpy = vi.spyOn(api, 'searchIngredients').mockResolvedValue([
+      { id: 42, name: 'Coarse Kosher Salt', defaultStore: null, groceryLocation: [], neverPurchase: false },
+    ])
+    vi.spyOn(api, 'importFromUrl').mockResolvedValue(
+      preview({
+        lines: [
+          line({
+            raw: '1 tsp salt',
+            descriptor: 'salt',
+            ingredientId: null,
+            ingredientName: null,
+            confidence: 'none',
+            suggestions: [],
+          }),
+        ],
+      }),
+    )
+
+    render(<AddRecipe onUnauthorized={noop} />)
+    await importUrl()
+
+    const linkBtn = await screen.findByRole('button', { name: /Link existing ingredient/i })
+    fireEvent.click(linkBtn)
+
+    const searchInput = screen.getByPlaceholderText('Search existing ingredient…')
+    fireEvent.change(searchInput, { target: { value: 'kosher' } })
+
+    await waitFor(() => expect(searchSpy).toHaveBeenCalledWith('kosher'))
+    const option = await screen.findByRole('option', { name: 'Coarse Kosher Salt' })
+    fireEvent.click(option)
+
+    expect(await screen.findByText('Coarse Kosher Salt')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Change' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Unlink' })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Unlink' }))
+    expect(await screen.findByRole('button', { name: /Link existing ingredient/i })).toBeInTheDocument()
+  })
+})
+
+describe('AddRecipe — copy hygiene and scanning text', () => {
+  it('does not mention Workers AI and shows clean scanning busy state', async () => {
+    let resolveOcr: (val: api.ImportPreview) => void
+    const ocrPromise = new Promise<api.ImportPreview>((resolve) => {
+      resolveOcr = resolve
+    })
+    vi.spyOn(photo, 'prepareOcrImage').mockResolvedValue('data:image/jpeg;base64,mock')
+    vi.spyOn(api, 'importFromOcr').mockImplementation(() => ocrPromise)
+
+    render(<AddRecipe onUnauthorized={noop} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Scan Cookbook' }))
+
+    expect(screen.queryByText(/Workers AI/i)).not.toBeInTheDocument()
+
+    const input = screen.getByTestId('camera-input')
+    const file = new File(['mock content'], 'page.jpg', { type: 'image/jpeg' })
+    fireEvent.change(input, { target: { files: [file] } })
+
+    expect(await screen.findByText('Scanning cookbook page…')).toBeInTheDocument()
+    expect(screen.queryByText(/Workers AI/i)).not.toBeInTheDocument()
+
+    resolveOcr!(preview())
+  })
+})

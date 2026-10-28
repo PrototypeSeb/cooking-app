@@ -38,11 +38,22 @@ function rank(order: string[], value: string | null): number {
  * step with the server and produce a missing-color crash.
  */
 const TINTS: Record<string, string> = {
+  // 11 Consolidated Pantry Categories
+  Bakery: '#b2622d',
+  Beverage: '#0d9488',
+  Dairy: '#0284c7',
+  Flavors: '#8c491a',
+  Fruit: '#65a30d',
+  Protein: '#c67139',
+  Snack: '#d97706',
+  Spices: '#dc2626',
+  Starch: '#b2622d',
+  Store: '#8fa073',
+  Vegetable: '#7a8a5e',
   // Growing things.
   Produce: '#7a8a5e',
   Bread: '#8fa073',
   // The cold case.
-  Dairy: '#9b9797',
   Frozen: '#8fa073',
   Deli: '#c8c6c4',
   // Stored and cooked.

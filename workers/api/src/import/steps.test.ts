@@ -225,6 +225,25 @@ describe('parseSteps — part headers and per-part dependsOnSteps (Expansion §2
     expect(parsePartHeader('Sauce:')).toBe('Sauce')
     expect(parsePartHeader('  ## Pasta & bake  ')).toBe('Pasta & bake')
     expect(parsePartHeader('### For the Glaze:')).toBe('For the Glaze')
+    expect(parsePartHeader('**Sauce**')).toBe('Sauce')
+    expect(parsePartHeader('**Pasta & Bake**:')).toBe('Pasta & Bake')
+    expect(parsePartHeader('For the Sauce:')).toBe('Sauce')
+    expect(parsePartHeader('For the Glaze -')).toBe('Glaze')
+    expect(parsePartHeader('Assembly —')).toBe('Assembly')
+  })
+
+  it('parses bold headers and culinary prefixes in parseSteps', () => {
+    const steps = parseSteps([
+      '**Dough**:',
+      'Mix flour and water.',
+      'For the Filling -',
+      'Brown the meat.',
+    ])
+    expect(steps).toHaveLength(2)
+    expect(steps[0].partLabel).toBe('Dough')
+    expect(steps[0].dependsOnSteps).toEqual([])
+    expect(steps[1].partLabel).toBe('Filling')
+    expect(steps[1].dependsOnSteps).toEqual([])
   })
 
   it('resets dependsOnSteps at HowToSection boundaries generated during web scrape', () => {

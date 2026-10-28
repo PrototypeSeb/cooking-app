@@ -40,6 +40,7 @@ import {
   ImportFetchError,
   extractJsonLdBlocks,
   extractMicrodataRecipe,
+  extractOgImage,
   fetchRecipeHtml,
   findRecipeNode,
   toDraft,
@@ -194,18 +195,22 @@ export async function previewImport(db: D1Database, body: Record<string, unknown
   }
 
   let node = findRecipeNode(await extractJsonLdBlocks(html))
-  let draft = node ? toDraft(node) : null
+  let draft = node ? toDraft(node, html) : null
 
   // Microdata fallback: if JSON-LD is absent or incomplete (no ingredients and no steps)
   if (!draft || (draft.ingredientLines.length === 0 && draft.stepTexts.length === 0)) {
     const microNode = extractMicrodataRecipe(html)
     if (microNode) {
-      const microDraft = toDraft(microNode)
+      const microDraft = toDraft(microNode, html)
       if (microDraft.ingredientLines.length > 0 || microDraft.stepTexts.length > 0) {
         node = microNode
         draft = microDraft
       }
     }
+  }
+
+  if (draft && !draft.imageUrl) {
+    draft.imageUrl = extractOgImage(html)
   }
 
   if (node === null || draft === null) {
@@ -270,7 +275,7 @@ JSON structure:
 
 Rules:
 - For ingredientLines: Include each ingredient with its amount and unit as a separate string.
-- For stepTexts: Include each instruction step. If the recipe has named sections (e.g. "Sauce", "Dough", "Filling", "Assembly"), insert a heading line prefixed with "## " (e.g. "## Sauce") right before that section's steps.
+- For stepTexts: Break directions into sequential cooking steps. Always preserve multi-part recipe sections (e.g. "Sauce", "Pasta", "Marinade", "Dough", "Filling", "Assembly"). When a section header appears, insert a distinct heading item prefixed with "## " (e.g. "## Sauce:", "## Pasta:") right before that section's steps.
 - If servings or times are not mentioned, set them to null.
 - Output ONLY the JSON object.`
 
@@ -292,7 +297,7 @@ JSON structure:
 
 Rules:
 - For ingredientLines: Extract each ingredient with its amount and unit as a separate string.
-- For stepTexts: Break the directions into sequential cooking steps. If the recipe has multiple parts (e.g. "Sauce", "Marinade", "Assembly"), insert a heading line prefixed with "## " (e.g. "## Sauce") right before those steps.
+- For stepTexts: Break directions into sequential cooking steps. Always preserve multi-part recipe sections (e.g. "Sauce", "Pasta", "Marinade", "Dough", "Filling", "Assembly"). When a section header appears, insert a distinct heading item prefixed with "## " (e.g. "## Sauce:", "## Pasta:") right before that section's steps.
 - If servings or cook times are not stated, set them to null.
 - Output ONLY the JSON object.`
 
@@ -340,9 +345,14 @@ export function heuristicExtractSocialRecipe(text: string): Record<string, unkno
     const cleaned = cleanLine(raw)
     if (!cleaned) continue
 
-    // Detect section headers like "Sauce:" or "Filling:"
-    if (/^[a-zA-Z\s]{2,30}:$/.test(cleaned) || /^##\s+[a-zA-Z\s]{2,30}$/.test(cleaned)) {
-      const label = cleaned.replace(/[:#]/g, '').trim()
+    // Detect section headers like "Sauce:", "Filling:", "## Sauce", "For the Sauce:", "**Sauce**:"
+    if (
+      /^[a-zA-Z\s]{2,30}:$/.test(cleaned) ||
+      /^##\s+[a-zA-Z\s]{2,30}$/.test(cleaned) ||
+      /^(?:For the\s+)?[a-zA-Z\s]{2,30}(?:\s*:|\s*[-–—]\s*)$/i.test(cleaned) ||
+      /^\*\*[^*]{2,30}\*\*:?$/.test(cleaned)
+    ) {
+      const label = cleaned.replace(/[:#*]/g, '').replace(/^For the\s+/i, '').replace(/[-–—]$/, '').trim()
       stepTexts.push(`## ${label}`)
       continue
     }

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { imageUrl, submitOp, type RecipeSummary } from '../lib/api'
 import { inferSlot, SLOT_SECTION_LABELS } from '../lib/slots'
 import { Link } from '../router'
-import { IconPlus } from './BlendIcons'
+import { IconPlus, getCuisineFlag } from './BlendIcons'
 import { recipeAccent, RecipeTile } from './RecipePlaceholderArt'
 
 /**
@@ -159,7 +159,10 @@ export function RecipeListRow({ recipe, onAdded }: { recipe: RecipeSummary; onAd
               </span>
             )}
           </span>
-          <span className="text-[11.5px] font-semibold text-neutral-600">{meta}</span>
+          <span className="flex items-center gap-1.5 text-[11.5px] font-semibold text-neutral-600">
+            {recipe.cuisine && getCuisineFlag(recipe.cuisine, { size: 14 })}
+            <span>{meta}</span>
+          </span>
         </span>
       </Link>
       <button

@@ -37,16 +37,18 @@ export interface ParsedStep {
 }
 
 /**
- * Header grammar (Expansion §3.1.2): a markdown heading (`#`–`###`), or a
- * short colon-terminated line (1–40 chars) with no sentence punctuation.
+ * Header grammar (Expansion §3.1.2, §4.5): a markdown heading (`#`–`###`),
+ * bold markdown (`**Header**`), culinary section prefixes (`For the Sauce:`,
+ * `Glaze -`), or a short colon-terminated line (1–40 chars) with no sentence punctuation.
  * Verified against all 325 existing steps in D1 (0 matches).
  */
-export const PART_HEADER_RE = /^\s*(?:#{1,3}\s+(.{1,40}?)|([^.!?:]{1,40}):)\s*$/
+export const PART_HEADER_RE =
+  /^\s*(?:#{1,3}\s+(.{1,40}?)|(?:\*\*(.{2,35})\*\*:?)|(?:(?:For the\s+)?([A-Za-z0-9 &/-]{2,35})(?:\s*:|\s*[-–—]\s*))|([^.!?:]{1,40}):)\s*$/i
 
 export function parsePartHeader(line: string): string | null {
   const match = PART_HEADER_RE.exec(line)
   if (!match) return null
-  const raw = (match[1] ?? match[2] ?? '').replace(/:\s*$/, '').trim()
+  const raw = (match[1] ?? match[2] ?? match[3] ?? match[4] ?? '').replace(/:\s*$/, '').trim()
   if (raw.length < 1 || raw.length > 40) return null
   return raw
 }

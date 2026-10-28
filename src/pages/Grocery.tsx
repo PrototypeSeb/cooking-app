@@ -246,48 +246,64 @@ function WhyPanel({
   onSkip?: (reason: SkipReason) => void
   onStartSubstitute?: () => void
 }) {
+  const aggregateQty =
+    item.amountTotal !== null
+      ? `${formatAmount(item.amountTotal)}${item.unit ? ` ${item.unit}` : ''}${item.sources.length > 1 ? ' in all' : ''}`
+      : 'Amount not specified'
+
   return (
-    <div className="mt-2 flex w-full flex-col gap-1.5 rounded-[18px] bg-neutral-100 px-3 py-2.5 text-left">
-      <span className="text-[10px] font-extrabold tracking-[0.12em] text-accent-800">WHY IT'S HERE</span>
-      <span className="text-[12.5px] leading-[1.45] font-semibold text-neutral-800">
-        {item.amountTotal !== null
-          ? `${formatAmount(item.amountTotal)}${item.unit ? ` ${item.unit}` : ''}${item.sources.length > 1 ? ' in all' : ''}`
-          : 'Amount not specified'}
-      </span>
-      {item.source === 'staple' && (
-        <span className="text-[12.5px] leading-[1.45] font-semibold text-neutral-700">
-          A staple you may be out of — not tied to anything in your pool.
+    <div className="mt-2 flex w-full flex-col gap-2 rounded-[18px] bg-neutral-100 p-3 text-left">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[10px] font-extrabold tracking-[0.12em] text-accent-800">WHY IT'S HERE</span>
+        <span className="inline-flex items-center rounded-full bg-neutral-200/80 px-2.5 py-0.5 text-[11.5px] font-bold tabular-nums text-neutral-800">
+          {aggregateQty}
         </span>
+      </div>
+      {item.source === 'staple' && (
+        <p className="text-[12.5px] leading-[1.45] font-semibold text-neutral-700">
+          A staple you may be out of — not tied to anything in your pool.
+        </p>
       )}
-      {item.source === 'manual' && <span className="text-[12.5px] leading-[1.45] font-semibold text-neutral-700">Added by hand.</span>}
+      {item.source === 'manual' && (
+        <p className="text-[12.5px] leading-[1.45] font-semibold text-neutral-700">Added by hand.</p>
+      )}
       {item.sources.length > 0 && (
-        <ul className="flex flex-col gap-1">
+        <ul className="flex flex-col gap-1.5 pt-0.5">
           {item.sources.map((s) => (
-            <li key={`${s.recipeId}-${s.amount}-${s.unit}`} className="flex items-baseline justify-between gap-3">
-              <Link to={`/recipes/${s.recipeSlug}`} className="min-w-0 flex-1 text-[12.5px] leading-[1.45] font-semibold text-accent-800 underline hover:text-accent-700">
+            <li
+              key={`${s.recipeId}-${s.amount}-${s.unit}`}
+              className="flex items-baseline justify-between gap-3 text-[12.5px] leading-[1.45] font-semibold"
+            >
+              <Link
+                to={`/recipes/${s.recipeSlug}`}
+                className="min-w-0 flex-1 truncate text-accent-800 underline hover:text-accent-700"
+              >
                 {s.recipeTitle}
               </Link>
-              {s.amount !== null && (
-                <span className="shrink-0 text-[12px] font-semibold text-neutral-700">
-                  {formatAmount(s.amount)}
-                  {s.unit ? ` ${s.unit}` : ''}
-                </span>
-              )}
+              <span className="shrink-0 text-[12px] font-semibold tabular-nums text-neutral-700">
+                {s.amount !== null
+                  ? `${formatAmount(s.amount)}${s.unit ? ` ${s.unit}` : ''}`
+                  : 'amount not specified'}
+              </span>
             </li>
           ))}
         </ul>
       )}
       {item.source !== 'staple' && item.source !== 'manual' && item.sources.length === 0 && (
-        <span className="text-[12.5px] font-semibold text-neutral-700">No planned recipes to show.</span>
+        <p className="text-[12.5px] font-semibold text-neutral-700">No planned recipes to show.</p>
       )}
       {onShowIngredient && (
-        <button type="button" onClick={onShowIngredient} className="self-start pt-0.5 text-[12.5px] font-bold text-accent-800 underline hover:text-accent-700">
+        <button
+          type="button"
+          onClick={onShowIngredient}
+          className="self-start pt-0.5 text-[12.5px] font-bold text-accent-800 underline hover:text-accent-700"
+        >
           About {item.name}
         </button>
       )}
       {onSkip && onStartSubstitute && item.status === 'needed' && (
-        <div className="flex flex-wrap items-center gap-1.5 pt-2 mt-1 border-t border-neutral-200/80">
-          <span className="text-[10px] font-extrabold tracking-[0.1em] text-neutral-500 mr-1">SKIP</span>
+        <div className="mt-1 flex flex-wrap items-center gap-1.5 border-t border-neutral-200/80 pt-2">
+          <span className="mr-1 text-[10px] font-extrabold tracking-[0.1em] text-neutral-500">SKIP</span>
           <button
             type="button"
             onClick={() => onSkip('have_it')}
@@ -403,13 +419,17 @@ function ItemRow({
           }}
           aria-label={`${resolved ? 'Put back' : 'Got it'} — ${item.name}`}
           aria-pressed={isCheckedVisual}
-          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full ${FOCUS_RING} ${
-            isCheckedVisual
-              ? 'blend-pop bg-sage-600 text-white hover:bg-sage-700'
-              : 'border-[2.5px] border-neutral-500 bg-neutral-0 text-transparent hover:bg-neutral-50'
-          }`}
+          className={`flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full ${FOCUS_RING}`}
         >
-          <IconCheck size={20} />
+          <span
+            className={`flex h-6 w-6 items-center justify-center rounded-full transition-colors ${
+              isCheckedVisual
+                ? 'blend-pop bg-sage-600 text-white'
+                : 'border-[2px] border-neutral-500 bg-neutral-0 text-transparent hover:border-neutral-600'
+            }`}
+          >
+            <IconCheck size={14} strokeWidth={3} />
+          </span>
         </button>
 
         <button

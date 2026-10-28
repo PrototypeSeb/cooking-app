@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { getCuisineFlag } from './BlendIcons'
 
 /**
  * §9.5 point 3: "Anything unmatched gets a clean typographic placeholder
@@ -180,8 +181,9 @@ export function RecipePlaceholderArt({
       {cuisine && (
         <>
           <span aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-1/2" style={{ background: SCRIM }} />
-          <span className="absolute bottom-2 left-2.5 text-[10px] font-extrabold tracking-[0.11em] text-white uppercase">
-            {cuisine}
+          <span className="absolute bottom-2 left-2.5 flex items-center gap-1.5 text-[10px] font-extrabold tracking-[0.11em] text-white uppercase">
+            {getCuisineFlag(cuisine, { size: 14 })}
+            <span>{cuisine}</span>
           </span>
         </>
       )}
@@ -240,7 +242,7 @@ export function RecipeTile({
           />
           {cuisine && <span aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-1/2" style={{ background: SCRIM }} />}
           {cuisine && (
-            <span className="absolute bottom-2 left-2.5 text-[10px] font-extrabold tracking-[0.11em] text-white uppercase">{cuisine}</span>
+            <span className="absolute bottom-2 left-2.5 flex items-center gap-1.5 text-[10px] font-extrabold tracking-[0.11em] text-white uppercase">{getCuisineFlag(cuisine, { size: 14 })}<span>{cuisine}</span></span>
           )}
         </>
       ) : (

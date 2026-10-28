@@ -123,11 +123,7 @@ const SECTION_COUNTS: Record<PickSlot, number> = {
  * question ("what do I need to make ahead?"), and it carries the
  * required-component list, which nothing else does.
  */
-const PICK_SECTIONS: ReadonlyArray<{ key: string; label: string; slots: PickSlot[] }> = [
-  { key: 'dinner', label: 'Dinners', slots: ['dinner'] },
-  { key: 'other', label: 'Other Meals', slots: ['lunch', 'breakfast', 'snack'] },
-  { key: 'batch_prep', label: 'Batch prep', slots: ['batch_prep'] },
-]
+const RECOMMENDATION_SLOTS: readonly PickSlot[] = ['dinner', 'lunch', 'breakfast', 'snack']
 
 const REASON_LABELS: Record<string, string> = {
   cuisine: 'Cuisine you picked',
@@ -663,14 +659,7 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
     // effect causes, so depending on it would loop.
   }, [options])
 
-  const cardsBySlot = useMemo(() => {
-    const map = new Map<PickSlot, PickCard[]>()
-    for (const card of result?.cards ?? []) {
-      if (!map.has(card.slot)) map.set(card.slot, [])
-      map.get(card.slot)!.push(card)
-    }
-    return map
-  }, [result])
+
 
   /**
    * A single card's reroll pins every OTHER card currently on screen —
@@ -692,7 +681,7 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
 
   /** A section's own reroll: pins every card OUTSIDE that slot, excludes
    * every card currently IN it, so only that section's suggestions change. */
-  async function rerollSection(slots: PickSlot[]) {
+  async function rerollSection(slots: readonly PickSlot[]) {
     if (result === null) return
     const inSection = result.cards.filter((c) => slots.includes(c.slot))
     const pinned = result.cards.filter((c) => !slots.includes(c.slot)).map((c) => ({ slot: c.slot, recipeId: c.recipeId }))
@@ -876,32 +865,52 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
    */
   const neededComponents = plan?.requiredComponents ?? []
 
-  function pickSection(def: (typeof PICK_SECTIONS)[number]) {
-    const cards = def.slots.flatMap((s) => cardsBySlot.get(s) ?? [])
-    const requested = def.slots.reduce((n, s) => n + requestedCountFor(s), 0)
-    const shortfalls = (result?.shortfalls ?? []).filter((s) => def.slots.includes(s.slot))
-    const carriesBreakfast = def.slots.includes('breakfast')
-    const isBatchPrep = def.key === 'batch_prep'
-    const hasRotation = carriesBreakfast && (result?.breakfasts.length ?? 0) > 0
-    const hasNudge = carriesBreakfast && result?.nudge != null && !nudgeDismissed
-    const hasNeededComponents = isBatchPrep && neededComponents.length > 0
+  const activeRecommendationSlots = useMemo(() => {
+    if (slots.length === 0) return RECOMMENDATION_SLOTS
+    return RECOMMENDATION_SLOTS.filter((s) => slots.includes(s))
+  }, [slots])
 
-    // Breakfast's rotation/nudge and batch prep's required-component list
-    // come from their own server-side logic, not the ranked `cards` list —
-    // they render regardless of whether suggestions were asked for.
-    // Everything else only shows once something was actually requested.
-    if (requested === 0 && cards.length === 0 && !hasRotation && !hasNudge && !hasNeededComponents) return null
+  const recommendationCards = useMemo(() => {
+    return (result?.cards ?? []).filter((c) => activeRecommendationSlots.includes(c.slot))
+  }, [result?.cards, activeRecommendationSlots])
+
+  const requestedRecommendationCount = useMemo(() => {
+    return activeRecommendationSlots.reduce((n, s) => n + requestedCountFor(s), 0)
+  }, [activeRecommendationSlots, slots])
+
+  const recommendationShortfalls = useMemo(() => {
+    return (result?.shortfalls ?? []).filter((s) => activeRecommendationSlots.includes(s.slot))
+  }, [result?.shortfalls, activeRecommendationSlots])
+
+  const carriesBreakfast = activeRecommendationSlots.includes('breakfast')
+  const hasRotation = carriesBreakfast && (result?.breakfasts.length ?? 0) > 0
+  const hasNudge = carriesBreakfast && result?.nudge != null && !nudgeDismissed
+
+  const batchCards = useMemo(() => {
+    return (result?.cards ?? []).filter((c) => c.slot === 'batch_prep')
+  }, [result?.cards])
+
+  const requestedBatchPrepCount = requestedCountFor('batch_prep')
+  const batchShortfalls = useMemo(() => {
+    return (result?.shortfalls ?? []).filter((s) => s.slot === 'batch_prep')
+  }, [result?.shortfalls])
+  const hasNeededComponents = neededComponents.length > 0
+
+  function renderSuggestionsSection() {
+    if (requestedRecommendationCount === 0 && recommendationCards.length === 0 && !hasRotation && !hasNudge) {
+      return null
+    }
 
     return (
-      <section key={def.key} className="flex flex-col gap-2.5 rounded-[26px] bg-neutral-0 p-3 shadow-sm shadow-neutral-900/8">
+      <section className="flex flex-col gap-2.5 rounded-[26px] bg-neutral-0 p-3 shadow-sm shadow-neutral-900/8">
         <div className="flex items-center justify-between gap-2 px-1">
-          <h2 className="text-[19px]">{def.label}</h2>
-          {requested > 0 && (
+          <h2 className="text-[19px]">Suggestions</h2>
+          {requestedRecommendationCount > 0 && (
             <button
               type="button"
-              onClick={() => rerollSection(def.slots)}
+              onClick={() => rerollSection(activeRecommendationSlots)}
               disabled={busy}
-              aria-label={`Reroll ${def.label}`}
+              aria-label="Reroll suggestions"
               className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-neutral-50 text-neutral-700 hover:bg-neutral-100 disabled:opacity-50 ${FOCUS_RING}`}
             >
               <IconRefresh size={16} strokeWidth={2.9} />
@@ -909,12 +918,8 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
           )}
         </div>
 
-        {hasNeededComponents && <NeededComponents items={neededComponents} added={added} busy={busy} onAdd={addComponent} />}
-
         {carriesBreakfast && hasRotation && (
           <div className="flex flex-col gap-1.5">
-            {/* §6.4.1: breakfasts are deliberately never asked about for
-                the rotation itself — it fills in on its own. */}
             <p className="text-[12.5px] font-semibold text-neutral-600">From your standing rotation.</p>
             <ul className="flex flex-wrap gap-1.5">
               {result!.breakfasts.map((b) => (
@@ -949,30 +954,84 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
           </div>
         )}
 
-        {shortfalls.length > 0 && (
+        {recommendationShortfalls.length > 0 && (
           <p className="rounded-[22px] bg-accent-100 px-3 py-2.5 text-xs font-semibold text-accent-900">
-            {shortfalls.map((s) => `Only found ${s.filled} of ${s.requested} that fit`).join(' · ')} — try loosening a filter.
+            {recommendationShortfalls.map((s) => `Only found ${s.filled} of ${s.requested} that fit`).join(' · ')} — try loosening a filter.
           </p>
         )}
 
-        {cards.length > 0 && boardView === 'grid' && (
+        {recommendationCards.length > 0 && boardView === 'grid' && (
           <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-            {cards.map((card) => (
+            {recommendationCards.map((card) => (
               <SuggestionCard key={card.recipeId} card={card} added={added.includes(card.recipeId)} busy={busy} onAdd={() => addCard(card)} onReroll={() => reroll(card)} />
             ))}
           </div>
         )}
-        {cards.length > 0 && boardView === 'list' && (
+        {recommendationCards.length > 0 && boardView === 'list' && (
           <ul className="flex flex-col gap-2">
-            {cards.map((card) => (
+            {recommendationCards.map((card) => (
               <SuggestionRow key={card.recipeId} card={card} added={added.includes(card.recipeId)} busy={busy} onAdd={() => addCard(card)} onReroll={() => reroll(card)} />
             ))}
           </ul>
         )}
 
-        {requested > 0 && cards.length === 0 && !busy && (
+        {requestedRecommendationCount > 0 && recommendationCards.length === 0 && !busy && (
           <p className="px-1.5 text-[13px] font-semibold text-neutral-600">
-            Nothing matches for {def.label.toLowerCase()} — loosen a filter, or clear them all above.
+            Nothing matches — loosen a filter, or clear them all above.
+          </p>
+        )}
+      </section>
+    )
+  }
+
+  function renderBatchPrepSection() {
+    if (requestedBatchPrepCount === 0 && batchCards.length === 0 && !hasNeededComponents) {
+      return null
+    }
+
+    return (
+      <section className="flex flex-col gap-2.5 rounded-[26px] bg-neutral-0 p-3 shadow-sm shadow-neutral-900/8">
+        <div className="flex items-center justify-between gap-2 px-1">
+          <h2 className="text-[19px]">Batch prep</h2>
+          {requestedBatchPrepCount > 0 && (
+            <button
+              type="button"
+              onClick={() => rerollSection(['batch_prep'])}
+              disabled={busy}
+              aria-label="Reroll Batch prep"
+              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-neutral-50 text-neutral-700 hover:bg-neutral-100 disabled:opacity-50 ${FOCUS_RING}`}
+            >
+              <IconRefresh size={16} strokeWidth={2.9} />
+            </button>
+          )}
+        </div>
+
+        {hasNeededComponents && <NeededComponents items={neededComponents} added={added} busy={busy} onAdd={addComponent} />}
+
+        {batchShortfalls.length > 0 && (
+          <p className="rounded-[22px] bg-accent-100 px-3 py-2.5 text-xs font-semibold text-accent-900">
+            {batchShortfalls.map((s) => `Only found ${s.filled} of ${s.requested} that fit`).join(' · ')} — try loosening a filter.
+          </p>
+        )}
+
+        {batchCards.length > 0 && boardView === 'grid' && (
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+            {batchCards.map((card) => (
+              <SuggestionCard key={card.recipeId} card={card} added={added.includes(card.recipeId)} busy={busy} onAdd={() => addCard(card)} onReroll={() => reroll(card)} />
+            ))}
+          </div>
+        )}
+        {batchCards.length > 0 && boardView === 'list' && (
+          <ul className="flex flex-col gap-2">
+            {batchCards.map((card) => (
+              <SuggestionRow key={card.recipeId} card={card} added={added.includes(card.recipeId)} busy={busy} onAdd={() => addCard(card)} onReroll={() => reroll(card)} />
+            ))}
+          </ul>
+        )}
+
+        {requestedBatchPrepCount > 0 && batchCards.length === 0 && !hasNeededComponents && !busy && (
+          <p className="px-1.5 text-[13px] font-semibold text-neutral-600">
+            Nothing matches for batch prep — loosen a filter, or clear them all above.
           </p>
         )}
       </section>
@@ -1072,7 +1131,8 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
         <span className="text-xs font-bold text-sage-800">{totalAdded} added</span>
       </div>
 
-      {PICK_SECTIONS.map((def) => pickSection(def))}
+      {renderSuggestionsSection()}
+      {renderBatchPrepSection()}
 
       <button
         type="button"

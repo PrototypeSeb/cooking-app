@@ -158,4 +158,12 @@ describe('vague ingredients — the stragglers, not the real generics', () => {
     const rows = [ing(1, 'Salami', 1), ing(2, 'Dominican Salami', 1)]
     expect(vagueFor(rows, 'Salami')).toBeDefined()
   })
+
+  it('filters out candidates that have been dismissed', () => {
+    const rows = [ing(1, 'Flour', 2), ing(2, 'All Purpose Flour', 16), ing(3, 'Bread Flour', 3)]
+    const isDismissed = (a: number, b: number) => (a === 1 && b === 2) || (a === 2 && b === 1)
+    const groups = buildVagueGroupsForTest(rows, isDismissed)
+    const g = groups.find((grp) => grp.ingredient.name === 'Flour')!
+    expect(g.candidates.map((c) => c.name)).toEqual(['Bread Flour'])
+  })
 })

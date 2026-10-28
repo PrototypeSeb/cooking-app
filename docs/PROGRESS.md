@@ -5742,3 +5742,32 @@ Third phase of `Project Planning/Cooking-App-Expansion/PRD-EXPANSION.md`
 - **Design System & Code Hygiene:**
   - Replaced off-palette `emerald-*` and `amber-*` classes in `NutritionGapsSheet.tsx` and `RecipeDetail.tsx` with Blend's `sage-*` and `accent-*` tokens, and increased touch targets in `NutritionGapsSheet.tsx` and `IngredientDetailModal.tsx` to `>= 44px`.
   - Consolidated duplicate `STORE_OPTIONS`, `parseAmountInput`, and `parseJsonArray` helpers, removed dead `isToday` helper from `src/lib/format.ts`, and pruned 4 stale `.claude/worktrees/` git worktrees.
+
+
+## Post-Expansion Enhancements (2026-10-28, Session 20 — Phases 1–5 Complete, deployed `41be9077`)
+
+### Shipped
+
+- **Phase 1: DB & Category Restructure (`workers/api/migrations/0014_categories_and_dismissals.sql`):**
+  - Consolidated 22 legacy ingredient categories into 11 canonical grocery aisles (`Produce`, `Meat & Seafood`, `Dairy & Refrigerated`, `Pantry & Dry Goods`, `Baking & Spices`, `Oils, Vinegars & Condiments`, `Canned Goods & Broths`, `Bakery & Bread`, `Frozen`, `Beverages`, `Household & Other`).
+  - Added `ingredient_duplicate_dismissals` table and `ingredient.dismiss_duplicate` / `ingredient.undismiss_duplicate` ops in `workers/api/src/routes/ops.ts` to persistently track dismissed ingredient duplicate pairs.
+  - Filtered dismissed duplicate pairs from `GET /api/ingredients/duplicates` in `workers/api/src/routes/duplicates.ts`.
+- **Phase 2: Icon System & Visuals (`src/components/BlendIcons.tsx`, `RecipeCard.tsx`, `RecipeDetail.tsx`, `RecipePlaceholderArt.tsx`, `src/lib/grocery-groups.ts`):**
+  - Transcribed 11 Lucide category icons (`getCategoryIcon`) and 20 national/regional Circle-Flags (`getCuisineFlag`) into zero-dependency inline SVG helpers with accessible fallback labels.
+  - Updated recipe card badges, recipe detail hero headers, and placeholder art badges to display regional cuisine flags.
+  - Defined 11-category tint mapping (`TINTS`) in `src/lib/grocery-groups.ts` for consistent location chip styling.
+- **Phase 3: Pantry & Grocery UX (`src/pages/Pantry.tsx`, `Grocery.tsx`, `RecipeGaps.tsx`, `StaplesPass.tsx`, `Settings.tsx`):**
+  - Introduced a sticky horizontal category pill bar with smooth-scrolling category jumps and active location tint highlighting in `Pantry.tsx`.
+  - Compacted the Grocery list item visual circle to 24px (`h-6 w-6`, `IconCheck size={14}`) while strictly maintaining `>= 44px` touch targets.
+  - Redesigned `WhyPanel` into a clean two-column layout: left column displays contributing recipe titles with slot badges, right column displays tabular amounts.
+  - Added in-app spinning data refresh buttons across `/cleanup`, `/gaps`, `/staples`, and `Settings.tsx` hub cards.
+- **Phase 4: Recipe Ingestion & Cleanup (`src/pages/AddRecipe.tsx`, `IngredientCleanup.tsx`, `workers/api/src/import/`):**
+  - Added an inline searchable combobox to `AddRecipe.tsx` ingredient rows, enabling linking raw strings directly to canonical master ingredients during recipe drafting.
+  - Implemented open-graph and hero image extraction (`extractOgImage` in `workers/api/src/import/scrape.ts`), remote photo ingestion (`addRecipePhoto` in `workers/api/src/routes/photos.ts`), and an "Include cover photo" toggle in `AddRecipe.tsx`.
+  - Cleaned UI copy to "hide the machinery" (removed AI subtitles and model references).
+  - Added "Keep both (Not a duplicate)" dismissal actions with undo affordances to `DuplicatePairCard` and `VagueIngredientCard` in `IngredientCleanup.tsx`.
+  - Strengthened multi-part recipe parsing in `steps.ts` and `scrape.ts` to match culinary prefixes (`"For the..."`) and markdown/HTML section headings.
+- **Phase 5: Cook Mode & Meal Planning (`src/components/CookMode.tsx`, `src/pages/Pick.tsx`):**
+  - Added Step 0 "Mise en place" intro screen to Cook Mode (`src/components/CookMode.tsx`): complete scaled ingredients list, interactive servings stepper (`½× / 1× / 2× / 3×`), `oz / g` mass toggle, and per-row weight unit conversion.
+  - Guarded left knuckle tap and disabled Back on Step 0; enabled Back on Step 1 to return to Step 0; hidden Amounts drawer on Step 0 and revealed from Step 1 onward.
+  - Unified meal planning recommendation box in `Pick.tsx`: eliminated separate Dinners / Other Meals split in favor of a single filtered Suggestions section with scoped reroll, slot badges, and quiet Batch Prep attribution.

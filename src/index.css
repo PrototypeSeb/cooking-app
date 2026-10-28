@@ -270,10 +270,10 @@ h3 {
 /* Blend's sections are wide soft rectangles; a visible scrollbar gutter
    inside one cuts across the radius. Applied to the horizontal strips
    only — the page itself keeps its scrollbar. */
-.blend-no-scrollbar {
+.no-scrollbar, .blend-no-scrollbar {
   scrollbar-width: none;
 }
-.blend-no-scrollbar::-webkit-scrollbar {
+.no-scrollbar::-webkit-scrollbar, .blend-no-scrollbar::-webkit-scrollbar {
   width: 0;
   height: 0;
 }

@@ -949,3 +949,65 @@ describe('Grocery — in-store wake-lock toggle (Expansion §3.5.3)', () => {
     localStorage.clear()
   })
 })
+describe('Grocery — UX refinements (checkbox sizing & WhyPanel redesign)', () => {
+  it('preserves >=44px outer touch target while rendering a 24px inner check circle', async () => {
+    const list = makeList({
+      items: [{ ...makeList().items[0], id: 1, name: 'Bacon', status: 'needed' }],
+    })
+    vi.spyOn(api, 'fetchGroceryList').mockResolvedValue(list)
+
+    render(<Grocery onUnauthorized={vi.fn()} />)
+    await screen.findByText('Bacon')
+
+    const button = screen.getByRole('button', { name: 'Got it — Bacon' })
+    expect(button.className).toContain('min-h-[44px]')
+    expect(button.className).toContain('min-w-[44px]')
+
+    // Inner circle is 24px (h-6 w-6)
+    const innerCircle = button.querySelector('span')
+    expect(innerCircle).toBeInTheDocument()
+    expect(innerCircle?.className).toContain('h-6')
+    expect(innerCircle?.className).toContain('w-6')
+
+    // SVG icon inside inner circle is size 14
+    const svg = innerCircle?.querySelector('svg')
+    expect(svg).toBeInTheDocument()
+    expect(svg?.getAttribute('width')).toBe('14')
+    expect(svg?.getAttribute('height')).toBe('14')
+  })
+
+  it('renders WhyPanel with top row aggregate quantity and two-column sources list (recipe on left, amount on right)', async () => {
+    const list = makeList({
+      items: [
+        {
+          ...makeList().items[0],
+          id: 1,
+          name: 'Olive Oil',
+          amountTotal: 2,
+          unit: 'tbsp',
+          sources: [
+            makeSource({ recipeId: 1, recipeTitle: 'Pasta Aglio', recipeSlug: 'pasta-aglio', amount: 2, unit: 'tbsp' }),
+            makeSource({ recipeId: 2, recipeTitle: 'Salad Dressing', amount: null, unit: null }),
+          ],
+        },
+      ],
+    })
+    vi.spyOn(api, 'fetchGroceryList').mockResolvedValue(list)
+
+    render(<Grocery onUnauthorized={vi.fn()} />)
+    await screen.findByText('Olive Oil')
+
+    fireEvent.click(screen.getByText('Olive Oil'))
+
+    expect(await screen.findByText("WHY IT'S HERE")).toBeInTheDocument()
+    expect(screen.getByText('2 tbsp in all')).toBeInTheDocument()
+
+    // Left column: recipe title link
+    const recipeLink = screen.getByRole('link', { name: 'Pasta Aglio' })
+    expect(recipeLink).toHaveAttribute('href', '/recipes/pasta-aglio')
+
+    // Right column: contributing quantities
+    expect(screen.getAllByText('2 tbsp')).toHaveLength(2)
+    expect(screen.getByText('amount not specified')).toBeInTheDocument()
+  })
+})

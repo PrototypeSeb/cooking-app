@@ -384,4 +384,102 @@ describe('IngredientCleanup — possible duplicates', () => {
     expect(await screen.findByText('still here')).toBeInTheDocument()
     expect(screen.queryByText(/Possible duplicates/)).not.toBeInTheDocument()
   })
+
+  it('header refresh button triggers immediate data reload', async () => {
+    const fetchQueue = vi.spyOn(api, 'fetchCleanupQueue').mockResolvedValue(makeQueue([makeGroup({ sampleText: 'Item 1' })]))
+    vi.spyOn(api, 'fetchDuplicateIngredients').mockResolvedValue({ totals: { pairs: 0, identical: 0 }, truncated: false, pairs: [] })
+    vi.spyOn(api, 'fetchPantry').mockResolvedValue({ categories: [], overdue: [], components: [], settings: {} })
+
+    render(<IngredientCleanup onUnauthorized={vi.fn()} />)
+    await screen.findByText('Item 1')
+    expect(fetchQueue).toHaveBeenCalledTimes(1)
+
+    const refreshBtn = screen.getByRole('button', { name: 'Refresh cleanup queue' })
+    expect(refreshBtn).toBeInTheDocument()
+
+    fetchQueue.mockResolvedValueOnce(makeQueue([makeGroup({ sampleText: 'Item 2' })]))
+    fireEvent.click(refreshBtn)
+
+    await waitFor(() => expect(fetchQueue).toHaveBeenCalledTimes(2))
+    expect(await screen.findByText('Item 2')).toBeInTheDocument()
+  })
+
+  it('dismisses a duplicate pair with "Keep both (Not a duplicate)", collapsing the card with an undo affordance', async () => {
+    vi.spyOn(api, 'fetchCleanupQueue').mockResolvedValue(makeQueue([makeGroup()]))
+    vi.spyOn(api, 'fetchDuplicateIngredients').mockResolvedValue({
+      totals: { pairs: 1, identical: 1 },
+      truncated: false,
+      pairs: [makeDup()],
+    })
+    const submitOp = vi.spyOn(api, 'submitOp').mockResolvedValue(true)
+
+    render(<IngredientCleanup onUnauthorized={vi.fn()} />)
+
+    const keepBothBtn = await screen.findByRole('button', { name: 'Keep both (Not a duplicate)' })
+    fireEvent.click(keepBothBtn)
+
+    await waitFor(() =>
+      expect(submitOp).toHaveBeenCalledWith('ingredient.dismiss_duplicate', {
+        sourceId: 1,
+        targetId: 2,
+      }),
+    )
+
+    expect(await screen.findByText(/Kept both “Scallions” and “Scallion”/)).toBeInTheDocument()
+    const undoBtn = screen.getByRole('button', { name: 'Undo' })
+    expect(undoBtn).toBeInTheDocument()
+
+    // Test Undo
+    fireEvent.click(undoBtn)
+    await waitFor(() =>
+      expect(submitOp).toHaveBeenCalledWith('ingredient.undismiss_duplicate', {
+        sourceId: 1,
+        targetId: 2,
+      }),
+    )
+    expect(await screen.findByRole('button', { name: 'Merge into “Scallions”' })).toBeInTheDocument()
+  })
+
+  it('dismisses a vague group with "Keep both (Not a duplicate)", submitting dismiss ops and supporting undo', async () => {
+    vi.spyOn(api, 'fetchCleanupQueue').mockResolvedValue(makeQueue([makeGroup()]))
+    vi.spyOn(api, 'fetchDuplicateIngredients').mockResolvedValue({
+      totals: { pairs: 0, identical: 0 },
+      truncated: false,
+      pairs: [],
+      vague: [
+        {
+          ingredient: { ingredientId: 10, name: 'Vinegar', usageCount: 2, defaultStore: null, neverPurchase: false, ingredientType: null },
+          candidates: [
+            { ingredientId: 11, name: 'White Vinegar', usageCount: 5, defaultStore: null, neverPurchase: false, ingredientType: null, adds: 'White' },
+          ],
+        },
+      ],
+    })
+    const submitOp = vi.spyOn(api, 'submitOp').mockResolvedValue(true)
+
+    render(<IngredientCleanup onUnauthorized={vi.fn()} />)
+
+    expect(await screen.findByText('Vague ingredients · 1')).toBeInTheDocument()
+    const keepBothBtn = screen.getByRole('button', { name: 'Keep both (Not a duplicate)' })
+    fireEvent.click(keepBothBtn)
+
+    await waitFor(() =>
+      expect(submitOp).toHaveBeenCalledWith('ingredient.dismiss_duplicate', {
+        sourceId: 10,
+        targetId: 11,
+      }),
+    )
+
+    expect(await screen.findByText(/Kept “Vinegar” as distinct/)).toBeInTheDocument()
+    const undoBtn = screen.getByRole('button', { name: 'Undo' })
+    fireEvent.click(undoBtn)
+
+    await waitFor(() =>
+      expect(submitOp).toHaveBeenCalledWith('ingredient.undismiss_duplicate', {
+        sourceId: 10,
+        targetId: 11,
+      }),
+    )
+    expect(await screen.findByRole('button', { name: 'Keep both (Not a duplicate)' })).toBeInTheDocument()
+  })
 })

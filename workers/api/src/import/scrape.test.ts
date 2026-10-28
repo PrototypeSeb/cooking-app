@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   extractJsonLdBlocks,
   extractMicrodataRecipe,
+  extractOgImage,
   fetchRecipeHtml,
   findRecipeNode,
   isBlockedHost,
@@ -679,5 +680,98 @@ describe('extractMicrodataRecipe', () => {
   it('returns null when no recipe microdata is present', () => {
     const html = '<html><body><h1>Not a recipe</h1><p>Just a blog post.</p></body></html>'
     expect(extractMicrodataRecipe(html)).toBeNull()
+  })
+
+  it('extracts section headers from <h3> / <strong> when HowToSection is absent', () => {
+    const html = `
+      <div itemscope itemtype="http://schema.org/Recipe">
+        <h1 itemprop="name">Spaghetti</h1>
+        <div itemprop="recipeInstructions">
+          <h3>For the Sauce:</h3>
+          <p>Crush tomatoes and simmer with garlic.</p>
+          <strong>Pasta:</strong>
+          <p>Boil spaghetti until al dente.</p>
+        </div>
+      </div>
+    `
+    const node = extractMicrodataRecipe(html)
+    expect(node).not.toBeNull()
+    const draft = toDraft(node!)
+    expect(draft.stepTexts).toEqual([
+      '## For the Sauce',
+      'Crush tomatoes and simmer with garlic.',
+      '## Pasta',
+      'Boil spaghetti until al dente.',
+    ])
+  })
+
+  it('falls back to og:image when microdata image is absent', () => {
+    const html = `
+      <meta property="og:image" content="https://example.com/og-hero.jpg" />
+      <div itemscope itemtype="http://schema.org/Recipe">
+        <h1 itemprop="name">Soup</h1>
+        <ul>
+          <li itemprop="recipeIngredient">1 onion</li>
+        </ul>
+      </div>
+    `
+    const node = extractMicrodataRecipe(html)
+    expect(node).not.toBeNull()
+    expect(node!.image).toBe('https://example.com/og-hero.jpg')
+  })
+})
+
+describe('extractOgImage', () => {
+  it('extracts og:image when property precedes content', () => {
+    const html = '<meta property="og:image" content="https://example.com/cover.jpg" />'
+    expect(extractOgImage(html)).toBe('https://example.com/cover.jpg')
+  })
+
+  it('extracts og:image when content precedes property', () => {
+    const html = '<meta content="https://example.com/cover2.jpg" property="og:image" />'
+    expect(extractOgImage(html)).toBe('https://example.com/cover2.jpg')
+  })
+
+  it('extracts og:image:secure_url or name="og:image"', () => {
+    const html = '<meta name="og:image:secure_url" content="https://example.com/secure.jpg" />'
+    expect(extractOgImage(html)).toBe('https://example.com/secure.jpg')
+  })
+
+  it('returns null when no og:image tag is present', () => {
+    const html = '<meta name="description" content="A great recipe" />'
+    expect(extractOgImage(html)).toBeNull()
+  })
+})
+
+describe('toDraft — og:image fallback', () => {
+  it('falls back to og:image from html when node.image is absent', () => {
+    const html = '<html><head><meta property="og:image" content="https://example.com/og.jpg"></head></html>'
+    const draft = toDraft(recipe({ name: 'Tacos' }), html)
+    expect(draft.imageUrl).toBe('https://example.com/og.jpg')
+  })
+
+  it('prefers node.image over og:image when both are present', () => {
+    const html = '<html><head><meta property="og:image" content="https://example.com/og.jpg"></head></html>'
+    const draft = toDraft(recipe({ name: 'Tacos', image: 'https://example.com/node.jpg' }), html)
+    expect(draft.imageUrl).toBe('https://example.com/node.jpg')
+  })
+})
+
+describe('toDraft — plain instruction HTML headers', () => {
+  it('converts <h3>, <h4>, and <strong> section headers into markdown ## headers', () => {
+    const draft = toDraft(
+      recipe({
+        recipeInstructions:
+          '<h3>Sauce</h3><p>Simmer the tomatoes.</p><h4>Assembly</h4><p>Toss with pasta.</p><strong>For the Garnish:</strong><p>Sprinkle basil.</p>',
+      }),
+    )
+    expect(draft.stepTexts).toEqual([
+      '## Sauce',
+      'Simmer the tomatoes.',
+      '## Assembly',
+      'Toss with pasta.',
+      '## Garnish:',
+      'Sprinkle basil.',
+    ])
   })
 })

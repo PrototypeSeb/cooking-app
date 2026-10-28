@@ -36,7 +36,7 @@ export function hasAnyMassIngredient(ingredients: readonly RecipeIngredientView[
   )
 }
 
-function formatServingsCount(servings: number): string {
+export function formatServingsCount(servings: number): string {
   const rounded = Math.round(servings * 100) / 100
   if (Number.isInteger(rounded)) return `${rounded}`
   return formatCulinaryFraction(rounded).text

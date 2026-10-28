@@ -28,8 +28,16 @@ describe('CookMode', () => {
     Reflect.deleteProperty(navigator, 'wakeLock')
   })
 
-  it('renders the first step, numbered, with its progress', () => {
+  it('renders step 0 Mise en place screen on initial open', () => {
     render(<CookMode title="Weeknight Chili" steps={steps} onClose={vi.fn()} />)
+    expect(screen.getByText('Prep · Mise en place')).toBeInTheDocument()
+    expect(screen.getByText('Gather Ingredients')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Start Cooking →' })).toBeInTheDocument()
+  })
+
+  it('advances from Mise en place to the first step, numbered, with its progress', () => {
+    render(<CookMode title="Weeknight Chili" steps={steps} onClose={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Start Cooking →' }))
     expect(screen.getByText('Step 1 of 3')).toBeInTheDocument()
     expect(screen.getByText(steps[0].text)).toBeInTheDocument()
     expect(screen.getByText('Weeknight Chili')).toBeInTheDocument()
@@ -51,6 +59,9 @@ describe('CookMode', () => {
     const back = screen.getByRole('button', { name: 'Back' })
     expect(back).toBeDisabled()
     fireEvent.click(back)
+    expect(screen.getByText('Prep · Mise en place')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start Cooking →' }))
     expect(screen.getByText('Step 1 of 3')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Next' }))
@@ -60,12 +71,16 @@ describe('CookMode', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Back' }))
     expect(screen.getByText('Step 1 of 3')).toBeInTheDocument()
     expect(screen.getByText(steps[0].text)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    expect(screen.getByText('Prep · Mise en place')).toBeInTheDocument()
   })
 
   it('reads as "Done" on the last step and calls onClose instead of advancing past it', () => {
     const onClose = vi.fn()
     render(<CookMode title="Weeknight Chili" steps={steps} onClose={onClose} />)
 
+    fireEvent.click(screen.getByRole('button', { name: 'Start Cooking →' }))
     fireEvent.click(screen.getByRole('button', { name: 'Next' }))
     fireEvent.click(screen.getByRole('button', { name: 'Next' }))
     expect(screen.getByText('Step 3 of 3')).toBeInTheDocument()
@@ -86,14 +101,21 @@ describe('CookMode', () => {
     render(<CookMode title="Weeknight Chili" steps={steps} onClose={vi.fn()} />)
 
     fireEvent.keyDown(window, { key: 'ArrowRight' })
+    expect(screen.getByText('Step 1 of 3')).toBeInTheDocument()
+
+    fireEvent.keyDown(window, { key: 'ArrowRight' })
     expect(screen.getByText('Step 2 of 3')).toBeInTheDocument()
 
     fireEvent.keyDown(window, { key: 'ArrowLeft' })
     expect(screen.getByText('Step 1 of 3')).toBeInTheDocument()
+
+    fireEvent.keyDown(window, { key: 'ArrowLeft' })
+    expect(screen.getByText('Prep · Mise en place')).toBeInTheDocument()
   })
 
   it('shows duration and passive state combined into the header line, and shows nothing when duration is null', () => {
     render(<CookMode title="Weeknight Chili" steps={steps} onClose={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Start Cooking →' }))
 
     expect(screen.queryByText(/min/)).not.toBeInTheDocument()
     expect(screen.queryByText(/hands off/)).not.toBeInTheDocument()
@@ -108,6 +130,7 @@ describe('CookMode', () => {
 
     const onClose = vi.fn()
     render(<CookMode title="Weeknight Chili" steps={steps} onClose={onClose} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Start Cooking →' }))
     expect(screen.getByText(steps[0].text)).toBeInTheDocument()
     expect(screen.queryByText('Screen stays on')).not.toBeInTheDocument()
 
@@ -146,7 +169,7 @@ describe('CookMode', () => {
     vi.setSystemTime(1_000_000)
 
     render(<CookMode title="Weeknight Chili" steps={steps} onClose={vi.fn()} />)
-    const main = screen.getByText(steps[0].text).closest('main')!
+    const main = screen.getByText('Gather Ingredients').closest('main')!
     vi.spyOn(main, 'getBoundingClientRect').mockReturnValue({
       left: 0,
       top: 0,
@@ -159,25 +182,37 @@ describe('CookMode', () => {
       toJSON: () => ({}),
     })
 
-    // Right 70% (x = 300 / 400 = 0.75) -> advances to Step 2
+    // On Step 0: Left 30% (x = 50 / 400) is guarded
+    fireEvent.pointerDown(main, { clientX: 50, clientY: 200 })
+    fireEvent.click(main, { clientX: 50, clientY: 200 })
+    expect(screen.getByText('Prep · Mise en place')).toBeInTheDocument()
+
+    // Right 70% (x = 300 / 400 = 0.75) -> advances to Step 1
+    vi.setSystemTime(1_001_000)
+    fireEvent.pointerDown(main, { clientX: 300, clientY: 200 })
+    fireEvent.click(main, { clientX: 300, clientY: 200 })
+    expect(screen.getByText('Step 1 of 3')).toBeInTheDocument()
+
+    // Right 70% after debounce -> advances to Step 2
+    vi.setSystemTime(1_002_000)
     fireEvent.pointerDown(main, { clientX: 300, clientY: 200 })
     fireEvent.click(main, { clientX: 300, clientY: 200 })
     expect(screen.getByText('Step 2 of 3')).toBeInTheDocument()
 
     // Immediate tap within 350ms debounce is ignored
-    vi.setSystemTime(1_000_200)
+    vi.setSystemTime(1_002_200)
     fireEvent.pointerDown(main, { clientX: 300, clientY: 200 })
     fireEvent.click(main, { clientX: 300, clientY: 200 })
     expect(screen.getByText('Step 2 of 3')).toBeInTheDocument()
 
     // Pointer drag > 10px is ignored even after debounce
-    vi.setSystemTime(1_001_000)
+    vi.setSystemTime(1_003_000)
     fireEvent.pointerDown(main, { clientX: 300, clientY: 200 })
     fireEvent.click(main, { clientX: 325, clientY: 200 })
     expect(screen.getByText('Step 2 of 3')).toBeInTheDocument()
 
     // Left 30% (x = 50 / 400 = 0.125) after debounce -> goes back to Step 1
-    vi.setSystemTime(1_002_000)
+    vi.setSystemTime(1_004_000)
     fireEvent.pointerDown(main, { clientX: 50, clientY: 200 })
     fireEvent.click(main, { clientX: 50, clientY: 200 })
     expect(screen.getByText('Step 1 of 3')).toBeInTheDocument()
@@ -193,6 +228,9 @@ describe('CookMode', () => {
     ]
     const onClose = vi.fn()
     render(<CookMode slug="test-dish" title="Test Dish" steps={timerSteps} onClose={onClose} />)
+
+    // Advance from Step 0 to Step 1
+    fireEvent.click(screen.getByRole('button', { name: 'Start Cooking →' }))
 
     // Step 1 shows range chip "▶ Bake 5–7 min"
     const chip = screen.getByRole('button', { name: '▶ Bake 5–7 min' })
@@ -239,7 +277,7 @@ describe('CookMode', () => {
   it('offers a session resume prompt when a fresh (<12h) session exists', () => {
     const now = Date.now()
     const saved = createCookSession('weeknight-chili', SINGLE_PART_ID, now - 60_000)
-    saved.cursors[SINGLE_PART_ID].stepIndex = 1
+    saved.cursors[SINGLE_PART_ID].stepIndex = 2
     saved.timers = [
       {
         id: 't-1',
@@ -268,6 +306,9 @@ describe('CookMode', () => {
   it('renders multi-part switcher, preserves per-part cursors on tap/swipe, and hands off between parts before Done', () => {
     const onClose = vi.fn()
     render(<CookMode slug="baked-ziti" title="Baked Ziti" steps={multiPartSteps} onClose={onClose} />)
+
+    // Advance past Step 0 (Mise en place) to Step 1 of Sauce
+    fireEvent.click(screen.getByRole('button', { name: 'Start Cooking →' }))
 
     const nav = screen.getByRole('navigation', { name: 'Recipe parts' })
     expect(nav).toBeInTheDocument()
@@ -310,6 +351,9 @@ describe('CookMode', () => {
     vi.setSystemTime(1_000_000)
 
     render(<CookMode slug="baked-ziti" title="Baked Ziti" steps={multiPartSteps} onClose={vi.fn()} />)
+
+    // Start cooking (Step 1 Sauce)
+    fireEvent.click(screen.getByRole('button', { name: 'Start Cooking →' }))
 
     // Go to Sauce step 2 (passive, 25 min)
     fireEvent.click(screen.getByRole('button', { name: 'Next' }))
@@ -374,8 +418,8 @@ describe('CookMode', () => {
   it('names the active part and step in the multi-part session resume prompt', () => {
     const now = Date.now()
     const saved = createCookSession('baked-ziti', 'p:pasta-bake', now - 60_000)
-    saved.cursors['p:sauce'] = { stepIndex: 1, chunkIndex: 0, done: false }
-    saved.cursors['p:pasta-bake'] = { stepIndex: 1, chunkIndex: 0, done: false }
+    saved.cursors['p:sauce'] = { stepIndex: 2, chunkIndex: 0, done: false }
+    saved.cursors['p:pasta-bake'] = { stepIndex: 2, chunkIndex: 0, done: false }
     saveCookSession(saved)
 
     render(<CookMode slug="baked-ziti" title="Baked Ziti" steps={multiPartSteps} onClose={vi.fn()} />)
@@ -402,6 +446,9 @@ describe('CookMode', () => {
       />,
     )
 
+    // On Step 0, ingredients are displayed directly; advancing to Step 1 reveals the Amounts drawer handle
+    fireEvent.click(screen.getByRole('button', { name: 'Start Cooking →' }))
+
     // Handle reads "Amounts" at 1x
     fireEvent.click(screen.getByRole('button', { name: 'Amounts' }))
     expect(screen.getByRole('dialog', { name: 'Amounts' })).toBeInTheDocument()
@@ -424,6 +471,73 @@ describe('CookMode', () => {
     expect(screen.getByText(steps[0].text)).toBeInTheDocument()
   })
 })
+
+  it('displays full ingredients list grouped by part, scaled to servings on Step 0', () => {
+    const ingredients = [
+      { name: 'Ground Beef', amount: 0.75, unit: 'lb', prepNote: null, group: 'Chili Base', isOptional: false, ingredientId: 1 },
+      { name: 'Garlic', amount: 3, unit: 'clove', prepNote: 'minced', group: 'Chili Base', isOptional: false, ingredientId: 2 },
+    ]
+    const components: RecipeComponentView[] = [
+      {
+        slug: 'chili-sauce',
+        title: 'Chili Sauce',
+        isRequired: true,
+        inStock: false,
+        heroImageKey: null,
+        ingredients: [
+          { name: 'Tomato Paste', amount: 2, unit: 'tbsp', prepNote: null, group: null, isOptional: false, ingredientId: 3 },
+        ],
+        steps: [{ stepNumber: 1, text: 'Whisk tomato paste with broth.', durationMinutes: 5, isPassive: false, station: 'Stove' }],
+      },
+    ]
+
+    render(
+      <CookMode
+        slug="weeknight-chili"
+        title="Weeknight Chili"
+        servings={2}
+        ingredients={ingredients}
+        components={components}
+        steps={steps}
+        onClose={vi.fn()}
+      />,
+    )
+
+    // Renders Step 0 title and groups
+    expect(screen.getByText('Prep · Mise en place')).toBeInTheDocument()
+    expect(screen.getByText('Chili Sauce')).toBeInTheDocument()
+    expect(screen.getByText('Chili Base')).toBeInTheDocument()
+    expect(screen.getByText('Ground Beef')).toBeInTheDocument()
+    expect(screen.getByText('¾ lb')).toBeInTheDocument()
+    expect(screen.getByText('3 cloves')).toBeInTheDocument()
+    expect(screen.getByText('2 tbsp')).toBeInTheDocument()
+
+    // Scale to 2x (4 servings) via stepper
+    fireEvent.click(screen.getByRole('button', { name: '2×' }))
+    expect(screen.getByText('1½ lb')).toBeInTheDocument()
+    expect(screen.getByText('6 cloves')).toBeInTheDocument()
+    // 2 tbsp scaled to 2x = 4 tbsp = ¼ cup
+    expect(screen.getByText('¼ cup')).toBeInTheDocument()
+
+    // Toggle mass display to grams
+    fireEvent.click(screen.getByRole('button', { name: 'g' }))
+    expect(screen.getByText('680 g')).toBeInTheDocument()
+  })
+
+  it('restores a session saved at Step 0 cleanly', () => {
+    const now = Date.now()
+    const saved = createCookSession('weeknight-chili', SINGLE_PART_ID, now - 60_000)
+    saved.cursors[SINGLE_PART_ID].stepIndex = 0
+    saved.scale = 2
+    saveCookSession(saved)
+
+    render(<CookMode slug="weeknight-chili" title="Weeknight Chili" steps={steps} onClose={vi.fn()} />)
+    expect(screen.getByText('Pick up where you left off? Mise en place')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Resume' }))
+    expect(screen.getByText('Prep · Mise en place')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Start Cooking →' })).toBeInTheDocument()
+  })
 
 describe('stripStepMarkdown', () => {
   it('removes bold and strikethrough markers but keeps the text they wrapped', () => {

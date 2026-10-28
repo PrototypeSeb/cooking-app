@@ -15,6 +15,7 @@ import {
 import { isStandalone } from '../lib/offline/install-prompt'
 import { getTimings, subscribeTimings, type TimingEntry } from '../lib/timing'
 import { Link } from '../router'
+import { IconRefresh } from '../components/BlendIcons'
 
 /**
  * §8.4a: there's no way to measure real click-to-response latency from this
@@ -85,23 +86,54 @@ function ConnectionTimings() {
  * differently-shaped backlog living behind the same link — today only the
  * duplicate-ingredient pairs inside /cleanup, which would otherwise be
  * invisible until you opened it. */
-function HubRow({ to, title, detail, badge }: { to: string; title: string; detail: string; badge: string | null }) {
+function HubRow({
+  to,
+  title,
+  detail,
+  badge,
+  onRefresh,
+  refreshing,
+}: {
+  to: string
+  title: string
+  detail: string
+  badge: string | null
+  onRefresh?: () => void
+  refreshing?: boolean
+}) {
   return (
-    <Link
-      to={to}
-      className="flex min-h-11 items-center justify-between gap-3 rounded-xl border border-neutral-200 bg-neutral-0 p-4 hover:border-accent-400"
-    >
-      <span className="flex min-w-0 flex-col gap-0.5">
-        <span className="text-sm font-medium text-neutral-800">{title}</span>
-        <span className="text-xs text-neutral-600">{detail}</span>
-        {badge !== null && (
-          <span className="mt-1 w-fit rounded-full bg-accent-100 px-2 py-0.5 text-[10.5px] font-bold text-accent-800">{badge}</span>
-        )}
-      </span>
-      <span className="shrink-0 text-neutral-600" aria-hidden>
-        ›
-      </span>
-    </Link>
+    <div className="group relative flex items-center justify-between rounded-xl border border-neutral-200 bg-neutral-0 hover:border-accent-400">
+      <Link
+        to={to}
+        className="flex min-h-11 flex-1 items-center justify-between gap-3 p-4 pr-2"
+      >
+        <span className="flex min-w-0 flex-col gap-0.5">
+          <span className="text-sm font-medium text-neutral-800">{title}</span>
+          <span className="text-xs text-neutral-600">{detail}</span>
+          {badge !== null && (
+            <span className="mt-1 w-fit rounded-full bg-accent-100 px-2 py-0.5 text-[10.5px] font-bold text-accent-800">{badge}</span>
+          )}
+        </span>
+        <span className="shrink-0 text-neutral-600" aria-hidden>
+          ›
+        </span>
+      </Link>
+      {onRefresh && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.preventDefault()
+            e.stopPropagation()
+            onRefresh()
+          }}
+          disabled={refreshing}
+          aria-label={`Refresh ${title}`}
+          className="mr-3 flex h-9 w-9 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full text-neutral-400 hover:bg-neutral-100 hover:text-neutral-700 disabled:opacity-50"
+        >
+          <IconRefresh size={15} className={refreshing ? 'animate-spin text-accent-800' : ''} />
+        </button>
+      )}
+    </div>
   )
 }
 
@@ -131,6 +163,52 @@ export function Settings({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [duplicatePairs, setDuplicatePairs] = useState<number | null>(null)
   const [recipeGaps, setRecipeGaps] = useState<number | null>(null)
   const [stapleBacklog, setStapleBacklog] = useState<number | null>(null)
+  const [refreshingHub, setRefreshingHub] = useState<Record<string, boolean>>({})
+
+  async function refreshCleanup() {
+    setRefreshingHub((prev) => ({ ...prev, cleanup: true }))
+    try {
+      const [q, d] = await Promise.all([fetchCleanupQueue(), fetchDuplicateIngredients()])
+      setCleanupGroups(q.totals.groups)
+      setDuplicatePairs(d.totals.pairs + (d.totals.vague ?? 0))
+    } catch {
+      // ignore
+    } finally {
+      setRefreshingHub((prev) => ({ ...prev, cleanup: false }))
+    }
+  }
+
+  async function refreshGaps() {
+    setRefreshingHub((prev) => ({ ...prev, gaps: true }))
+    try {
+      const q = await fetchRecipeGaps()
+      setRecipeGaps(q.recipes.filter((r) => Object.values(r.gaps).some(Boolean)).length)
+    } catch {
+      // ignore
+    } finally {
+      setRefreshingHub((prev) => ({ ...prev, gaps: false }))
+    }
+  }
+
+  async function refreshStaples() {
+    setRefreshingHub((prev) => ({ ...prev, staples: true }))
+    try {
+      const p = await fetchPantry()
+      const n = p.categories.reduce(
+        (acc, c) => acc + c.items.filter((i) => i.sourcingType === 'Auto-Trigger' && i.status !== 'in_stock').length,
+        0,
+      )
+      setStapleBacklog(n)
+    } catch {
+      // ignore
+    } finally {
+      setRefreshingHub((prev) => ({ ...prev, staples: false }))
+    }
+  }
+
+  async function refreshAllHub() {
+    await Promise.all([refreshCleanup(), refreshGaps(), refreshStaples()])
+  }
 
   const load = useCallback(() => {
     setOffline(false)
@@ -253,7 +331,18 @@ export function Settings({ onUnauthorized }: { onUnauthorized: () => void }) {
           fine fallback: the page it links to says the real numbers itself.
           Ordered by how much of a sitting each one is, shortest first. */}
       <section className="flex flex-col gap-2">
-        <h2 className="px-1 text-[11px] font-extrabold tracking-[0.1em] text-neutral-600">FILL IN WHAT'S MISSING</h2>
+        <div className="flex items-center justify-between px-1">
+          <h2 className="text-[11px] font-extrabold tracking-[0.1em] text-neutral-600">FILL IN WHAT'S MISSING</h2>
+          <button
+            type="button"
+            onClick={refreshAllHub}
+            disabled={Object.values(refreshingHub).some(Boolean)}
+            aria-label="Refresh hub cards"
+            className="flex h-8 w-8 min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900 disabled:opacity-50"
+          >
+            <IconRefresh size={14} className={Object.values(refreshingHub).some(Boolean) ? 'animate-spin text-accent-800' : ''} />
+          </button>
+        </div>
 
         <HubRow
           to="/cleanup"
@@ -270,6 +359,8 @@ export function Settings({ onUnauthorized }: { onUnauthorized: () => void }) {
               ? null
               : `${duplicatePairs} to look at`
           }
+          onRefresh={refreshCleanup}
+          refreshing={refreshingHub.cleanup}
         />
 
         <HubRow
@@ -283,6 +374,8 @@ export function Settings({ onUnauthorized }: { onUnauthorized: () => void }) {
                 : `${recipeGaps} recipes need something`
           }
           badge={null}
+          onRefresh={refreshGaps}
+          refreshing={refreshingHub.gaps}
         />
 
         <HubRow
@@ -296,6 +389,8 @@ export function Settings({ onUnauthorized }: { onUnauthorized: () => void }) {
                 : `${stapleBacklog} staples are marked out of stock`
           }
           badge={null}
+          onRefresh={refreshStaples}
+          refreshing={refreshingHub.staples}
         />
       </section>
 

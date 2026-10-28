@@ -5,6 +5,7 @@ import { fetchRecipeDetail, imageUrl, OfflineError, submitOp, UnauthorizedError,
 import { canGoBack, Link, navigate } from '../router'
 import { uniqueSlug } from '../lib/slug'
 import { RecipePlaceholderArt } from '../components/RecipePlaceholderArt'
+import { getCuisineFlag } from '../components/BlendIcons'
 import { AddToPlanSheet } from '../components/AddToPlanSheet'
 import { NutritionGapsSheet } from '../components/NutritionGapsSheet'
 import { PhotoStrip } from '../components/PhotoStrip'
@@ -302,7 +303,12 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
             {recipe.origin && (
               <span className="rounded-full bg-neutral-100 px-2 py-0.5 font-medium text-neutral-600">{recipe.origin}</span>
             )}
-            {recipe.cuisine && <span>{recipe.cuisine}</span>}
+            {recipe.cuisine && (
+              <span className="inline-flex items-center gap-1.5">
+                {getCuisineFlag(recipe.cuisine, { size: 16 })}
+                <span>{recipe.cuisine}</span>
+              </span>
+            )}
             {recipe.cookTimeMinutes !== null && (
               <>
                 <span aria-hidden>·</span>

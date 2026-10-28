@@ -6,8 +6,12 @@
  * and stores it as R2 metadata so it's served honestly (routes/images.ts).
  * These tests assert the server side of that contract.
  */
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { addRecipePhoto } from './photos'
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
 
 interface PutCall {
   key: string
@@ -135,6 +139,95 @@ describe('addRecipePhoto', () => {
       full: `data:image/webp;base64,${TINY_B64}`,
     })
     expect(res.status).toBe(404)
+    expect(puts).toHaveLength(0)
+  })
+
+  it('downloads and stores a remote image URL with isHero true', async () => {
+    const { db, statements } = fakeDb()
+    const { bucket, puts } = fakeBucket()
+    const imageBytes = new Uint8Array([10, 20, 30, 40])
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(imageBytes, {
+        status: 200,
+        headers: { 'content-type': 'image/jpeg' },
+      }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const res = await addRecipePhoto(db, bucket, 'test-slug', {
+      imageUrl: 'https://example.com/scraped-hero.jpg',
+      isHero: true,
+    })
+
+    expect(res.status).toBe(200)
+    expect(fetchMock).toHaveBeenCalledWith('https://example.com/scraped-hero.jpg', expect.any(Object))
+    expect(puts).toHaveLength(3)
+    for (const put of puts) {
+      expect(put.contentType).toBe('image/jpeg')
+      expect(put.byteLength).toBe(4)
+    }
+    expect(statements).toContain('batch(1)')
+  })
+
+  it('rejects an invalid or blocked host imageUrl with status 400', async () => {
+    const { db } = fakeDb()
+    const { bucket, puts } = fakeBucket()
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+
+    const res = await addRecipePhoto(db, bucket, 'test-slug', {
+      imageUrl: 'http://127.0.0.1/private.jpg',
+      isHero: true,
+    })
+
+    expect(res.status).toBe(400)
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(puts).toHaveLength(0)
+  })
+
+  it('rejects an unsupported remote image content-type with status 422', async () => {
+    const { db } = fakeDb()
+    const { bucket, puts } = fakeBucket()
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(new Uint8Array([1, 2, 3]), {
+        status: 200,
+        headers: { 'content-type': 'image/gif' },
+      }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const res = await addRecipePhoto(db, bucket, 'test-slug', {
+      imageUrl: 'https://example.com/animation.gif',
+      isHero: true,
+    })
+
+    expect(res.status).toBe(422)
+    const json = (await res.json()) as { error: string }
+    expect(json.error).toMatch(/Unsupported image type "image\/gif"/)
+    expect(puts).toHaveLength(0)
+  })
+
+  it('rejects an oversized remote image with status 413', async () => {
+    const { db } = fakeDb()
+    const { bucket, puts } = fakeBucket()
+    // MAX_FULL_BYTES is 2 MB (2 * 1024 * 1024 = 2,097,152 bytes)
+    const bigBytes = new Uint8Array(2 * 1024 * 1024 + 1024)
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(bigBytes, {
+        status: 200,
+        headers: { 'content-type': 'image/jpeg' },
+      }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const res = await addRecipePhoto(db, bucket, 'test-slug', {
+      imageUrl: 'https://example.com/huge.jpg',
+      isHero: true,
+    })
+
+    expect(res.status).toBe(413)
+    const json = (await res.json()) as { error: string }
+    expect(json.error).toMatch(/That photo is too large/)
     expect(puts).toHaveLength(0)
   })
 })

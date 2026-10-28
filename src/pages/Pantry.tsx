@@ -12,7 +12,7 @@ import {
 import { shortDateLabel } from '../lib/format'
 import { locationTint } from '../lib/grocery-groups'
 import { Link } from '../router'
-import { IconArrowRight, IconCheck, IconCircle, IconSearch } from '../components/BlendIcons'
+import { getCategoryIcon, IconArrowRight, IconCheck, IconCircle, IconSearch } from '../components/BlendIcons'
 import { QuickAdd } from '../components/QuickAdd'
 import { RecipeBlob } from '../components/RecipePlaceholderArt'
 import { Toast, useToast } from '../components/Toast'
@@ -317,34 +317,45 @@ function StatusColumnHeaders() {
  * dot, which is where the "pop of color" comes from; the text sits on
  * neutral-0 above it so contrast never depends on the tint.
  */
-function CategoryTile({ category, open, onToggle }: { category: PantryCategory; open: boolean; onToggle: () => void }) {
-  // Binary, matching the rows inside: `low` folds into out. See STATUS_ORDER.
-  const out = category.low + category.outOfStock
+function CategoryPill({
+  category,
+  active,
+  onToggle,
+}: {
+  category: PantryCategory
+  active: boolean
+  onToggle: () => void
+}) {
+  const tint = locationTint(category.name)
+  const count = category.items.length
 
   return (
     <button
       type="button"
       onClick={onToggle}
-      aria-expanded={open}
-      className={`relative flex min-h-[74px] flex-col justify-center gap-1 overflow-hidden rounded-[22px] px-3.5 py-3 text-left transition-shadow ${
-        open ? 'shadow-md shadow-neutral-900/12 ring-2 ring-sage-700' : 'shadow-sm shadow-neutral-900/8'
-      } ${FOCUS_RING}`}
-      style={{ backgroundColor: 'var(--color-neutral-0)' }}
+      aria-pressed={active}
+      aria-expanded={active}
+      className={`group flex shrink-0 items-center gap-2 rounded-full px-3.5 py-2 text-xs font-bold transition-all ${FOCUS_RING} ${
+        active
+          ? 'text-white shadow-sm'
+          : 'border border-neutral-200 bg-neutral-0 text-neutral-700 hover:bg-neutral-50'
+      }`}
+      style={active ? { backgroundColor: tint, borderColor: tint } : undefined}
     >
-      {/* The tint as a wash behind the text rather than on it — an opaque
-          category colour would put 14 different contrast ratios under the
-          same type. `aria-hidden` because the colour repeats what the name
-          already says. */}
-      <span aria-hidden className="absolute inset-0 opacity-[0.16]" style={{ backgroundColor: locationTint(category.name) }} />
-      <span aria-hidden className="absolute inset-y-0 left-0 w-1" style={{ backgroundColor: locationTint(category.name) }} />
-      {/* `[overflow-wrap:anywhere]`: real category names run to 20
-          characters and several ("Spices/Seasoning",
-          "Sweeteners/Leaveners") have no space to break on. In a grid cell
-          that is half a phone wide, an unbreakable name would otherwise
-          paint straight out of its tile. */}
-      <span className="relative text-[14px] leading-[1.2] font-bold [overflow-wrap:anywhere]">{category.name}</span>
-      <span className="relative text-[11px] font-bold text-neutral-700">
-        {category.inStock} have · {out} out
+      <span className="flex shrink-0 items-center justify-center">
+        {getCategoryIcon(category.name, {
+          size: 16,
+          strokeWidth: 2.2,
+          className: active ? 'text-white' : 'text-neutral-500 group-hover:text-neutral-700',
+        })}
+      </span>
+      <span className="whitespace-nowrap">{category.name}</span>
+      <span
+        className={`rounded-full px-1.5 py-0.5 text-[10.5px] font-extrabold tabular-nums ${
+          active ? 'bg-black/20 text-white' : 'bg-neutral-100 text-neutral-600 group-hover:bg-neutral-200'
+        }`}
+      >
+        {count}
       </span>
     </button>
   )
@@ -576,18 +587,28 @@ export function Pantry({ onUnauthorized }: { onUnauthorized: () => void }) {
           Single-select rather than multi: two open categories put two
           389-row-scale lists on one screen and the tile grid scrolls out of
           reach, which is the problem this replaced. */}
-      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4">
+      {/* Category Pills Bar:
+          Sticky, swipeable horizontal category pill bar replacing the legacy
+          2-up tile grid. Categories are one swipe/tap away, and content renders
+          immediately below without vertical scroll jumping. */}
+      <div className="sticky top-[calc(env(safe-area-inset-top)+56px)] z-20 -mx-3.5 flex gap-2 overflow-x-auto no-scrollbar border-b border-neutral-200 bg-neutral-0/95 px-4 py-2.5 backdrop-blur-sm sm:-mx-6 sm:px-6">
         {pantry.categories.map((category) => (
-          <CategoryTile
+          <CategoryPill
             key={category.name}
             category={category}
-            open={openCategory === category.name}
+            active={openCategory === category.name}
             onToggle={() => setOpenCategory(openCategory === category.name ? null : category.name)}
           />
         ))}
       </div>
 
-      {openCategoryData && <CategoryPanel category={openCategoryData} onChanged={load} onSwept={flash} />}
+      {openCategoryData ? (
+        <CategoryPanel category={openCategoryData} onChanged={load} onSwept={flash} />
+      ) : (
+        <div className="rounded-[24px] border border-dashed border-neutral-200 p-8 text-center text-sm font-semibold text-neutral-500">
+          Select a category above to view and sweep items.
+        </div>
+      )}
 
       {markOutOpen && (
         <QuickAdd

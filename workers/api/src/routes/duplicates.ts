@@ -251,11 +251,12 @@ const MAX_EXTRA_WORDS = 3
  * through the endpoint. */
 export { buildVagueGroups as buildVagueGroupsForTest }
 
-function buildVagueGroups(all: IngredientRow[]): VagueGroup[] {
+function buildVagueGroups(all: IngredientRow[], isDismissed?: (a: number, b: number) => boolean): VagueGroup[] {
   const byVague = new Map<number, VagueGroup>()
 
   for (let i = 0; i < all.length; i++) {
     for (let j = i + 1; j < all.length; j++) {
+      if (isDismissed?.(all[i].id, all[j].id)) continue
       const wa = significantWordsRaw(all[i].name)
       const wb = significantWordsRaw(all[j].name)
       if (wa.length === 0 || wb.length === 0 || wa.length === wb.length) continue
@@ -292,18 +293,29 @@ function buildVagueGroups(all: IngredientRow[]): VagueGroup[] {
 const MAX_PAIRS = 120
 
 export async function getDuplicateIngredients(db: D1Database): Promise<Response> {
-  const rows = await db
-    .prepare(
-      // `usage_count` is what makes a merge decidable: it says which of the
-      // two rows the recipes actually point at, and therefore which one
-      // should survive. Without it the screen would be asking the user to
-      // pick a direction blind.
-      `SELECT i.id, i.name, i.ingredient_type, i.default_store, i.never_purchase,
-              (SELECT COUNT(*) FROM recipe_ingredients ri WHERE ri.ingredient_id = i.id) AS usage_count
-         FROM ingredients i
-        ORDER BY i.name;`,
-    )
-    .all<IngredientRow>()
+  const [rows, dismissals] = await Promise.all([
+    db
+      .prepare(
+        // `usage_count` is what makes a merge decidable: it says which of the
+        // two rows the recipes actually point at, and therefore which one
+        // should survive. Without it the screen would be asking the user to
+        // pick a direction blind.
+        `SELECT i.id, i.name, i.ingredient_type, i.default_store, i.never_purchase,
+                (SELECT COUNT(*) FROM recipe_ingredients ri WHERE ri.ingredient_id = i.id) AS usage_count
+           FROM ingredients i
+          ORDER BY i.name;`,
+      )
+      .all<IngredientRow>(),
+    db
+      .prepare(`SELECT ingredient_a_id, ingredient_b_id FROM ingredient_duplicate_dismissals;`)
+      .all<{ ingredient_a_id: number; ingredient_b_id: number }>(),
+  ])
+
+  const dismissedSet = new Set(
+    (dismissals.results ?? []).map((d) => `${d.ingredient_a_id}:${d.ingredient_b_id}`)
+  )
+  const isDismissed = (id1: number, id2: number) =>
+    dismissedSet.has(`${Math.min(id1, id2)}:${Math.max(id1, id2)}`)
 
   const all = rows.results
   const order: Record<DuplicateKind, number> = { identical: 0, contained: 1 }
@@ -315,6 +327,7 @@ export async function getDuplicateIngredients(db: D1Database): Promise<Response>
 
   for (let i = 0; i < all.length; i++) {
     for (let j = i + 1; j < all.length; j++) {
+      if (isDismissed(all[i].id, all[j].id)) continue
       const kind = classifyPair(all[i].name, all[j].name)
       if (kind === null) continue
       // The more-used row is listed first — it is the one a merge should
@@ -326,7 +339,7 @@ export async function getDuplicateIngredients(db: D1Database): Promise<Response>
 
   pairs.sort((x, y) => order[x.kind] - order[y.kind] || x.a.name.localeCompare(y.a.name))
 
-  const vague = buildVagueGroups(all)
+  const vague = buildVagueGroups(all, isDismissed)
 
   return Response.json({
     totals: {

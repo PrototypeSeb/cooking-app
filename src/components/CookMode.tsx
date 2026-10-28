@@ -1,9 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { MassDisplaySystem } from '../../shared/convert'
 import { detectTimerSpans, formatTimerChipLabel, type TimerSpan } from '../../shared/durations'
-import { formatScaleFactor } from '../../shared/scale'
+import { formatScaledIngredient, formatScaleFactor, SCALE_PRESETS } from '../../shared/scale'
 import type { RecipeComponentView, RecipeIngredientView, RecipeNutrition, RecipeStepView } from '../lib/api'
-import { loadStoredMassDisplay, MeasurementsDrawer } from './MeasurementsDrawer'
+import {
+  formatServingsCount,
+  hasAnyMassIngredient,
+  loadStoredMassDisplay,
+  MeasurementsDrawer,
+  saveStoredMassDisplay,
+} from './MeasurementsDrawer'
 import {
   CHIME_MAX_DURATION_MS,
   CHIME_REPEAT_MS,
@@ -69,6 +75,55 @@ export const KNUCKLE_DEBOUNCE_MS = 350
 export const KNUCKLE_MAX_MOVE_PX = 10
 const KNUCKLE_HINT_STORAGE_KEY = 'cook-knuckle-hint-shown'
 const PART_SWIPE_MIN_PX = 40
+
+export interface MiseSection {
+  title: string | null
+  ingredients: RecipeIngredientView[]
+}
+
+export function buildMiseEnPlaceSections({
+  ingredients,
+  components,
+}: {
+  ingredients?: RecipeIngredientView[]
+  components?: RecipeComponentView[]
+}): MiseSection[] {
+  const sections: MiseSection[] = []
+  const mainIngredients = ingredients ?? []
+
+  // Component ingredients
+  const compSections: MiseSection[] = []
+  for (const comp of components ?? []) {
+    if (comp.ingredients && comp.ingredients.length > 0) {
+      compSections.push({ title: comp.title, ingredients: comp.ingredients })
+    }
+  }
+
+  // Check if main ingredients have group names
+  const hasGroups = mainIngredients.some((ing) => ing.group != null && ing.group.trim().length > 0)
+  if (hasGroups) {
+    const groupsMap = new Map<string, RecipeIngredientView[]>()
+    for (const ing of mainIngredients) {
+      const g = ing.group?.trim() || 'Main'
+      if (!groupsMap.has(g)) groupsMap.set(g, [])
+      groupsMap.get(g)!.push(ing)
+    }
+    for (const [groupName, groupIngs] of groupsMap.entries()) {
+      sections.push({ title: groupName, ingredients: groupIngs })
+    }
+  } else if (mainIngredients.length > 0) {
+    sections.push({
+      title: compSections.length > 0 ? 'Main Dish' : null,
+      ingredients: mainIngredients,
+    })
+  }
+
+  for (const cs of compSections) {
+    sections.push(cs)
+  }
+
+  return sections
+}
 
 function stepMeta(step: RecipeStepView): string | null {
   const parts: string[] = []
@@ -193,6 +248,7 @@ export function CookMode({
   const [timers, setTimers] = useState<CookTimer[]>([])
   const [scale, setScale] = useState<number>(1)
   const [massDisplay, setMassDisplay] = useState<MassDisplaySystem>(() => loadStoredMassDisplay())
+  const [rowOverrides, setRowOverrides] = useState<Record<string, 'g' | 'oz'>>({})
   const [now, setNow] = useState(() => Date.now())
   const [confirmingLeave, setConfirmingLeave] = useState(false)
   const [dockExpanded, setDockExpanded] = useState(false)
@@ -221,18 +277,40 @@ export function CookMode({
     }
     return ingredients
   }, [activePart, components, ingredients])
-  const hasIngredients = Boolean(activeDrawerIngredients && activeDrawerIngredients.length > 0)
+
+  const allMiseIngredients = useMemo(() => {
+    const list: RecipeIngredientView[] = [...(ingredients ?? [])]
+    for (const comp of components ?? []) {
+      if (comp.ingredients) list.push(...comp.ingredients)
+    }
+    return list
+  }, [ingredients, components])
+
+  const showMassToggle = useMemo(() => hasAnyMassIngredient(allMiseIngredients), [allMiseIngredients])
+  const miseSections = useMemo(() => buildMiseEnPlaceSections({ ingredients, components }), [ingredients, components])
+
+  const hasIngredients = Boolean(
+    (activeDrawerIngredients && activeDrawerIngredients.length > 0) ||
+      allMiseIngredients.length > 0,
+  )
   const activePartSteps = activePart?.steps ?? []
   const rawActiveCursor = cursors[activePart?.id ?? SINGLE_PART_ID] ?? {
     stepIndex: 0,
     chunkIndex: 0,
     done: false,
   }
-  const clampedIndex = Math.min(rawActiveCursor.stepIndex, Math.max(0, activePartSteps.length - 1))
+  const isStep0 = rawActiveCursor.stepIndex === 0
+  const clampedIndex = isStep0
+    ? 0
+    : Math.min(rawActiveCursor.stepIndex - 1, Math.max(0, activePartSteps.length - 1))
   const chunkIndex = Math.min(rawActiveCursor.chunkIndex, Math.max(0, chunks.length - 1))
-  const step = activePartSteps[clampedIndex]
-  const isLastStep = clampedIndex >= activePartSteps.length - 1
+  const step = isStep0 ? null : activePartSteps[clampedIndex]
+  const isLastStep = !isStep0 && clampedIndex >= activePartSteps.length - 1
   const strippedText = step ? stripStepMarkdown(step.text) : ''
+
+  const safeBaseServings = servings > 0 ? servings : 2
+  const targetServings = safeBaseServings * scale
+  const formattedTargetServings = formatServingsCount(targetServings)
 
   const setActiveCursor = useCallback(
     (updater: (prev: CookCursor) => CookCursor) => {
@@ -313,12 +391,12 @@ export function CookMode({
     return {
       ...cursors,
       [partId]: {
-        stepIndex: clampedIndex,
+        stepIndex: rawActiveCursor.stepIndex,
         chunkIndex,
         done: rawActiveCursor.done,
       },
     }
-  }, [cursors, activePart, clampedIndex, chunkIndex, rawActiveCursor.done])
+  }, [cursors, activePart, rawActiveCursor.stepIndex, chunkIndex, rawActiveCursor.done])
 
   // Persist session to localStorage (debounced 250ms, §2.3.2) whenever progress changes
   useEffect(() => {
@@ -424,10 +502,28 @@ export function CookMode({
   const switchPart = useCallback((targetPartId: string) => {
     landOnLastChunkRef.current = false
     setActivePartId(targetPartId)
+    setCursors((prev) => {
+      const cur = prev[targetPartId] ?? { stepIndex: 0, chunkIndex: 0, done: false }
+      return {
+        ...prev,
+        [targetPartId]: {
+          ...cur,
+          stepIndex: cur.stepIndex === 0 ? 1 : cur.stepIndex,
+        },
+      }
+    })
   }, [])
 
   const goNext = useCallback(() => {
     lastNavAtRef.current = Date.now()
+    if (isStep0) {
+      setActiveCursor(() => ({
+        stepIndex: 1,
+        chunkIndex: 0,
+        done: false,
+      }))
+      return
+    }
     if (chunkIndex < chunks.length - 1) {
       setActiveCursor((c) => ({ ...c, chunkIndex: chunkIndex + 1 }))
       return
@@ -442,12 +538,13 @@ export function CookMode({
       }
       return
     }
-    setActiveCursor(() => ({
-      stepIndex: clampedIndex + 1,
+    setActiveCursor((c) => ({
+      stepIndex: c.stepIndex + 1,
       chunkIndex: 0,
       done: false,
     }))
   }, [
+    isStep0,
     chunkIndex,
     chunks.length,
     isLastStep,
@@ -455,7 +552,6 @@ export function CookMode({
     allOtherPartsDone,
     rawActiveCursor.done,
     nextUnfinishedPart,
-    clampedIndex,
     finishAndClose,
     setActiveCursor,
     switchPart,
@@ -463,6 +559,9 @@ export function CookMode({
 
   const goPrevious = useCallback(() => {
     lastNavAtRef.current = Date.now()
+    if (isStep0) {
+      return
+    }
     if (rawActiveCursor.done) {
       setActiveCursor((c) => ({ ...c, done: false }))
       return
@@ -471,14 +570,21 @@ export function CookMode({
       setActiveCursor((c) => ({ ...c, chunkIndex: chunkIndex - 1 }))
       return
     }
-    if (clampedIndex === 0) return
+    if (rawActiveCursor.stepIndex <= 1) {
+      setActiveCursor(() => ({
+        stepIndex: 0,
+        chunkIndex: 0,
+        done: false,
+      }))
+      return
+    }
     landOnLastChunkRef.current = true
-    setActiveCursor(() => ({
-      stepIndex: Math.max(0, clampedIndex - 1),
+    setActiveCursor((c) => ({
+      stepIndex: c.stepIndex - 1,
       chunkIndex: 0,
       done: false,
     }))
-  }, [rawActiveCursor.done, chunkIndex, clampedIndex, setActiveCursor])
+  }, [isStep0, rawActiveCursor.done, rawActiveCursor.stepIndex, chunkIndex, setActiveCursor])
 
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
@@ -495,6 +601,7 @@ export function CookMode({
   }, [goNext, goPrevious, requestClose, overviewOpen, amountsOpen])
 
   const recomputeChunks = useCallback(() => {
+    if (isStep0) return
     const box = boxRef.current
     const el = textRef.current
     if (!box || !el) return
@@ -515,7 +622,7 @@ export function CookMode({
         return clamped === c.chunkIndex ? c : { ...c, chunkIndex: clamped }
       })
     }
-  }, [strippedText, setActiveCursor])
+  }, [isStep0, strippedText, setActiveCursor])
 
   useLayoutEffect(() => {
     recomputeChunks()
@@ -663,7 +770,7 @@ export function CookMode({
     setCursors((prev) => ({
       ...prev,
       [targetPart.id]: {
-        stepIndex: targetIdx,
+        stepIndex: targetIdx + 1,
         chunkIndex: 0,
         done: false,
       },
@@ -676,7 +783,7 @@ export function CookMode({
     setCursors((prev) => ({
       ...prev,
       [partId]: {
-        stepIndex: stepIdx,
+        stepIndex: stepIdx + 1,
         chunkIndex: 0,
         done: false,
       },
@@ -693,7 +800,7 @@ export function CookMode({
       const savedCursor = resumePromptSession.cursors[part.id]
       if (savedCursor) {
         nextCursors[part.id] = {
-          stepIndex: Math.min(savedCursor.stepIndex, Math.max(0, part.steps.length - 1)),
+          stepIndex: Math.min(savedCursor.stepIndex, part.steps.length),
           chunkIndex: savedCursor.chunkIndex,
           done: savedCursor.done,
         }
@@ -722,9 +829,10 @@ export function CookMode({
     setResumePromptSession(null)
   }
 
-  if (!step || !activePart) return null
+  if (!activePart) return null
+  if (!isStep0 && !step) return null
 
-  const meta = stepMeta(step)
+  const meta = step ? stepMeta(step) : null
   const currentChunk = chunks[chunkIndex] ?? ''
   const isChunked = chunks.length > 1
   const isLastScreen = isLastStep && chunkIndex >= chunks.length - 1
@@ -747,11 +855,11 @@ export function CookMode({
         <div className="flex min-w-0 flex-col gap-0.5">
           <p className="truncate text-xs font-medium tracking-wide text-neutral-600 uppercase">{title}</p>
           <p className="text-sm font-medium text-neutral-600 tabular-nums">
-            Step {clampedIndex + 1} of {activePartSteps.length}
-            {meta && <span className="text-neutral-600"> · {meta}</span>}
+            {isStep0 ? 'Prep · Mise en place' : `Step ${clampedIndex + 1} of ${activePartSteps.length}`}
+            {!isStep0 && meta && <span className="text-neutral-600"> · {meta}</span>}
           </p>
           <div className="flex flex-wrap items-center gap-2">
-            {step.station && (
+            {!isStep0 && step?.station && (
               <p className="text-[11px] font-medium tracking-wide text-neutral-600 uppercase">{step.station}</p>
             )}
             {wakeLock.status === 'held' && (
@@ -789,8 +897,8 @@ export function CookMode({
         )}
       </header>
 
-      {/* Multi-part segmented pill switcher (§3.1.2, §4.2) — rendered only when parts.length >= 2 */}
-      {isMultiPart && (
+      {/* Multi-part segmented pill switcher (§3.1.2, §4.2) — rendered only when parts.length >= 2 and past Step 0 */}
+      {isMultiPart && !isStep0 && (
         <nav
           aria-label="Recipe parts"
           onTouchStart={handleSwitcherTouchStart}
@@ -801,7 +909,7 @@ export function CookMode({
             const isActive = part.id === activePart.id
             const partCursor = cursors[part.id]
             const isDone = partCursor?.done ?? false
-            const stepProgress = Math.min((partCursor?.stepIndex ?? 0) + 1, Math.max(1, part.steps.length))
+            const stepProgress = Math.max(1, Math.min(partCursor?.stepIndex ?? 1, part.steps.length))
             const pillClass = isActive
               ? 'bg-accent-700 text-white'
               : isDone
@@ -827,7 +935,9 @@ export function CookMode({
       {resumePromptSession && (() => {
         const resumedPart = parts.find((p) => p.id === resumePromptSession.activePartId) ?? parts[0]
         const savedCursor = resumePromptSession.cursors[resumedPart?.id ?? SINGLE_PART_ID]
-        const savedStepNum = Math.min((savedCursor?.stepIndex ?? 0) + 1, Math.max(1, resumedPart?.steps.length ?? steps.length))
+        const savedStepIdx = savedCursor?.stepIndex ?? 0
+        const isSavedStep0 = savedStepIdx === 0
+        const savedStepNum = isSavedStep0 ? 0 : Math.min(savedStepIdx, resumedPart?.steps.length ?? steps.length)
         const runningCount = resumePromptSession.timers.filter(
           (t) => t.state === 'running' || t.state === 'ringing' || t.state === 'paused',
         ).length
@@ -837,6 +947,11 @@ export function CookMode({
             : runningCount > 1
               ? ` · ${runningCount} timers running`
               : ''
+        const promptStepText = isSavedStep0
+          ? 'Mise en place'
+          : isMultiPart
+            ? `${resumedPart.label}, step ${savedStepNum}`
+            : `Step ${savedStepNum}`
         return (
           <div
             role="region"
@@ -844,9 +959,7 @@ export function CookMode({
             className="flex flex-wrap items-center justify-between gap-3 border-b border-accent-300 bg-accent-50 px-5 py-3 text-sm text-accent-900"
           >
             <p className="font-medium tabular-nums">
-              {isMultiPart
-                ? `Pick up where you left off? ${resumedPart.label}, step ${savedStepNum}${timerText}`
-                : `Pick up where you left off? Step ${savedStepNum}${timerText}`}
+              Pick up where you left off? {promptStepText}{timerText}
             </p>
             <div className="flex items-center gap-2">
               <button
@@ -946,104 +1059,313 @@ export function CookMode({
         )
       })}
 
-      {/* `overflow-hidden`, deliberately — the whole point of the fitting
-          logic above is that this never needs to scroll. Knuckle tap surface
-          (§3.1.3): left 30% = Back, right 70% = Next. */}
-      <main
-        onPointerDown={handleBodyPointerDown}
-        onClick={handleBodyClick}
-        className="relative flex min-h-0 flex-1 flex-col overflow-hidden px-6 pt-2 pb-4 select-none"
-      >
-        {showKnuckleHint && (
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-y-0 inset-x-3 flex items-center justify-between text-2xl text-neutral-600/40 transition-opacity duration-300"
-          >
-            <span>‹</span>
-            <span>›</span>
-          </div>
-        )}
+      {/* Step 0: Mise En Place Intro Screen (§5.1) vs Steps 1..N Step Execution */}
+      {isStep0 ? (
+        <main
+          onPointerDown={handleBodyPointerDown}
+          onClick={handleBodyClick}
+          className="relative flex min-h-0 flex-1 flex-col overflow-y-auto px-5 pt-3 pb-6 select-none"
+        >
+          {showKnuckleHint && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-y-0 inset-x-3 flex items-center justify-between text-2xl text-neutral-600/40 transition-opacity duration-300"
+            >
+              <span>‹</span>
+              <span>›</span>
+            </div>
+          )}
 
-        <div ref={boxRef} className="flex min-h-0 flex-1 flex-col items-center justify-center text-center">
-          <p
-            ref={textRef}
-            className="max-w-xl leading-snug font-medium text-neutral-900 sm:max-w-2xl lg:max-w-3xl"
-            style={{ fontSize: `${fontSize}px` }}
-          >
-            {currentChunk}
-          </p>
-          {/* Fixed height whether or not chunking is active, so the space it
-              reserves is already accounted for by the measurement above. */}
-          <div className="mt-3 flex h-4 items-center justify-center gap-1.5">
-            {isChunked && (
-              <>
-                <span className="sr-only">
-                  Part {chunkIndex + 1} of {chunks.length}
-                </span>
-                <div aria-hidden="true" className="flex items-center gap-1.5">
-                  {chunks.map((_, i) => (
-                    <span key={i} className={`h-1.5 w-1.5 rounded-full ${i === chunkIndex ? 'bg-accent-700' : 'bg-neutral-300'}`} />
-                  ))}
+          <div className="mx-auto flex w-full max-w-2xl flex-col gap-4">
+            <div className="flex flex-col gap-1 border-b border-neutral-200 pb-3">
+              <h1 className="text-2xl font-bold text-neutral-900">Gather Ingredients</h1>
+              <p className="text-sm text-neutral-600">Mise en place · Get everything prepped and measured</p>
+            </div>
+
+            {/* Servings scaler & mass unit controls (§5.1, §3.3.1, §3.3.3) */}
+            <div className="flex flex-col gap-3 rounded-2xl border border-neutral-200 bg-neutral-50 p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5" role="group" aria-label="Scale multiplier">
+                  <span className="mr-1 text-xs font-medium text-neutral-600">For</span>
+                  {SCALE_PRESETS.map((preset) => {
+                    const active = Math.abs(scale - preset) < 0.01
+                    const label = preset === 0.5 ? '½×' : `${preset}×`
+                    return (
+                      <button
+                        key={preset}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          setScale(preset)
+                        }}
+                        className={`min-h-11 min-w-11 rounded-lg border px-2.5 py-1.5 text-sm font-semibold tabular-nums transition-colors ${
+                          active
+                            ? 'border-accent-700 bg-accent-700 text-white'
+                            : 'border-neutral-300 bg-neutral-0 text-neutral-700 hover:bg-neutral-100'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    )
+                  })}
                 </div>
-              </>
+
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    aria-label="Decrease servings"
+                    disabled={targetServings <= 1}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      const nextServings = Math.max(1, Math.ceil(targetServings - 0.01) - 1)
+                      setScale(nextServings / safeBaseServings)
+                    }}
+                    className="flex h-11 w-11 items-center justify-center rounded-lg border border-neutral-300 bg-neutral-0 text-base font-semibold text-neutral-700 hover:bg-neutral-100 disabled:opacity-40"
+                  >
+                    –
+                  </button>
+                  <span className="min-w-22 text-center text-sm font-medium text-neutral-800 tabular-nums">
+                    {formattedTargetServings} {Math.abs(targetServings - 1) < 0.01 ? 'serving' : 'servings'}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="Increase servings"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      const nextServings = Math.floor(targetServings + 0.01) + 1
+                      setScale(nextServings / safeBaseServings)
+                    }}
+                    className="flex h-11 w-11 items-center justify-center rounded-lg border border-neutral-300 bg-neutral-0 text-base font-semibold text-neutral-700 hover:bg-neutral-100"
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+
+              {showMassToggle && (
+                <div className="flex items-center justify-between gap-2 border-t border-neutral-200 pt-2.5">
+                  <span className="text-xs font-medium text-neutral-600">Weights</span>
+                  <div
+                    role="group"
+                    aria-label="Weight unit system"
+                    className="inline-flex rounded-lg border border-neutral-300 bg-neutral-100 p-0.5"
+                  >
+                    {(['oz', 'g'] as const).map((sys) => {
+                      const active = massDisplay === sys
+                      return (
+                        <button
+                          key={sys}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            setRowOverrides({})
+                            const next: MassDisplaySystem = massDisplay === sys ? 'as_written' : sys
+                            saveStoredMassDisplay(next)
+                            setMassDisplay(next)
+                          }}
+                          className={`min-h-11 min-w-12 rounded-md px-3 py-1.5 text-sm font-semibold tabular-nums transition-colors ${
+                            active ? 'bg-accent-700 text-white' : 'text-neutral-700 hover:bg-neutral-200'
+                          }`}
+                        >
+                          {sys}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {Math.abs(scale - 1) > 0.005 && (
+                <p role="note" className="text-xs text-accent-800">
+                  ⓘ Steps still show amounts for {safeBaseServings} servings. Use these for {formattedTargetServings}.
+                </p>
+              )}
+            </div>
+
+            {/* Ingredients list grouped by component/part (§5.1) */}
+            {miseSections.length === 0 ? (
+              <p className="py-4 text-center text-sm text-neutral-600">No ingredients listed for this recipe.</p>
+            ) : (
+              <div className="flex flex-col gap-4">
+                {miseSections.map((section, sIdx) => (
+                  <div key={sIdx} className="flex flex-col gap-1.5">
+                    {section.title && (
+                      <h2 className="text-xs font-bold uppercase tracking-wider text-neutral-700">
+                        {section.title}
+                      </h2>
+                    )}
+                    <ul className="divide-y divide-neutral-100 rounded-2xl border border-neutral-200 bg-neutral-0 px-3 py-1 shadow-xs">
+                      {section.ingredients.map((ing, iIdx) => {
+                        const rowKey = `${sIdx}-${iIdx}`
+                        const override = rowOverrides[rowKey] ?? null
+                        const scaled = formatScaledIngredient(
+                          { amount: ing.amount, unit: ing.unit },
+                          scale,
+                          massDisplay,
+                          override,
+                        )
+
+                        return (
+                          <li
+                            key={iIdx}
+                            className="flex min-h-12 items-baseline justify-between gap-4 py-2.5 text-sm"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <span className="font-medium text-neutral-900">{ing.name}</span>
+                              {ing.prepNote && (
+                                <span className="ml-1.5 text-xs text-neutral-600">({ing.prepNote})</span>
+                              )}
+                              {ing.isOptional && (
+                                <span className="ml-1.5 text-xs text-neutral-600">optional</span>
+                              )}
+                            </div>
+
+                            {scaled.isMass && scaled.effectiveMassSystem ? (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  const currentEff = scaled.effectiveMassSystem!
+                                  const flipped: 'g' | 'oz' = currentEff === 'g' ? 'oz' : 'g'
+                                  setRowOverrides((prev) => ({ ...prev, [rowKey]: flipped }))
+                                }}
+                                aria-label={`Convert ${ing.name} weight (${scaled.text})`}
+                                className="inline-flex min-h-11 shrink-0 items-center rounded-lg border border-neutral-200 bg-neutral-50 px-2.5 py-1 font-semibold text-accent-800 tabular-nums hover:border-accent-400 hover:bg-accent-50"
+                              >
+                                {scaled.text}
+                              </button>
+                            ) : (
+                              <span className="shrink-0 font-semibold text-neutral-800 tabular-nums">
+                                {scaled.text}
+                              </span>
+                            )}
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  </div>
+                ))}
+              </div>
             )}
           </div>
-        </div>
+        </main>
+      ) : (
+        /* Steps 1..N Step Execution surface (§3.1.3): left 30% = Back, right 70% = Next */
+        <main
+          onPointerDown={handleBodyPointerDown}
+          onClick={handleBodyClick}
+          className="relative flex min-h-0 flex-1 flex-col overflow-hidden px-6 pt-2 pb-4 select-none"
+        >
+          {showKnuckleHint && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-y-0 inset-x-3 flex items-center justify-between text-2xl text-neutral-600/40 transition-opacity duration-300"
+            >
+              <span>‹</span>
+              <span>›</span>
+            </div>
+          )}
 
-        {/* Fixed-height timer chips row outside the measured text box (§3.1.1, §3.1.4) */}
-        {stepSpans.length > 0 && (
-          <div className="mt-2 flex min-h-12 flex-wrap items-center justify-center gap-2">
-            {stepSpans.map((span, spanIdx) => {
-              const existing = timers.find(
-                (t) =>
-                  t.partId === activePart.id &&
-                  t.stepNumber === step.stepNumber &&
-                  t.spanIndex === spanIdx,
-              )
-              const chipBaseLabel = formatTimerChipLabel(span)
-              let chipContent: string
-              let activeStyle = 'border-neutral-300 bg-neutral-50 text-neutral-800 hover:border-accent-400'
-
-              if (!existing) {
-                chipContent = `▶ ${chipBaseLabel}`
-              } else if (existing.state === 'running') {
-                chipContent = `⏸ ${existing.label} ${formatCountdown(getRemainingSeconds(existing, now))}`
-                activeStyle = 'border-accent-600 bg-accent-50 text-accent-800'
-              } else if (existing.state === 'paused') {
-                chipContent = `▶ ${existing.label} ${formatCountdown(getRemainingSeconds(existing, now))}`
-                activeStyle = 'border-neutral-400 bg-neutral-100 text-neutral-800'
-              } else if (existing.state === 'ringing') {
-                chipContent = span.perSide ? `↻ Restart ${span.durationText}` : `🔔 ${existing.label} · Done`
-                activeStyle = 'border-accent-700 bg-accent-100 text-accent-900 motion-safe:animate-pulse'
-              } else {
-                // done
-                chipContent = span.perSide ? `↻ Restart ${span.durationText}` : `▶ ${chipBaseLabel}`
-              }
-
-              return (
-                <button
-                  key={spanIdx}
-                  type="button"
-                  onClick={(e) => handleChipClick(e, span, spanIdx)}
-                  className={`inline-flex min-h-11 items-center rounded-full border px-4 py-2 text-sm font-semibold tabular-nums transition-colors ${activeStyle}`}
-                >
-                  {chipContent}
-                </button>
-              )
-            })}
+          <div ref={boxRef} className="flex min-h-0 flex-1 flex-col items-center justify-center text-center">
+            <p
+              ref={textRef}
+              className="max-w-xl leading-snug font-medium text-neutral-900 sm:max-w-2xl lg:max-w-3xl"
+              style={{ fontSize: `${fontSize}px` }}
+            >
+              {currentChunk}
+            </p>
+            {/* Fixed height whether or not chunking is active */}
+            <div className="mt-3 flex h-4 items-center justify-center gap-1.5">
+              {isChunked && (
+                <>
+                  <span className="sr-only">
+                    Part {chunkIndex + 1} of {chunks.length}
+                  </span>
+                  <div aria-hidden="true" className="flex items-center gap-1.5">
+                    {chunks.map((_, i) => (
+                      <span key={i} className={`h-1.5 w-1.5 rounded-full ${i === chunkIndex ? 'bg-accent-700' : 'bg-neutral-300'}`} />
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
           </div>
-        )}
 
-        {/* F13-lite "While this <verb> → <Part>, step N" prompt (§3.1.5) */}
-        {isMultiPart && runningCurrentStepTimer && nextUnfinishedPart && (() => {
-          const verb = formatWhileYouWaitVerb(runningCurrentStepTimer.label, strippedText)
-          const nextCursor = cursors[nextUnfinishedPart.id]
-          const targetIdx = Math.min(nextCursor?.stepIndex ?? 0, Math.max(0, nextUnfinishedPart.steps.length - 1))
-          const targetStep = nextUnfinishedPart.steps[targetIdx]
-          if (!targetStep) return null
-          const firstSentence = splitSentences(stripStepMarkdown(targetStep.text))[0] ?? ''
-          const snippet = firstSentence.length > 60 ? `${firstSentence.slice(0, 57).trimEnd()}…` : firstSentence
-          return (
+          {/* Fixed-height timer chips row outside the measured text box (§3.1.1, §3.1.4) */}
+          {stepSpans.length > 0 && (
+            <div className="mt-2 flex min-h-12 flex-wrap items-center justify-center gap-2">
+              {stepSpans.map((span, spanIdx) => {
+                const existing = timers.find(
+                  (t) =>
+                    t.partId === activePart.id &&
+                    t.stepNumber === step?.stepNumber &&
+                    t.spanIndex === spanIdx,
+                )
+                const chipBaseLabel = formatTimerChipLabel(span)
+                let chipContent: string
+                let activeStyle = 'border-neutral-300 bg-neutral-50 text-neutral-800 hover:border-accent-400'
+
+                if (!existing) {
+                  chipContent = `▶ ${chipBaseLabel}`
+                } else if (existing.state === 'running') {
+                  chipContent = `⏸ ${existing.label} ${formatCountdown(getRemainingSeconds(existing, now))}`
+                  activeStyle = 'border-accent-600 bg-accent-50 text-accent-800'
+                } else if (existing.state === 'paused') {
+                  chipContent = `▶ ${existing.label} ${formatCountdown(getRemainingSeconds(existing, now))}`
+                  activeStyle = 'border-neutral-400 bg-neutral-100 text-neutral-800'
+                } else if (existing.state === 'ringing') {
+                  chipContent = span.perSide ? `↻ Restart ${span.durationText}` : `🔔 ${existing.label} · Done`
+                  activeStyle = 'border-accent-700 bg-accent-100 text-accent-900 motion-safe:animate-pulse'
+                } else {
+                  // done
+                  chipContent = span.perSide ? `↻ Restart ${span.durationText}` : `▶ ${chipBaseLabel}`
+                }
+
+                return (
+                  <button
+                    key={spanIdx}
+                    type="button"
+                    onClick={(e) => handleChipClick(e, span, spanIdx)}
+                    className={`inline-flex min-h-11 items-center rounded-full border px-4 py-2 text-sm font-semibold tabular-nums transition-colors ${activeStyle}`}
+                  >
+                    {chipContent}
+                  </button>
+                )
+              })}
+            </div>
+          )}
+
+          {/* F13-lite "While this <verb> → <Part>, step N" prompt (§3.1.5) */}
+          {isMultiPart && runningCurrentStepTimer && nextUnfinishedPart && (() => {
+            const verb = formatWhileYouWaitVerb(runningCurrentStepTimer.label, strippedText)
+            const nextCursor = cursors[nextUnfinishedPart.id]
+            const targetIdx = Math.min(nextCursor?.stepIndex ?? 0, Math.max(0, nextUnfinishedPart.steps.length - 1))
+            const targetStep = nextUnfinishedPart.steps[targetIdx]
+            if (!targetStep) return null
+            const firstSentence = splitSentences(stripStepMarkdown(targetStep.text))[0] ?? ''
+            const snippet = firstSentence.length > 60 ? `${firstSentence.slice(0, 57).trimEnd()}…` : firstSentence
+            return (
+              <div className="mt-2 flex justify-center">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    switchPart(nextUnfinishedPart.id)
+                  }}
+                  className="inline-flex min-h-11 max-w-full items-center rounded-xl border border-accent-300 bg-accent-50 px-4 py-2 text-left text-sm font-medium text-accent-900 hover:bg-accent-100"
+                >
+                  <span className="truncate">
+                    While this {verb} → {nextUnfinishedPart.label}, step {targetIdx + 1}: {snippet}
+                  </span>
+                </button>
+              </div>
+            )
+          })()}
+
+          {/* Part completion handoff prompt (§3.1.2) when active part is marked ✓ and another part awaits */}
+          {isMultiPart && rawActiveCursor.done && nextUnfinishedPart && (
             <div className="mt-2 flex justify-center">
               <button
                 type="button"
@@ -1051,32 +1373,14 @@ export function CookMode({
                   e.stopPropagation()
                   switchPart(nextUnfinishedPart.id)
                 }}
-                className="inline-flex min-h-11 max-w-full items-center rounded-xl border border-accent-300 bg-accent-50 px-4 py-2 text-left text-sm font-medium text-accent-900 hover:bg-accent-100"
+                className="inline-flex min-h-11 items-center rounded-xl bg-accent-700 px-4 py-2 text-sm font-semibold text-white hover:bg-accent-800"
               >
-                <span className="truncate">
-                  While this {verb} → {nextUnfinishedPart.label}, step {targetIdx + 1}: {snippet}
-                </span>
+                {activePart.label} done. Next: {nextUnfinishedPart.label} →
               </button>
             </div>
-          )
-        })()}
-
-        {/* Part completion handoff prompt (§3.1.2) when active part is marked ✓ and another part awaits */}
-        {isMultiPart && rawActiveCursor.done && nextUnfinishedPart && (
-          <div className="mt-2 flex justify-center">
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation()
-                switchPart(nextUnfinishedPart.id)
-              }}
-              className="inline-flex min-h-11 items-center rounded-xl bg-accent-700 px-4 py-2 text-sm font-semibold text-white hover:bg-accent-800"
-            >
-              {activePart.label} done. Next: {nextUnfinishedPart.label} →
-            </button>
-          </div>
-        )}
-      </main>
+          )}
+        </main>
+      )}
 
       {/* Timer dock above the footer (§3.1.4, §4.2): lists active/ringing timers across the session */}
       {activeDockTimers.length > 0 && (
@@ -1127,9 +1431,8 @@ export function CookMode({
         </div>
       )}
 
-      {/* Measurements drawer handle (§3.1.8, §4.2): opens the Amounts drawer and
-          visibly surfaces any active scale factor (e.g. "Amounts · 2×"). */}
-      {hasIngredients && (
+      {/* Measurements drawer handle (§3.1.8, §4.2): opens the Amounts drawer from Step 1 onward */}
+      {!isStep0 && hasIngredients && (
         <div className="flex justify-center border-t border-neutral-200 bg-neutral-50 px-5 py-1.5">
           <button
             type="button"
@@ -1151,7 +1454,7 @@ export function CookMode({
         <button
           type="button"
           onClick={goPrevious}
-          disabled={clampedIndex === 0 && chunkIndex === 0 && !rawActiveCursor.done}
+          disabled={isStep0}
           className="flex-1 rounded-xl border border-neutral-300 py-4 text-lg font-medium text-neutral-700 hover:border-neutral-400 disabled:opacity-30"
         >
           Back
@@ -1161,7 +1464,7 @@ export function CookMode({
           onClick={goNext}
           className="flex-1 rounded-xl bg-accent-700 py-4 text-lg font-medium text-white hover:bg-accent-800"
         >
-          {showDoneButton ? 'Done' : 'Next'}
+          {isStep0 ? 'Start Cooking →' : showDoneButton ? 'Done' : 'Next'}
         </button>
       </footer>
 
@@ -1204,6 +1507,26 @@ export function CookMode({
             </div>
 
             <div className="mt-4 flex flex-col gap-5 overflow-y-auto pb-4">
+              <button
+                type="button"
+                onClick={() => {
+                  setActivePartId(parts[0]?.id ?? SINGLE_PART_ID)
+                  setCursors((prev) => ({
+                    ...prev,
+                    [parts[0]?.id ?? SINGLE_PART_ID]: {
+                      stepIndex: 0,
+                      chunkIndex: 0,
+                      done: false,
+                    },
+                  }))
+                  setOverviewOpen(false)
+                }}
+                className="flex min-h-11 w-full items-center justify-between rounded-lg border border-neutral-200 bg-neutral-50 px-3.5 py-2.5 text-left text-sm font-semibold text-neutral-800 hover:bg-neutral-100"
+              >
+                <span>Mise en place (Gather Ingredients)</span>
+                <span className="text-xs font-normal text-neutral-600">Step 0</span>
+              </button>
+
               {stockedComponentTitles.map((stockedTitle) => (
                 <p
                   key={stockedTitle}

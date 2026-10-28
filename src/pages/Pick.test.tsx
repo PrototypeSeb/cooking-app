@@ -138,7 +138,7 @@ describe('Pick — the suggestions build themselves on arrival', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Meal Type' }))
     fireEvent.click(screen.getByRole('button', { name: 'Dinner' }))
 
-    expect(await screen.findByText(/Nothing matches for dinners/)).toBeInTheDocument()
+    expect(await screen.findByText(/Nothing matches/)).toBeInTheDocument()
   })
 })
 
@@ -149,34 +149,38 @@ describe('Pick — the page order', () => {
     const headingTexts = screen.getAllByRole('heading').map((h) => h.textContent)
     expect(screen.getByText('SEARCH')).toBeInTheDocument()
     expect(headingTexts.indexOf('Current plan')).toBeGreaterThan(-1)
-    expect(headingTexts.indexOf('Current plan')).toBeLessThan(headingTexts.indexOf('Dinners'))
+    expect(headingTexts.indexOf('Current plan')).toBeLessThan(headingTexts.indexOf('Suggestions'))
   })
 
-  it('renders Dinners, then Other Meals, then Batch prep', async () => {
-    await renderBoard([cardA, lunchCard], makeOptions(), {
+  it('renders Suggestions, then Batch prep', async () => {
+    const batchCard = card({ recipeId: 99, slug: 'batch-card', title: 'Batch Card', slot: 'batch_prep' })
+    await renderBoard([cardA, lunchCard, batchCard], makeOptions(), {
       result: { breakfasts: [{ recipeId: 50, slug: 'oats', title: 'Oats', heroImageKey: null, cookTimeMinutes: 5 }] },
     })
 
     const headingTexts = screen.getAllByRole('heading').map((h) => h.textContent)
-    const order = ['Dinners', 'Other Meals'].map((h) => headingTexts.indexOf(h))
+    const order = ['Suggestions', 'Batch prep'].map((h) => headingTexts.indexOf(h))
     expect(order[0]).toBeGreaterThanOrEqual(0)
     expect(order[0]).toBeLessThan(order[1])
-    // The three slots that used to have their own headings no longer do.
+    // The previous individual slot headings are not rendered
+    expect(headingTexts).not.toContain('Dinners')
+    expect(headingTexts).not.toContain('Other Meals')
     expect(headingTexts).not.toContain('Lunches')
     expect(headingTexts).not.toContain('Breakfasts')
     expect(headingTexts).not.toContain('Snacks & Extras')
   })
 
-  it('puts a lunch, a breakfast rotation and a snack all inside Other Meals', async () => {
+  it('puts a dinner, lunch, a breakfast rotation and a snack all inside Suggestions', async () => {
     const snackCard = card({ recipeId: 70, slug: 'trail-mix', title: 'Trail Mix', slot: 'snack' })
     await renderBoard([cardA, lunchCard, snackCard], makeOptions(), {
       result: { breakfasts: [{ recipeId: 50, slug: 'oats', title: 'Oats', heroImageKey: null, cookTimeMinutes: 5 }] },
     })
 
-    const other = screen.getByRole('heading', { name: 'Other Meals' }).closest('section') as HTMLElement
-    expect(within(other).getByText('Lunch Card')).toBeInTheDocument()
-    expect(within(other).getByText('Trail Mix')).toBeInTheDocument()
-    expect(within(other).getByText('Oats')).toBeInTheDocument()
+    const suggestions = screen.getByRole('heading', { name: 'Suggestions' }).closest('section') as HTMLElement
+    expect(within(suggestions).getByText('Card A')).toBeInTheDocument()
+    expect(within(suggestions).getByText('Lunch Card')).toBeInTheDocument()
+    expect(within(suggestions).getByText('Trail Mix')).toBeInTheDocument()
+    expect(within(suggestions).getByText('Oats')).toBeInTheDocument()
   })
 })
 
@@ -201,15 +205,16 @@ describe('Pick — reroll keeps every other card in place, across sections', () 
   })
 
   it('a section reroll pins every card outside that section and excludes only that section\'s own cards', async () => {
-    const requestPick = await renderBoard([cardA, cardB, lunchCard])
+    const batchCard = card({ recipeId: 99, slug: 'batch-card', title: 'Batch Card', slot: 'batch_prep' })
+    const requestPick = await renderBoard([cardA, cardB, batchCard])
 
-    requestPick.mockResolvedValueOnce(makeResult([cardC, cardD, lunchCard]))
-    fireEvent.click(screen.getByRole('button', { name: 'Reroll Dinners' }))
+    requestPick.mockResolvedValueOnce(makeResult([cardC, cardD, batchCard]))
+    fireEvent.click(screen.getByRole('button', { name: 'Reroll suggestions' }))
 
     await waitFor(() => expect(requestPick).toHaveBeenCalledTimes(2))
     const request = requestPick.mock.calls[1][0]
     expect(request.exclude).toEqual(expect.arrayContaining([1, 2]))
-    expect(request.locked).toEqual([{ slot: 'lunch', recipeId: 20 }])
+    expect(request.locked).toEqual([{ slot: 'batch_prep', recipeId: 99 }])
   })
 
   it('reroll-all pins nothing, so every section can change', async () => {
@@ -386,7 +391,7 @@ describe('Pick — Breakfasts section', () => {
   })
 })
 
-describe('Pick — Other Meals still writes each card to its own real slot', () => {
+describe('Pick — Suggestions still writes each card to its own real slot', () => {
   // The merge is presentational only. If a snack card ever started writing
   // `slot: 'other'` (or a lunch's slot) the pool would stop being able to
   // group itself, and Home's three buckets would be built on a lie.
@@ -395,8 +400,8 @@ describe('Pick — Other Meals still writes each card to its own real slot', () 
     await renderBoard([cardA, snackCard])
     const submitOp = vi.spyOn(api, 'submitOp').mockResolvedValue(true)
 
-    const other = screen.getByRole('heading', { name: 'Other Meals' }).closest('section') as HTMLElement
-    fireEvent.click(within(other).getByRole('button', { name: 'Add to plan' }))
+    const suggestions = screen.getByRole('heading', { name: 'Suggestions' }).closest('section') as HTMLElement
+    fireEvent.click(within(suggestions).getAllByRole('button', { name: 'Add to plan' })[1])
 
     await waitFor(() => expect(submitOp).toHaveBeenCalledWith('plan.add_entry', { recipeId: 70, slot: 'snack', assignedDate: null }))
   })
@@ -409,17 +414,18 @@ describe('Pick — Other Meals still writes each card to its own real slot', () 
     expect(request.snacks).toBe(4)
   })
 
-  it('rerolling Other Meals pins dinners and batch prep, and excludes all three merged slots', async () => {
+  it('rerolling Suggestions pins batch prep and excludes all recommendation cards', async () => {
     const snackCard = card({ recipeId: 70, slug: 'trail-mix', title: 'Trail Mix', slot: 'snack' })
-    const requestPick = await renderBoard([cardA, lunchCard, snackCard])
+    const batchCard = card({ recipeId: 99, slug: 'batch-card', title: 'Batch Card', slot: 'batch_prep' })
+    const requestPick = await renderBoard([cardA, lunchCard, snackCard, batchCard])
 
-    requestPick.mockResolvedValueOnce(makeResult([cardA]))
-    fireEvent.click(screen.getByRole('button', { name: 'Reroll Other Meals' }))
+    requestPick.mockResolvedValueOnce(makeResult([cardA, batchCard]))
+    fireEvent.click(screen.getByRole('button', { name: 'Reroll suggestions' }))
 
     await waitFor(() => expect(requestPick).toHaveBeenCalledTimes(2))
     const request = requestPick.mock.calls[1][0]
-    expect(request.locked).toEqual([{ slot: 'dinner', recipeId: cardA.recipeId }])
-    expect(request.exclude).toEqual(expect.arrayContaining([lunchCard.recipeId, snackCard.recipeId]))
+    expect(request.locked).toEqual([{ slot: 'batch_prep', recipeId: batchCard.recipeId }])
+    expect(request.exclude).toEqual(expect.arrayContaining([cardA.recipeId, lunchCard.recipeId, snackCard.recipeId]))
   })
 })
 

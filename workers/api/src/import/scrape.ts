@@ -109,7 +109,7 @@ export function isBlockedHost(hostname: string): boolean {
   return false
 }
 
-function assertPublicHttpUrl(raw: string): URL {
+export function assertPublicHttpUrl(raw: string): URL {
   let parsed: URL
   try {
     parsed = new URL(raw)
@@ -391,7 +391,12 @@ function cleanText(input: string): string {
  * piece is cleaned (tags/entities/whitespace) afterward.
  */
 function splitPlainInstructionText(raw: string): string[] {
-  const normalized = raw.replace(/\r\n?/g, '\n')
+  // Pre-process HTML section headers before tag stripping
+  const withHeaders = raw
+    .replace(/<h[34][^>]*>([\s\S]*?)<\/h[34]>/gi, (_, title) => `\n## ${cleanText(title)}\n`)
+    .replace(/<strong>\s*(?:For the\s+)?([A-Za-z0-9 &/-]{2,35}:?)\s*<\/strong>/gi, (_, title) => `\n## ${cleanText(title)}\n`)
+
+  const normalized = withHeaders.replace(/\r\n?/g, '\n')
   const byLines = normalized
     .split(/\n+/)
     .map((s) => s.trim())
@@ -400,6 +405,10 @@ function splitPlainInstructionText(raw: string): string[] {
 
   const steps: string[] = []
   for (const candidate of candidates) {
+    if (candidate.startsWith('## ')) {
+      steps.push(candidate)
+      continue
+    }
     const parts = candidate
       .split(/(?=\d+[.)]\s+)/)
       .map((p) => p.trim())
@@ -557,6 +566,15 @@ function extractImageUrl(image: unknown): string | null {
   return null
 }
 
+export function extractOgImage(html: string): string | null {
+  const forward = /<meta[^>]+(?:property|name)=["']og:image(?::secure_url)?["'][^>]+content=["']([^"']+)["']/i
+  const backward = /<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["']og:image(?::secure_url)?["']/i
+  const m = html.match(forward) ?? html.match(backward)
+  if (!m) return null
+  const trimmed = decodeHtmlEntities(m[1]).trim()
+  return trimmed || null
+}
+
 function extractSourceUrl(node: RecipeNode): string | null {
   if (typeof node['url'] === 'string' && node['url'].trim()) return node['url']
   const mainEntityOfPage = node['mainEntityOfPage']
@@ -694,6 +712,39 @@ export function extractMicrodataRecipe(html: string): RecipeNode | null {
     let instMatch: RegExpExecArray | null
     while ((instMatch = instRegex.exec(html)) !== null) {
       const innerHtml = instMatch[2]
+      // Check for <h3>, <h4>, or <strong> headers indicating multi-part sections when HowToSection is missing
+      const hasSectionHeaders = /<(h[34]|strong)[^>]*>/i.test(innerHtml)
+      if (hasSectionHeaders) {
+        const itemRegex = /<(h[34]|strong|li|p)[^>]*>([\s\S]*?)<\/\1>/gi
+        let itemMatch: RegExpExecArray | null
+        const items: string[] = []
+        while ((itemMatch = itemRegex.exec(innerHtml)) !== null) {
+          const tag = itemMatch[1].toLowerCase()
+          const rawContent = cleanText(itemMatch[2])
+          if (!rawContent) continue
+          if (tag === 'h3' || tag === 'h4') {
+            const label = rawContent.replace(/:\s*$/, '').slice(0, 40).trim()
+            if (label) items.push(`## ${label}`)
+          } else if (tag === 'strong') {
+            if (
+              rawContent.length <= 35 &&
+              (rawContent.endsWith(':') || /^(?:for the\s+)?[a-z0-9 &/-]+(?:\s*:|\s*[-–—]\s*)?$/i.test(rawContent))
+            ) {
+              const label = rawContent.replace(/:\s*$/, '').replace(/^for the\s+/i, '').slice(0, 40).trim()
+              if (label) items.push(`## ${label}`)
+            } else {
+              items.push(rawContent)
+            }
+          } else {
+            items.push(rawContent)
+          }
+        }
+        if (items.length > 0) {
+          for (const item of items) instructionNodes.push(item)
+          continue
+        }
+      }
+
       const listItems = innerHtml.match(/<li[^>]*>([\s\S]*?)<\/li>/gi)
       if (listItems && listItems.length > 1) {
         for (const li of listItems) {
@@ -774,6 +825,9 @@ export function extractMicrodataRecipe(html: string): RecipeNode | null {
   if (imgMatch) {
     image = getAttr(imgMatch[0], 'src') ?? getAttr(imgMatch[0], 'href') ?? getAttr(imgMatch[0], 'content') ?? null
   }
+  if (!image) {
+    image = extractOgImage(html)
+  }
 
   // 7. Description
   let description: string | null = null
@@ -826,10 +880,11 @@ function resolveTotalMinutes(cookTime: number | null, prepTime: number | null, t
   return cookTime ?? prepTime
 }
 
-export function toDraft(node: RecipeNode): ScrapedDraft {
+export function toDraft(node: RecipeNode, html?: string): ScrapedDraft {
   const cookTime = parseIsoDuration(node['cookTime'])
   const prepTime = parseIsoDuration(node['prepTime'])
   const totalTime = parseIsoDuration(node['totalTime'])
+  const imageUrl = extractImageUrl(node['image']) ?? (html ? extractOgImage(html) : null)
 
   return {
     title: extractName(node['name']),
@@ -839,7 +894,7 @@ export function toDraft(node: RecipeNode): ScrapedDraft {
     prepTimeMinutes: prepTime,
     ingredientLines: extractIngredientLines(node),
     stepTexts: extractStepTexts(node['recipeInstructions']),
-    imageUrl: extractImageUrl(node['image']),
+    imageUrl,
     notes: extractNotes(node),
   }
 }
