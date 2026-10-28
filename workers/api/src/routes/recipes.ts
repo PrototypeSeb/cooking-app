@@ -23,6 +23,7 @@
 import {
   mapRecipeDetail,
   mapRecipeSummary,
+  type NutritionUnitWeightInput,
   type RecipeComponentRow,
   type RecipeComponentStepRow,
   type RecipeDetailRow,
@@ -72,11 +73,12 @@ export async function getRecipeDetail(db: D1Database, slug: string): Promise<Res
 
   if (!row) return new Response('Not found', { status: 404 })
 
-  const [ingredients, steps, components, componentSteps] = await Promise.all([
+  const [ingredients, steps, components, componentSteps, unitWeights] = await Promise.all([
     db
       .prepare(
         `SELECT ri.ingredient_id, i.name AS ingredient_name, ri.display_text, ri.amount, ri.unit,
-                ri.prep_note, ri.ingredient_group, ri.is_optional, ri.display_order
+                ri.prep_note, ri.ingredient_group, ri.is_optional, ri.display_order,
+                i.kcal_per_100g, i.protein_g_per_100g, i.carbs_g_per_100g, i.fat_g_per_100g, i.fiber_g_per_100g
            FROM recipe_ingredients ri LEFT JOIN ingredients i ON i.id = ri.ingredient_id
           WHERE ri.recipe_id = ?
           ORDER BY ri.display_order;`,
@@ -112,8 +114,24 @@ export async function getRecipeDetail(db: D1Database, slug: string): Promise<Res
       )
       .bind(row.id)
       .all<RecipeComponentStepRow>(),
+    db
+      .prepare(
+        `SELECT uw.ingredient_id, uw.unit, uw.grams_per_unit
+           FROM ingredient_unit_weights uw
+           JOIN recipe_ingredients ri ON ri.ingredient_id = uw.ingredient_id
+          WHERE ri.recipe_id = ?;`,
+      )
+      .bind(row.id)
+      .all<NutritionUnitWeightInput>(),
   ])
 
-  const detail = mapRecipeDetail(row, ingredients.results, steps.results, components.results, componentSteps.results)
+  const detail = mapRecipeDetail(
+    row,
+    ingredients.results,
+    steps.results,
+    components.results,
+    componentSteps.results,
+    unitWeights.results,
+  )
   return Response.json(detail, { headers: { 'Cache-Control': 'private, max-age=60' } })
 }

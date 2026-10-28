@@ -96,6 +96,8 @@ describe('RecipeDetail — Grocery items bucket', () => {
       substitutes: [],
       usedIn: { count: 0, recipes: [] },
       neverPurchase: false,
+      nutrition: null,
+      unitWeights: [],
     })
     render(<RecipeDetail slug="kimchi-and-spam-fried-rice" onUnauthorized={noop} />)
 
@@ -146,5 +148,88 @@ describe('RecipeDetail — Grocery items bucket', () => {
     expect(screen.getByText('8 servings')).toBeInTheDocument()
     // Static "Serves 4" on RecipeDetail header remains unchanged
     expect(screen.getByText('Serves 4')).toBeInTheDocument()
+  })
+
+  it('renders quiet per-serving macros and opens NutritionGapsSheet on tap (Phase E5, D-36)', async () => {
+    const nutrition: api.RecipeNutrition = {
+      servings: 4,
+      perServing: { kcal: 540, proteinG: 38, carbsG: 45, fatG: 22, fiberG: 6 },
+      total: { kcal: 2160, proteinG: 152, carbsG: 180, fatG: 88, fiberG: 24 },
+      coverage: {
+        counted: 7,
+        eligible: 9,
+        status: 'partial',
+        gaps: [{ name: 'Parmesan', ingredientId: 112, reason: 'no_nutrition' }],
+        excludedComponents: [],
+      },
+    }
+
+    vi.spyOn(api, 'fetchRecipeDetail').mockResolvedValue(detail({ nutrition }))
+    render(<RecipeDetail slug="kimchi-and-spam-fried-rice" onUnauthorized={noop} />)
+
+    // Tabular figures with ≈ and "from 7 of 9 ingredients ›"
+    expect(
+      await screen.findByText('≈ 540 kcal · 38 g protein · 45 g carbs · 22 g fat per serving'),
+    ).toBeInTheDocument()
+    expect(screen.getByText(/from 7 of 9 ingredients/)).toBeInTheDocument()
+
+    // Tapping opens NutritionGapsSheet
+    fireEvent.click(screen.getByRole('button', { name: /Nutrition: tap to view coverage and gaps/ }))
+    expect(screen.getByRole('dialog', { name: 'Nutrition data and gaps' })).toBeInTheDocument()
+    expect(screen.getByText('Parmesan')).toBeInTheDocument()
+    expect(screen.getByText('Missing nutrition data')).toBeInTheDocument()
+  })
+
+  it('renders 100% data pill without ≈ for complete coverage', async () => {
+    const nutrition: api.RecipeNutrition = {
+      servings: 4,
+      perServing: { kcal: 500, proteinG: 30, carbsG: 40, fatG: 20, fiberG: 5 },
+      total: { kcal: 2000, proteinG: 120, carbsG: 160, fatG: 80, fiberG: 20 },
+      coverage: {
+        counted: 5,
+        eligible: 5,
+        status: 'complete',
+        gaps: [],
+        excludedComponents: [],
+      },
+    }
+
+    vi.spyOn(api, 'fetchRecipeDetail').mockResolvedValue(detail({ nutrition }))
+    render(<RecipeDetail slug="kimchi-and-spam-fried-rice" onUnauthorized={noop} />)
+
+    expect(
+      await screen.findByText('500 kcal · 30 g protein · 40 g carbs · 20 g fat per serving'),
+    ).toBeInTheDocument()
+    expect(screen.getByText('100% data')).toBeInTheDocument()
+    expect(screen.queryByText(/≈/)).not.toBeInTheDocument()
+  })
+
+  it('renders "Not enough data yet" and no numbers when coverage is insufficient', async () => {
+    const nutrition: api.RecipeNutrition = {
+      servings: 4,
+      perServing: { kcal: 0, proteinG: 0, carbsG: 0, fatG: 0, fiberG: 0 },
+      total: { kcal: 0, proteinG: 0, carbsG: 0, fatG: 0, fiberG: 0 },
+      coverage: {
+        counted: 1,
+        eligible: 4,
+        status: 'insufficient',
+        gaps: [{ name: 'Spices', ingredientId: 99, reason: 'no_nutrition' }],
+        excludedComponents: [],
+      },
+    }
+
+    vi.spyOn(api, 'fetchRecipeDetail').mockResolvedValue(detail({ nutrition }))
+    render(<RecipeDetail slug="kimchi-and-spam-fried-rice" onUnauthorized={noop} />)
+
+    expect(await screen.findByText('Not enough data yet')).toBeInTheDocument()
+    expect(screen.getByText(/from 1 of 4 ingredients/)).toBeInTheDocument()
+    // No macro numbers rendered!
+    expect(screen.queryByText(/kcal/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/protein/)).not.toBeInTheDocument()
+
+    // Tapping still opens GapsSheet
+    fireEvent.click(screen.getByRole('button', { name: /Nutrition coverage: Not enough data yet/ }))
+    expect(screen.getByRole('dialog', { name: 'Nutrition data and gaps' })).toBeInTheDocument()
+    expect(screen.getByText('Spices')).toBeInTheDocument()
   })
 })

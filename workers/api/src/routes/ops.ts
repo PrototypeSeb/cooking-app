@@ -812,7 +812,7 @@ const INGREDIENT_UPDATABLE_FIELDS: Array<{ key: keyof IngredientFieldsInput; col
 ]
 
 const ingredientUpdate: Handler = async (db, payload, clientTs) => {
-  const { ingredientId, ...fields } = payload as { ingredientId: number } & IngredientFieldsInput
+  const { ingredientId, ...fields } = payload as unknown as { ingredientId: number } & IngredientFieldsInput
   if (!Number.isFinite(ingredientId)) throw new Error('ingredientId is required')
 
   assertValidStore(fields.defaultStore)
@@ -860,6 +860,153 @@ const ingredientSplitText: Handler = async (db, payload, clientTs) => {
   return buildSplitTextStatements(db, payload as unknown as IngredientSplitTextPayload, clientTs)
 }
 
+
+// ── ingredient nutrition & unit weights (Phase E4, PRD §2.4.3) ──────────
+
+interface SetNutritionPayload {
+  ingredientId: number
+  kcalPer100g?: number | null
+  proteinGPer100g?: number | null
+  carbsGPer100g?: number | null
+  fatGPer100g?: number | null
+  fiberGPer100g?: number | null
+  source?: 'usda_fdc' | 'manual' | 'label' | null
+  fdcId?: number | null
+}
+
+interface ClearNutritionPayload {
+  ingredientId: number
+}
+
+interface SetUnitWeightPayload {
+  ingredientId: number
+  unit: string
+  gramsPerUnit: number
+  source?: 'usda_fdc' | 'manual' | null
+  note?: string | null
+}
+
+interface ClearUnitWeightPayload {
+  ingredientId: number
+  unit: string
+}
+
+function assertValidMacro(val: unknown, name: string): number | null {
+  if (val === undefined || val === null) return null
+  if (typeof val !== 'number' || !Number.isFinite(val) || val < 0) {
+    throw new Error(`${name} must be a non-negative number or null`)
+  }
+  return val
+}
+
+const ingredientSetNutrition: Handler = async (db, payload, clientTs) => {
+  const p = payload as unknown as SetNutritionPayload
+  if (!Number.isFinite(p.ingredientId) || p.ingredientId <= 0) {
+    throw new Error('ingredientId is required and must be a positive integer')
+  }
+
+  const kcal = assertValidMacro(p.kcalPer100g, 'kcalPer100g')
+  const protein = assertValidMacro(p.proteinGPer100g, 'proteinGPer100g')
+  const carbs = assertValidMacro(p.carbsGPer100g, 'carbsGPer100g')
+  const fat = assertValidMacro(p.fatGPer100g, 'fatGPer100g')
+  const fiber = assertValidMacro(p.fiberGPer100g, 'fiberGPer100g')
+
+  const validSources = ['usda_fdc', 'manual', 'label'] as const
+  const source = p.source && validSources.includes(p.source as never) ? p.source : 'manual'
+  const fdcId = p.fdcId !== undefined && p.fdcId !== null && Number.isFinite(Number(p.fdcId)) ? Number(p.fdcId) : null
+
+  return [
+    db
+      .prepare(
+        `UPDATE ingredients
+            SET kcal_per_100g = ?,
+                protein_g_per_100g = ?,
+                carbs_g_per_100g = ?,
+                fat_g_per_100g = ?,
+                fiber_g_per_100g = ?,
+                nutrition_source = ?,
+                nutrition_fdc_id = ?,
+                nutrition_updated_at = ?,
+                updated_at = ?
+          WHERE id = ? AND updated_at <= ?;`,
+      )
+      .bind(kcal, protein, carbs, fat, fiber, source, fdcId, clientTs, clientTs, p.ingredientId, clientTs),
+  ]
+}
+
+const ingredientClearNutrition: Handler = async (db, payload, clientTs) => {
+  const p = payload as unknown as ClearNutritionPayload
+  if (!Number.isFinite(p.ingredientId) || p.ingredientId <= 0) {
+    throw new Error('ingredientId is required and must be a positive integer')
+  }
+
+  return [
+    db
+      .prepare(
+        `UPDATE ingredients
+            SET kcal_per_100g = NULL,
+                protein_g_per_100g = NULL,
+                carbs_g_per_100g = NULL,
+                fat_g_per_100g = NULL,
+                fiber_g_per_100g = NULL,
+                nutrition_source = NULL,
+                nutrition_fdc_id = NULL,
+                nutrition_updated_at = NULL,
+                updated_at = ?
+          WHERE id = ? AND updated_at <= ?;`,
+      )
+      .bind(clientTs, p.ingredientId, clientTs),
+  ]
+}
+
+const ingredientSetUnitWeight: Handler = async (db, payload, clientTs) => {
+  const p = payload as unknown as SetUnitWeightPayload
+  if (!Number.isFinite(p.ingredientId) || p.ingredientId <= 0) {
+    throw new Error('ingredientId is required and must be a positive integer')
+  }
+  if (!p.unit || typeof p.unit !== 'string' || !p.unit.trim()) {
+    throw new Error('unit must be a non-blank string')
+  }
+  const unit = p.unit.trim().toLowerCase()
+  if (typeof p.gramsPerUnit !== 'number' || !Number.isFinite(p.gramsPerUnit) || p.gramsPerUnit <= 0) {
+    throw new Error('gramsPerUnit must be a positive number')
+  }
+  const validSources = ['usda_fdc', 'manual'] as const
+  const source = p.source && validSources.includes(p.source as never) ? p.source : 'manual'
+  const note = p.note !== undefined && p.note !== null ? String(p.note).trim() || null : null
+
+  return [
+    db
+      .prepare(
+        `INSERT INTO ingredient_unit_weights (ingredient_id, unit, grams_per_unit, source, note, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT (ingredient_id, unit) DO UPDATE
+            SET grams_per_unit = excluded.grams_per_unit,
+                source = excluded.source,
+                note = excluded.note,
+                updated_at = excluded.updated_at;`,
+      )
+      .bind(p.ingredientId, unit, p.gramsPerUnit, source, note, clientTs),
+  ]
+}
+
+const ingredientClearUnitWeight: Handler = async (db, payload) => {
+  const p = payload as unknown as ClearUnitWeightPayload
+  if (!Number.isFinite(p.ingredientId) || p.ingredientId <= 0) {
+    throw new Error('ingredientId is required and must be a positive integer')
+  }
+  if (!p.unit || typeof p.unit !== 'string' || !p.unit.trim()) {
+    throw new Error('unit must be a non-blank string')
+  }
+  const unit = p.unit.trim().toLowerCase()
+
+  return [
+    db
+      .prepare(`DELETE FROM ingredient_unit_weights WHERE ingredient_id = ? AND unit = ?;`)
+      .bind(p.ingredientId, unit),
+  ]
+}
+
 // ── dispatch ────────────────────────────────────────────────────────────
 
 const HANDLERS: Record<string, Handler> = {
@@ -898,7 +1045,11 @@ const HANDLERS: Record<string, Handler> = {
   'ingredient.create': ingredientCreate,
   'ingredient.create_from_text': ingredientCreateFromText,
   'ingredient.split_text': ingredientSplitText,
-}
+  'ingredient.set_nutrition': ingredientSetNutrition,
+  'ingredient.clear_nutrition': ingredientClearNutrition,
+  'ingredient.set_unit_weight': ingredientSetUnitWeight,
+  'ingredient.clear_unit_weight': ingredientClearUnitWeight,
+};
 
 function isDuplicateOpError(err: unknown): boolean {
   const message = err instanceof Error ? err.message : String(err)

@@ -203,4 +203,46 @@ describe('mapRecipeDetail', () => {
     expect(result.components[0].steps).toHaveLength(1)
     expect(result.components[0].steps[0].text).toBe('Simmer the ragù for 45 minutes.')
   })
+
+  it('computes nutrition payload and reflects unit weights and excluded components', () => {
+    const result = mapRecipeDetail(
+      detailRow,
+      [
+        {
+          ingredient_id: 1,
+          ingredient_name: 'Chicken Breast',
+          display_text: null,
+          amount: 600,
+          unit: 'g',
+          prep_note: null,
+          ingredient_group: null,
+          is_optional: 0,
+          display_order: 0,
+          kcal_per_100g: 120,
+          protein_g_per_100g: 22.5,
+          carbs_g_per_100g: 0,
+          fat_g_per_100g: 2.6,
+          fiber_g_per_100g: 0,
+        },
+      ],
+      [{ step_number: 1, text: 'Cook.', duration_minutes: null, is_passive: 0, station: null }],
+      [{ slug: 'rice', title: 'White Rice', is_required: 1, hero_image_key: null, in_stock: 0 }],
+      [],
+      [],
+    )
+
+    expect(result.nutrition).not.toBeNull()
+    expect(result.nutrition?.coverage.status).toBe('complete')
+    expect(result.nutrition?.coverage.counted).toBe(1)
+    expect(result.nutrition?.coverage.eligible).toBe(1)
+    expect(result.nutrition?.coverage.excludedComponents).toEqual(['White Rice'])
+    // 600g * 1.20 = 720 kcal total. Servings = 6 -> 120 kcal per serving
+    expect(result.nutrition?.total.kcal).toBe(720)
+    expect(result.nutrition?.perServing.kcal).toBe(120)
+  })
+
+  it('sets nutrition to null when there are no ingredient rows', () => {
+    const result = mapRecipeDetail(detailRow, [], [], [])
+    expect(result.nutrition).toBeNull()
+  })
 })

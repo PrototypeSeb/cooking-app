@@ -15,6 +15,16 @@ import { pruneThumbCache, warmThumbCache } from './offline/images'
 import { enqueueOp, setReconciler } from './offline/queue'
 import { fetchWithTimeout, isOnline } from './offline/network-status'
 import { recordTiming } from './timing'
+import type { RecipeNutrition } from '../../shared/nutrition'
+
+export type {
+  MacroNutrients,
+  NutritionCoverage,
+  NutritionCoverageStatus,
+  NutritionGap,
+  NutritionGapReason,
+  RecipeNutrition,
+} from '../../shared/nutrition'
 
 export interface RecipeSummary {
   id: number
@@ -74,6 +84,7 @@ export interface RecipeDetail extends RecipeSummary {
   ingredients: RecipeIngredientView[]
   steps: RecipeStepView[]
   components: RecipeComponentView[]
+  nutrition?: RecipeNutrition | null
 }
 
 export class UnauthorizedError extends Error {
@@ -610,6 +621,26 @@ export interface IngredientUsedInRecipe {
   timesCooked: number
 }
 
+export interface IngredientNutrition {
+  kcalPer100g: number | null
+  proteinGPer100g: number | null
+  carbsGPer100g: number | null
+  fatGPer100g: number | null
+  fiberGPer100g: number | null
+  source: string | null
+  fdcId: number | null
+  updatedAt: string | null
+}
+
+export interface IngredientUnitWeight {
+  id: number
+  unit: string
+  gramsPerUnit: number
+  source: string
+  note: string | null
+  updatedAt: string
+}
+
 export interface IngredientDetail {
   id: number
   name: string
@@ -632,6 +663,8 @@ export interface IngredientDetail {
   // (IngredientDetailModal.tsx) — when true, this ingredient is dropped
   // from grocery lists and hidden from the Pantry screen.
   neverPurchase: boolean
+  nutrition: IngredientNutrition | null
+  unitWeights: IngredientUnitWeight[]
 }
 
 /**
@@ -781,6 +814,39 @@ export type OpType =
   // vinegar and Thai chile flakes").
   | 'ingredient.create_from_text'
   | 'ingredient.split_text'
+  | 'ingredient.set_nutrition'
+  | 'ingredient.clear_nutrition'
+  | 'ingredient.set_unit_weight'
+  | 'ingredient.clear_unit_weight'
+
+
+export interface IngredientSetNutritionPayload {
+  ingredientId: number
+  kcalPer100g?: number | null
+  proteinGPer100g?: number | null
+  carbsGPer100g?: number | null
+  fatGPer100g?: number | null
+  fiberGPer100g?: number | null
+  source?: 'usda_fdc' | 'manual' | 'label' | null
+  fdcId?: number | null
+}
+
+export interface IngredientClearNutritionPayload {
+  ingredientId: number
+}
+
+export interface IngredientSetUnitWeightPayload {
+  ingredientId: number
+  unit: string
+  gramsPerUnit: number
+  source?: 'usda_fdc' | 'manual' | null
+  note?: string | null
+}
+
+export interface IngredientClearUnitWeightPayload {
+  ingredientId: number
+  unit: string
+}
 
 export async function submitOp(type: OpType, payload: Record<string, unknown>): Promise<boolean> {
   return enqueueOp(type, payload)

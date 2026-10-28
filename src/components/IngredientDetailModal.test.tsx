@@ -23,6 +23,8 @@ function makeDetail(overrides: Partial<IngredientDetail> = {}): IngredientDetail
     substitutes: [],
     usedIn: { count: 0, recipes: [] },
     neverPurchase: false,
+    nutrition: null,
+    unitWeights: [],
     ...overrides,
   }
 }

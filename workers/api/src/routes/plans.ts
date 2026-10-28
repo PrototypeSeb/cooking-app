@@ -336,6 +336,23 @@ interface IngredientDetailRow {
   sourcing_type: string | null
   preferred_brand: string | null
   aliases: string
+  kcal_per_100g?: number | null
+  protein_g_per_100g?: number | null
+  carbs_g_per_100g?: number | null
+  fat_g_per_100g?: number | null
+  fiber_g_per_100g?: number | null
+  nutrition_source?: string | null
+  nutrition_fdc_id?: number | null
+  nutrition_updated_at?: string | null
+}
+
+interface UnitWeightRow {
+  id: number
+  unit: string
+  grams_per_unit: number
+  source: string
+  note: string | null
+  updated_at: string
 }
 
 interface SubstituteRow {
@@ -381,6 +398,8 @@ export async function getIngredientDetail(db: D1Database, idParam: string): Prom
       `SELECT i.id, i.name, i.ingredient_type, i.grocery_location, i.default_store, i.is_specialty,
               i.cooking_roles, i.usage_frequency, i.contains_allergens, i.substitutes, i.never_purchase,
               i.sourcing_type, i.preferred_brand, i.aliases,
+              i.kcal_per_100g, i.protein_g_per_100g, i.carbs_g_per_100g, i.fat_g_per_100g, i.fiber_g_per_100g,
+              i.nutrition_source, i.nutrition_fdc_id, i.nutrition_updated_at,
               p.status AS pantry_status, p.last_purchased_at
          FROM ingredients i
          LEFT JOIN pantry_state p ON p.ingredient_id = i.id
@@ -392,7 +411,7 @@ export async function getIngredientDetail(db: D1Database, idParam: string): Prom
 
   const substituteIds = (JSON.parse(ingredient.substitutes) as number[]).filter((n) => Number.isInteger(n))
 
-  const [substitutesResult, usedInResult] = await Promise.all([
+  const [substitutesResult, usedInResult, unitWeightsResult] = await Promise.all([
     substituteIds.length === 0
       ? Promise.resolve({ results: [] as SubstituteRow[] })
       : db
@@ -415,7 +434,16 @@ export async function getIngredientDetail(db: D1Database, idParam: string): Prom
           LIMIT 50;`,
       )
       .bind(id)
-      .all<UsedInRow>(),
+          .all<UsedInRow>(),
+    db
+      .prepare(
+        `SELECT id, unit, grams_per_unit, source, note, updated_at
+           FROM ingredient_unit_weights
+          WHERE ingredient_id = ?
+          ORDER BY unit ASC;`,
+      )
+      .bind(id)
+      .all<UnitWeightRow>(),
   ])
 
   return Response.json({
@@ -434,9 +462,34 @@ export async function getIngredientDetail(db: D1Database, idParam: string): Prom
     neverPurchase: ingredient.never_purchase === 1,
     pantry: { status: ingredient.pantry_status, lastPurchasedAt: ingredient.last_purchased_at },
     substitutes: substitutesResult.results.map((s) => ({ id: s.id, name: s.name, pantryStatus: s.pantry_status })),
-    usedIn: {
+        usedIn: {
       count: usedInResult.results.length,
       recipes: usedInResult.results.map((r) => ({ slug: r.slug, title: r.title, isComponent: r.is_component === 1, timesCooked: r.times_cooked })),
     },
+    nutrition:
+      (ingredient.kcal_per_100g ?? null) !== null ||
+      (ingredient.protein_g_per_100g ?? null) !== null ||
+      (ingredient.carbs_g_per_100g ?? null) !== null ||
+      (ingredient.fat_g_per_100g ?? null) !== null ||
+      (ingredient.fiber_g_per_100g ?? null) !== null
+        ? {
+            kcalPer100g: ingredient.kcal_per_100g ?? null,
+            proteinGPer100g: ingredient.protein_g_per_100g ?? null,
+            carbsGPer100g: ingredient.carbs_g_per_100g ?? null,
+            fatGPer100g: ingredient.fat_g_per_100g ?? null,
+            fiberGPer100g: ingredient.fiber_g_per_100g ?? null,
+            source: ingredient.nutrition_source ?? null,
+            fdcId: ingredient.nutrition_fdc_id ?? null,
+            updatedAt: ingredient.nutrition_updated_at ?? null,
+          }
+        : null,
+    unitWeights: (unitWeightsResult?.results ?? []).map((w) => ({
+      id: w.id,
+      unit: w.unit,
+      gramsPerUnit: w.grams_per_unit,
+      source: w.source,
+      note: w.note,
+      updatedAt: w.updated_at,
+    })),
   })
 }

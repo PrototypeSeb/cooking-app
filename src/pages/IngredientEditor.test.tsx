@@ -26,6 +26,8 @@ function detail(over: Partial<IngredientDetail> = {}): IngredientDetail {
     substitutes: [],
     usedIn: { count: 0, recipes: [] },
     neverPurchase: false,
+    nutrition: null,
+    unitWeights: [],
     ...over,
   }
 }
@@ -211,4 +213,135 @@ describe('IngredientEditor — edit mode', () => {
     render(<IngredientEditor ingredientId={5} onUnauthorized={noop} />)
     expect(await screen.findByText('Editing an ingredient needs a connection.')).toBeInTheDocument()
   })
-})
+
+  it('loads and displays nutrition and unit weights in edit mode', async () => {
+    vi.spyOn(api, 'fetchIngredientDetail').mockResolvedValue(
+      detail({
+        nutrition: {
+          kcalPer100g: 80,
+          proteinGPer100g: 1.8,
+          carbsGPer100g: 17.8,
+          fatGPer100g: 0.8,
+          fiberGPer100g: 2.0,
+          source: 'usda_fdc',
+          fdcId: 169231,
+          updatedAt: '2026-10-28T00:00:00Z',
+        },
+        unitWeights: [
+          {
+            id: 1,
+            unit: 'slice',
+            gramsPerUnit: 2,
+            source: 'usda_fdc',
+            note: null,
+            updatedAt: '2026-10-28T00:00:00Z',
+          },
+        ],
+      }),
+    )
+    render(<IngredientEditor ingredientId={5} onUnauthorized={noop} />)
+    await screen.findByRole('heading', { name: 'Edit ingredient' })
+
+    expect(screen.getByText('Nutrition (per 100 g)')).toBeInTheDocument()
+    expect(screen.getByText('USDA #169231')).toBeInTheDocument()
+    expect(screen.getByDisplayValue('80')).toBeInTheDocument()
+    expect(screen.getByDisplayValue('1.8')).toBeInTheDocument()
+    expect(screen.getByText('1 slice =')).toBeInTheDocument()
+    expect(screen.getByText('2 g')).toBeInTheDocument()
+  })
+
+  it('updates nutrition and submits ingredient.set_nutrition on save', async () => {
+    vi.spyOn(api, 'fetchIngredientDetail').mockResolvedValue(detail())
+    const submitOp = vi.spyOn(api, 'submitOp').mockResolvedValue(true)
+    render(<IngredientEditor ingredientId={5} onUnauthorized={noop} />)
+    await screen.findByRole('heading', { name: 'Edit ingredient' })
+
+    const calorieInputs = screen.getAllByPlaceholderText('0')
+    fireEvent.change(calorieInputs[0], { target: { value: '120' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+
+    await waitFor(() =>
+      expect(submitOp).toHaveBeenCalledWith(
+        'ingredient.set_nutrition',
+        expect.objectContaining({
+          ingredientId: 5,
+          kcalPer100g: 120,
+          source: 'manual',
+        }),
+      ),
+    )
+  })
+
+  it('clears nutrition and submits ingredient.clear_nutrition on save', async () => {
+    vi.spyOn(api, 'fetchIngredientDetail').mockResolvedValue(
+      detail({
+        nutrition: {
+          kcalPer100g: 80,
+          proteinGPer100g: 2,
+          carbsGPer100g: 10,
+          fatGPer100g: 1,
+          fiberGPer100g: 1,
+          source: 'manual',
+          fdcId: null,
+          updatedAt: '2026-10-28T00:00:00Z',
+        },
+      }),
+    )
+    const submitOp = vi.spyOn(api, 'submitOp').mockResolvedValue(true)
+    render(<IngredientEditor ingredientId={5} onUnauthorized={noop} />)
+    await screen.findByRole('heading', { name: 'Edit ingredient' })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+
+    await waitFor(() =>
+      expect(submitOp).toHaveBeenCalledWith('ingredient.clear_nutrition', {
+        ingredientId: 5,
+      }),
+    )
+  })
+
+  it('adds and removes unit weights and submits ingredient ops on save', async () => {
+    vi.spyOn(api, 'fetchIngredientDetail').mockResolvedValue(
+      detail({
+        unitWeights: [
+          {
+            id: 1,
+            unit: 'slice',
+            gramsPerUnit: 2,
+            source: 'usda_fdc',
+            note: null,
+            updatedAt: '2026-10-28T00:00:00Z',
+          },
+        ],
+      }),
+    )
+    const submitOp = vi.spyOn(api, 'submitOp').mockResolvedValue(true)
+    render(<IngredientEditor ingredientId={5} onUnauthorized={noop} />)
+    await screen.findByRole('heading', { name: 'Edit ingredient' })
+
+    // Remove existing 'slice' weight
+    fireEvent.click(screen.getByRole('button', { name: 'Remove weight for slice' }))
+
+    // Add new 'piece' weight = 15g
+    fireEvent.change(screen.getByPlaceholderText('e.g. clove or cup'), { target: { value: 'piece' } })
+    fireEvent.change(screen.getByPlaceholderText('e.g. 3'), { target: { value: '15' } })
+    // The "Add" button for unit weight is the last button labeled "Add"
+    const addButtons = screen.getAllByRole('button', { name: 'Add' })
+    fireEvent.click(addButtons[addButtons.length - 1])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+
+    await waitFor(() => {
+      expect(submitOp).toHaveBeenCalledWith('ingredient.clear_unit_weight', {
+        ingredientId: 5,
+        unit: 'slice',
+      })
+      expect(submitOp).toHaveBeenCalledWith('ingredient.set_unit_weight', {
+        ingredientId: 5,
+        unit: 'piece',
+        gramsPerUnit: 15,
+      })
+    })
+  })
+});

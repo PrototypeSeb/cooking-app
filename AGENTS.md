@@ -3,8 +3,31 @@
 Mobile-first PWA replacing a Notion meal-planning system for a two-person
 household. Full spec: `docs/PRD.md` — read the relevant section before
 building a feature. Do not re-derive decisions already logged there (§13).
+The Cooking App Expansion has been fully promoted into `docs/PRD.md` as the
+single source of truth.
 
-## Current state (2026-10-28, Session 14 — Phase E3 Units and scaler, deployed `7a26d487`)
+## Current state (2026-10-28, Session 16 — Phase E5 Nutrition surfaces, deployed `96ac580a`)
+
+Read the newest `docs/PROGRESS.md` entry ("Phase E5 — Nutrition surfaces").
+Phase E5 of `docs/PRD.md §10.1` shipped:
+- **Calculation engine (`shared/nutrition.ts` & `shared/nutrition.test.ts`):** `computeRecipeNutrition(recipe, ingredients, unitWeights)` computes macro totals and per-serving amounts (`Math.round(total / servings)`), resolves grams for mass units via `convert.ts` and non-mass units via `ingredient_unit_weights` with proportional volume conversion fallback, classifies gaps (`unlinked`, `no_amount`, `no_nutrition`, `no_weight_for_unit`, `unparsed_unit`), excludes optional ingredients, separates component titles into `excludedComponents` without folding into the parent, and assigns coverage status (`complete`, `partial`, `insufficient`).
+- **Worker recipe read extension (`workers/api/src/routes/recipes.ts` & `recipe-mappers.ts`):** `GET /api/recipes/:slug` extends the ingredients query to include the 5 macro columns and executes a parallel indexed join on `ingredient_unit_weights`, returning computed `nutrition: RecipeNutrition | null` on `RecipeDetail`.
+- **Recipe Detail quiet macro line (`src/pages/RecipeDetail.tsx` & `RecipeDetail.test.tsx`):** Quiet line under title block in tabular figures (`≈ 540 kcal · 38 g protein · 45 g carbs · 22 g fat per serving` or without `≈` with a `100% data` badge; shows `Not enough data yet` with 0 numbers rendered when coverage < 50%). Tapping the coverage line opens the Gaps sheet.
+- **Nutrition Gaps sheet (`src/components/NutritionGapsSheet.tsx` & `NutritionGapsSheet.test.tsx`):** Bottom sheet displaying coverage badge, explanation, missing data items with actionable links (*Add amount* → EditRecipe, *Add nutrition* / *Add unit weight* → IngredientEditor, *Link ingredient* → Cleanup), and excluded component notes.
+- **Cook Mode drawer whole-dish total (`src/components/MeasurementsDrawer.tsx` & `CookMode.tsx`):** Drawer footer displays the scaled whole-dish total (`Whole dish at 2×: ≈ 4,320 kcal`) whenever nutrition is present and not insufficient.
+- **Strictly respected D-36 and D-39:** Pool rollups and dinner averages on Plan and Home skipped; nutrition strictly hidden from Grocery, Pantry, Pick, and planning cards; `ingredient_unit_weights` used strictly for nutrition math.
+
+## Earlier state (2026-10-28, Session 15 — Phase E4 Nutrition data, deployed `808c0deb`)
+
+Read the newest `docs/PROGRESS.md` entry ("Phase E4 — Nutrition data").
+Phase E4 of `docs/PRD.md §10.1` shipped:
+- **Migration `0013_ingredient_nutrition.sql` & DB state:** Additive schema adding 7 nutrition columns to `ingredients` and creating `ingredient_unit_weights` table. Applied to local and remote D1.
+- **Merge statement builder (`workers/api/src/ingredients/merge.ts` & `merge.test.ts`):** Target nutrition wins, source fills target NULLs with provenance preserved; `ingredient_unit_weights` are repointed with `INSERT OR IGNORE ... SELECT` prior to deleting source row (preventing FK cascade drops).
+- **Worker ops & read endpoints (`workers/api/src/routes/ops.ts`, `plans.ts`):** Added `ingredient.set_nutrition`, `ingredient.clear_nutrition`, `ingredient.set_unit_weight`, and `ingredient.clear_unit_weight`. `getIngredientDetail` returns populated `nutrition` and `unitWeights`.
+- **`IngredientEditor.tsx` Nutrition UI (§3.4.5):** Added collapsed "Nutrition (per 100 g)" `<details>` section with 5 numeric inputs (`kcal`, `protein`, `carbs`, `fat`, `fiber`), source badge, `Clear` button, and "Unit weights" sub-list with add/remove rows (`1 <unit> = <grams> g`).
+- **Curation pipeline & exit criteria ground truth (`scripts/source-nutrition.ts` & `data/nutrition/approved.json`):** `npm run nutrition:source -- <fetch|review|apply>` with `--dry-run`, `--local`, and `--remote`. Populated approved USDA FDC nutrition and required unit weights for all 131 distinct ingredients across all 34 fully-quantified recipes in remote D1 (and 77 in local D1) with 0 missing nutrition and 0 missing unit weights. Single test in `scripts/source-nutrition.test.ts` passing.
+
+## Earlier state (2026-10-28, Session 14 — Phase E3 Units and scaler, deployed `7a26d487`)
 
 Read the newest `docs/PROGRESS.md` entry ("Phase E3 — Units and scaler").
 Phase E3 of `Project Planning/Cooking-App-Expansion/PRD-EXPANSION.md` shipped:

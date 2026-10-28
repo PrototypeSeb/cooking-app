@@ -5381,7 +5381,6 @@ Appendix C).
   shipping the Cook Mode Ingredients drawer with scale + `As written | g | oz`
   mass toggle, and wiring inline substitution swap chips.
 
-
 ## Phase E3 — Units and scaler (2026-10-28, Session 14)
 
 Third phase of `Project Planning/Cooking-App-Expansion/PRD-EXPANSION.md`
@@ -5491,7 +5490,6 @@ Third phase of `Project Planning/Cooking-App-Expansion/PRD-EXPANSION.md`
   one-tap `"Swap for <X> (in pantry)"` pill in `Grocery.tsx`, and the collapse
   all / expand all aisle toggle (`sessionStorage` per list).
 
-
 ## Phase E3 — Units and scaler (2026-10-28, Session 14)
 
 Third phase of `Project Planning/Cooking-App-Expansion/PRD-EXPANSION.md`
@@ -5594,10 +5592,146 @@ Third phase of `Project Planning/Cooking-App-Expansion/PRD-EXPANSION.md`
 
 ### What the next session needs to know
 
-- Next up in `PRD-EXPANSION.md` is **Phase E4 — Grocery Polish** (§3.4, §3.5, §5):
-  `shared/substitutions.ts` (`SUBSTITUTIONS` table, ~25 entries, symmetric lookup
-  gated on `pantry_state.status = 'in_stock'`), `workers/api/src/grocery/substitutes.ts`
-  and `routes/grocery.ts` (`availableSubstitutes` on needed grocery rows),
-  one-tap `"Swap for <X> (in pantry)"` pill in `Grocery.tsx`, and the collapse
-  all / expand all aisle toggle (`sessionStorage` per list).
+- Next up in `PRD-EXPANSION.md` is **Phase E4 — Nutrition data** (§3.4, §5).
 
+## Phase E4 — Nutrition data (2026-10-28, Session 15)
+
+### Shipped
+
+- **Additive schema migration `0013_ingredient_nutrition.sql`** —
+  - Adds `kcal_per_100g`, `protein_g_per_100g`, `carbs_g_per_100g`, `fat_g_per_100g`, `fiber_g_per_100g`, `nutrition_source`, `nutrition_fdc_id`, and `nutrition_updated_at` to `ingredients`.
+  - Creates `ingredient_unit_weights` table (`id`, `ingredient_id`, `unit`, `grams_per_unit`, `source`, `note`, `updated_at`, with unique constraint on `(ingredient_id, unit)` and index).
+  - Applied cleanly and idempotently to both local D1 (`npm run db:migrate`) and remote D1 (`npm run db:migrate:remote`).
+- **Merge Statement Builder (`workers/api/src/ingredients/merge.ts` & `merge.test.ts`, §2.4.3, §5)** —
+  - `merge.ts` now selects nutrition columns from both source and target, coalesces nutrition (target values win, source fills target nulls, provenance preserved), and repoints unit weights via `INSERT OR IGNORE INTO ingredient_unit_weights ... SELECT ...` before deleting the source row to prevent foreign key cascade drops.
+  - Tested with 21 unit tests in `merge.test.ts` asserting exact macro coalescing and unit weight preservation.
+- **Worker Ops (`workers/api/src/routes/ops.ts` & `ops.test.ts`)** —
+  - Added 4 new ops: `ingredient.set_nutrition` (LWW check), `ingredient.clear_nutrition` (LWW check), `ingredient.set_unit_weight` (upsert on conflict), and `ingredient.clear_unit_weight`.
+  - Tested with 49 unit tests in `ops.test.ts`.
+- **Read Endpoint (`workers/api/src/routes/plans.ts` & `plans.test.ts`)** —
+  - `getIngredientDetail` queries nutrition columns and `ingredient_unit_weights`, returning `nutrition: IngredientNutrition | null` and `unitWeights: IngredientUnitWeight[]`.
+  - Tested with 9 unit tests in `plans.test.ts`.
+- **Client Types & Ingredient Editor UI (`src/lib/api.ts`, `src/pages/IngredientEditor.tsx`, `src/pages/IngredientEditor.test.tsx`, §3.4.5)** —
+  - Added `IngredientNutrition` and `IngredientUnitWeight` interfaces to `src/lib/api.ts` and updated `IngredientDetail`.
+  - `IngredientEditor.tsx` adds a collapsed "Nutrition (per 100 g)" `<details>` section with 5 numeric inputs (`Calories`, `Protein`, `Carbs`, `Fat`, `Fiber`), source badge (`USDA #<id>`, `Manual`, `Label`), `Clear` button, and "Unit weights" sub-list with add/remove rows (`1 <unit> = <grams> g`).
+  - Wire `ingredient.set_nutrition`, `ingredient.clear_nutrition`, `ingredient.set_unit_weight`, and `ingredient.clear_unit_weight` on save.
+  - Tested in `IngredientEditor.test.tsx` (16 tests passing).
+- **Curation Pipeline (`scripts/source-nutrition.ts`, `scripts/source-nutrition.test.ts`, `scripts/seed-nutrition-data.ts`, `package.json`, §3.4.1, §5)** —
+  - Added `"nutrition:source": "node --env-file=.env scripts/source-nutrition.ts"` to `package.json`.
+  - Subcommands `fetch`, `review`, and `apply` with `--dry-run`, `--local`, and `--remote` flags.
+  - Pure tested helpers for search query cleaning, amber "cooked/boiled/prepared" detection (D-36), nutrient extraction, portion mapping, review HTML generation (`data/nutrition/review.html`), and idempotent SQL generation.
+  - Seeded approved dataset in `data/nutrition/approved.json` and `data/nutrition/candidates.json` covering all 131 distinct ingredients across the 34 fully-quantified recipes in remote D1, including all 176 unit weight entries.
+  - Applied to local D1 (`303 SQL statements`) and remote D1 (`309 SQL statements`).
+- **Phase E4 Single Test / Exit Criteria (§5 line 715)** —
+  - Every linked ingredient used by the 34 fully-quantified recipes in remote D1 (131 ingredients) and 24 recipes in local D1 (77 ingredients) has approved nutrition and all required non-mass unit weights (`0 missing nutrition`, `0 missing unit weights`).
+  - Merging two ingredients keeps nutrition and weights (tested).
+  - Automated ground-truth test in `scripts/source-nutrition.test.ts`.
+
+### Ship
+
+- 1,423 tests green (up from 1,400), 88 test files (including new `source-nutrition.test.ts` and expanded `IngredientEditor.test.tsx`, `merge.test.ts`, `ops.test.ts`, `plans.test.ts`).
+- `npm run build` (`tsc -b && vite build`) and `npm run lint` (`oxlint`) clean (0 errors); `npx tsc --noEmit -p workers/api/tsconfig.json` verified with zero errors in production worker code.
+- Migration `0013_ingredient_nutrition.sql` applied to local and remote D1.
+- Approved nutrition data applied to local and remote D1.
+- Deployed to Cloudflare production (`808c0deb-2e9b-4efa-8437-033410ddf18b`).
+
+### What the next session needs to know
+
+- Next up is **Phase E5 — Nutrition surfaces** (§6.13, §10.1). Note that per Sebastian's E0 direction, pool rollups and dinner averages are skipped; focus is strictly on Recipe Detail per-serving macros + Gaps sheet and Cook Mode drawer scaled totals.
+
+## Phase E0 — Promotion to Canonical PRD (2026-10-28, Session 15b)
+
+### Shipped
+
+- **Promotion out of Project Planning (§5.1):**
+  - Promoted the expansion specification from `Project Planning/Cooking-App-Expansion/PRD-EXPANSION.md` into `cooking-app/docs/PRD.md`, making `docs/PRD.md` the sole single source of truth for the codebase.
+  - Staging documents (`PRD-EXPANSION.md` and `OUTLINE.md`) updated to point to `docs/PRD.md` and archived as historical records.
+- **Decisions Log (§13):**
+  - Logged approved decisions **D-36 through D-42**:
+    - **D-36:** Informational recipe macros only; pool rollups and dinner averages skipped; personal macro target tracking, logging, and goals explicitly recorded for post-expansion.
+    - **D-37:** Scaler restricted to Measurements drawer, never modifying step prose; accessible from Cook Mode and Recipe Detail ("Amounts" button, keeping chips amount-free).
+    - **D-38:** Grocery row streamlined to single-line Mise format with quantity pill, meal attribution condensed to subtle indicator dots (tap body opens `WhyPanel`), preserving same-name cluster exception (`hideName`, `qty · meal`).
+    - **D-39:** `ingredient_unit_weights` used strictly for nutrition math; never converts mass ↔ volume for display, scaler, or grocery list.
+    - **D-40:** Multi-part recipes authored as plain-text headers in step editor (`Sauce:`), resetting dependencies at part boundaries; no timeline controls in step editor.
+    - **D-41:** Standalone PWA Screen Wake Lock confirmed on iOS ≥ 18.4 with silent fallback on older/unsupported devices.
+    - **D-42:** Cook sessions device-local in `localStorage['cook-session:v1:<slug>']` (12h TTL), leaving IndexedDB shopping database untouched.
+- **PRD Sections Amended:**
+  - §2.2 (Non-goals updated to reflect informational macros and post-expansion tracking intent).
+  - §5.2 (Data model: `recipe_steps.part_label`, `ingredients` nutrition columns, `ingredient_unit_weights` table).
+  - §6.3 (Revamped Cook Mode and Measurements drawer with servings scaler).
+  - §6.5 (Mise single-line grocery row format, dots, WhyPanel, in-store wake-lock toggle).
+  - §6.12b (F13-lite features documented).
+  - §6.13 (Nutritional intelligence added: Recipe Detail line + Gaps sheet, drawer total).
+  - §10.1 (Expansion roadmap E0–E7 and post-expansion intent).
+- **Verification:**
+  - 88 test files passing (1,423 tests green).
+  - `npm run build` and `npm run lint` clean.
+  - Hand typecheck of Worker code verified with zero new errors.
+
+### What the next session needs to know
+
+- Ready for **Phase E5 — Nutrition surfaces** (§6.13, §10.1):
+  - Pure computation module `shared/nutrition.ts`.
+  - Recipe payload extension in `workers/api/src/routes/recipes.ts`.
+  - Recipe Detail macro line + Gaps sheet (`NutritionGapsSheet.tsx`).
+  - Cook Mode drawer scaled total.
+
+## Phase E5 — Nutrition surfaces (2026-10-28, Session 16)
+
+### Shipped
+
+- **Pure calculation engine (`shared/nutrition.ts` & `shared/nutrition.test.ts`, PRD §6.13, §3.4, D-36, D-39):**
+  - `computeRecipeNutrition(recipe, ingredientRows, unitWeights)` calculates macro totals and per-serving amounts (`perServing = Math.round(total / servings)`).
+  - Resolves grams for mass units (`g`, `kg`, `oz`, `lb`) using `shared/convert.ts`. Non-mass units resolved via `ingredient_unit_weights` with canonical plural/alias normalization (`cups` → `cup`, `cloves` → `clove`, `each`, `item`, etc.) and proportional volume conversion fallback (e.g. `tbsp` using known `cup` weight).
+  - Categorizes gaps into the 5 PRD reasons: `unlinked` (missing ingredientId), `no_amount` (null or non-positive amount), `no_nutrition` (missing kcal_per_100g), `no_weight_for_unit` (known culinary unit without DB weight), and `unparsed_unit` (unrecognized unit string).
+  - Excludes optional ingredients entirely from eligible count, gaps, and macros.
+  - Component exclusion: components are not folded into parent recipe nutrition; titles are listed in `excludedComponents`.
+  - Determines coverage status: `complete` (100% of non-optional lines counted), `partial` (≥50% counted), and `insufficient` (<50% counted).
+  - 12 unit tests in `shared/nutrition.test.ts` covering normalization, complete/partial/insufficient coverage, all 5 gap reasons, optional ingredients exclusion, excluded components, proportional volume scaling, and verified hand calculation against real-world Guacamole recipe (764 kcal total / 191 kcal per serving, exact match).
+
+- **Worker recipe read extension (`workers/api/src/routes/recipes.ts` & `recipe-mappers.ts`, PRD §2.4.1):**
+  - `GET /api/recipes/:slug` extends the recipe ingredients query to SELECT the 5 per-100g macro columns (`kcal_per_100g`, `protein_g_per_100g`, `carbs_g_per_100g`, `fat_g_per_100g`, `fiber_g_per_100g`).
+  - Executes a parallel indexed query joining `ingredient_unit_weights` on `recipe_ingredients(recipe_id)`.
+  - `mapRecipeDetail` computes `nutrition: RecipeNutrition | null` using `computeRecipeNutrition` and embeds it in `RecipeDetail`.
+  - Added unit tests in `workers/api/src/routes/recipe-mappers.test.ts` asserting nutrition computation, unit weight reflection, component exclusion, and null handling when 0 ingredients exist.
+
+- **Client types and Recipe Detail presentation (`src/lib/api.ts`, `src/pages/RecipeDetail.tsx`, `RecipeDetail.test.tsx`):**
+  - Added `RecipeNutrition`, `NutritionCoverage`, `NutritionGap`, `NutritionGapReason`, `MacroNutrients` types to `src/lib/api.ts` and updated `RecipeDetail`.
+  - Quiet line displayed under title block in tabular figures (`≈ 540 kcal · 38 g protein · 45 g carbs · 22 g fat per serving` with `≈` for partial, or without `≈` with a green `100% data` pill for complete).
+  - When coverage is `insufficient`, renders `Not enough data yet` with 0 numbers displayed per §3.4.2.
+  - Tapping the line opens `NutritionGapsSheet`.
+
+- **Nutrition Gaps bottom sheet (`src/components/NutritionGapsSheet.tsx` & `NutritionGapsSheet.test.tsx`, PRD §6.13, §3.4.2–§3.4.4):**
+  - Bottom sheet with status badge (`100% complete`, `Partial data`, or `Not enough data yet`), ingredient count, and explanation.
+  - Lists missing data items with direct action links ("Never a dead end"):
+    - `no_amount` → *Add amount* (`/recipes/:slug/edit`)
+    - `no_nutrition` → *Add nutrition* (`/ingredients/:id/edit` or `/cleanup`)
+    - `no_weight_for_unit` → *Add unit weight* (`/ingredients/:id/edit` or `/cleanup`)
+    - `unlinked` → *Link ingredient* (`/cleanup`)
+    - `unparsed_unit` → *Edit recipe* (`/recipes/:slug/edit`)
+  - Excluded components section: displays *"Doesn't include [Component Title]. See its own card for separate nutrition."* with a direct link to the component recipe when available.
+  - Tested in `NutritionGapsSheet.test.tsx` (4 tests passing).
+
+- **Cook Mode Measurements drawer footer (`src/components/MeasurementsDrawer.tsx`, `CookMode.tsx`, `MeasurementsDrawer.test.tsx`):**
+  - Bottom drawer footer displays the scaled whole-dish total (`Whole dish at 2×: ≈ 4,320 kcal` or `Whole dish: ≈ 2,160 kcal` at 1×) when nutrition is present and not insufficient.
+  - Hides total when coverage is insufficient or null.
+  - Tested with 6 unit tests in `MeasurementsDrawer.test.tsx`.
+
+- **Strictly respected D-36 and D-39:**
+  - Pool rollups and dinner averages on Plan and Home skipped per Sebastian's direction.
+  - Nutrition strictly hidden from Grocery, Pantry, Pick, and planning cards.
+  - `ingredient_unit_weights` used strictly for nutrition math (never converts mass ↔ volume for displayed quantities, scaler, or grocery list).
+
+### Ship
+
+- 1,446 tests green (up from 1,423), 90 test files (including new `shared/nutrition.test.ts` and `src/components/NutritionGapsSheet.test.tsx`, and expanded `recipe-mappers.test.ts`, `RecipeDetail.test.tsx`, and `MeasurementsDrawer.test.tsx`).
+- `npm run build` (`tsc -b && vite build`) and `npm run lint` (`oxlint`) clean (0 errors); Worker typecheck verified.
+- Deployed to Cloudflare production (`96ac580a-f336-44fb-88ab-b2834f6d4a90`).
+
+### What the next session needs to know
+
+- Next up is **Phase E6 — Grocery Streamlining (Mise Benchmark)** (PRD §6.5, §10.1, D-38):
+  - Render-first in `blend-preview.html` against real list data.
+  - Single-line row format (ingredient name on left, qty pill on right, meal attribution condensed to trailing dots that open `WhyPanel`).
+  - Aisle cards with unchecked counts and smooth check-off animations.
+  - Header wake-lock toggle refinement.

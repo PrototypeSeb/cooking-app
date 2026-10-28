@@ -18,6 +18,7 @@
     "images:upload": "node --env-file=.env scripts/images.ts upload",
     "icons:build": "node scripts/icons.ts",
     "images:source": "node --env-file=.env scripts/source-images.ts",
+    "nutrition:source": "node --env-file=.env scripts/source-nutrition.ts",
     "load:snacks": "node --env-file=.env scripts/load-snacks.ts",
     "extract": "node --env-file=.env scripts/extract.ts",
     "backup:restore": "node --env-file=.env scripts/restore.ts"

@@ -3,9 +3,10 @@ import { isMassUnit, type MassDisplaySystem } from '../../shared/convert'
 import {
   formatCulinaryFraction,
   formatScaledIngredient,
+  formatScaleFactor,
   SCALE_PRESETS,
 } from '../../shared/scale'
-import type { RecipeIngredientView } from '../lib/api'
+import type { RecipeIngredientView, RecipeNutrition } from '../lib/api'
 
 export const MASS_DISPLAY_STORAGE_KEY = 'mass-display'
 
@@ -49,6 +50,7 @@ export interface MeasurementsDrawerProps {
   massDisplay: MassDisplaySystem
   onMassDisplayChange: (nextSystem: MassDisplaySystem) => void
   onClose: () => void
+  nutrition?: RecipeNutrition | null
 }
 
 /**
@@ -67,6 +69,7 @@ export function MeasurementsDrawer({
   massDisplay,
   onMassDisplayChange,
   onClose,
+  nutrition,
 }: MeasurementsDrawerProps) {
   const safeBaseServings = baseServings > 0 ? baseServings : 2
   const targetServings = safeBaseServings * scale
@@ -270,6 +273,17 @@ export function MeasurementsDrawer({
             ⓘ Steps still show amounts for {safeBaseServings}{' '}
             {safeBaseServings === 1 ? 'serving' : 'servings'}. Use these for{' '}
             {formattedTargetServings}.
+          </div>
+        )}
+
+        {/* Scaled whole-dish total in drawer footer (§6.13, D-36) */}
+        {nutrition && nutrition.coverage.status !== 'insufficient' && (
+          <div className="mt-3 border-t border-neutral-100 pt-3 text-xs text-neutral-600">
+            <span className="tabular-nums font-medium text-neutral-700">
+              Whole dish{isScaled ? ` at ${formatScaleFactor(scale)}` : ''}:{' '}
+              {nutrition.coverage.status === 'partial' ? '≈ ' : ''}
+              {Math.round(nutrition.total.kcal * scale).toLocaleString()} kcal
+            </span>
           </div>
         )}
       </div>

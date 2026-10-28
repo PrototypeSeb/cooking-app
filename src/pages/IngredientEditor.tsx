@@ -40,6 +40,9 @@
  * `usage_frequency` ("how often we restock") only makes sense once the
  * staple option is chosen, so its `<select>` is conditionally rendered
  * rather than always visible and disabled.
+ *
+ * Phase E4 (PRD-EXPANSION §3.4.5): Collapsed "Nutrition (per 100 g)" section
+ * with 5 macro fields, source chip, Clear button, and "Unit weights" sub-list.
  */
 import { useEffect, useState, type ReactNode } from 'react'
 import {
@@ -51,6 +54,7 @@ import {
   type IngredientCreatePayload,
   type IngredientDetail,
   type IngredientFields,
+  type IngredientNutrition,
   type IngredientUpdatePayload,
 } from '../lib/api'
 import { STORE_OPTIONS } from '../components/IngredientDetailModal'
@@ -145,6 +149,11 @@ function ChipInput({
 
 type LoadState = 'loading' | 'ready' | 'offline' | 'error'
 
+interface LocalUnitWeight {
+  unit: string
+  gramsPerUnit: number
+}
+
 export function IngredientEditor({
   ingredientId,
   onUnauthorized,
@@ -159,6 +168,21 @@ export function IngredientEditor({
   // is a second op, fired only when this actually changed, same guard
   // IngredientDetailModal's EditPanel already uses.
   const [initialNeverPurchase, setInitialNeverPurchase] = useState(false)
+
+  const [initialNutrition, setInitialNutrition] = useState<IngredientNutrition | null>(null)
+  const [kcal, setKcal] = useState('')
+  const [protein, setProtein] = useState('')
+  const [carbs, setCarbs] = useState('')
+  const [fat, setFat] = useState('')
+  const [fiber, setFiber] = useState('')
+  const [nutritionSource, setNutritionSource] = useState<string | null>(null)
+  const [nutritionFdcId, setNutritionFdcId] = useState<number | null>(null)
+  const [nutritionCleared, setNutritionCleared] = useState(false)
+
+  const [initialUnitWeights, setInitialUnitWeights] = useState<LocalUnitWeight[]>([])
+  const [unitWeights, setUnitWeights] = useState<LocalUnitWeight[]>([])
+  const [newUnit, setNewUnit] = useState('')
+  const [newGrams, setNewGrams] = useState('')
 
   const [name, setName] = useState('')
   const [aliases, setAliases] = useState<string[]>([])
@@ -203,6 +227,34 @@ export function IngredientEditor({
         setUsageFrequency(d.usageFrequency ?? '')
         setNeverPurchase(d.neverPurchase)
         setInitialNeverPurchase(d.neverPurchase)
+
+        setInitialNutrition(d.nutrition)
+        if (d.nutrition) {
+          setKcal(d.nutrition.kcalPer100g !== null ? String(d.nutrition.kcalPer100g) : '')
+          setProtein(d.nutrition.proteinGPer100g !== null ? String(d.nutrition.proteinGPer100g) : '')
+          setCarbs(d.nutrition.carbsGPer100g !== null ? String(d.nutrition.carbsGPer100g) : '')
+          setFat(d.nutrition.fatGPer100g !== null ? String(d.nutrition.fatGPer100g) : '')
+          setFiber(d.nutrition.fiberGPer100g !== null ? String(d.nutrition.fiberGPer100g) : '')
+          setNutritionSource(d.nutrition.source)
+          setNutritionFdcId(d.nutrition.fdcId)
+        } else {
+          setKcal('')
+          setProtein('')
+          setCarbs('')
+          setFat('')
+          setFiber('')
+          setNutritionSource(null)
+          setNutritionFdcId(null)
+        }
+        setNutritionCleared(false)
+
+        const mappedWeights: LocalUnitWeight[] = (d.unitWeights ?? []).map((w) => ({
+          unit: w.unit,
+          gramsPerUnit: w.gramsPerUnit,
+        }))
+        setInitialUnitWeights(mappedWeights)
+        setUnitWeights(mappedWeights)
+
         setStatus('ready')
       })
       .catch((err) => {
@@ -215,6 +267,33 @@ export function IngredientEditor({
       cancelled = true
     }
   }, [ingredientId, onUnauthorized])
+
+  function handleClearNutrition() {
+    setKcal('')
+    setProtein('')
+    setCarbs('')
+    setFat('')
+    setFiber('')
+    setNutritionSource(null)
+    setNutritionFdcId(null)
+    setNutritionCleared(true)
+  }
+
+  function handleAddUnitWeight() {
+    const u = newUnit.trim().toLowerCase()
+    const g = parseFloat(newGrams)
+    if (!u || isNaN(g) || g <= 0) return
+    setUnitWeights((prev) => {
+      const filtered = prev.filter((item) => item.unit.toLowerCase() !== u)
+      return [...filtered, { unit: u, gramsPerUnit: g }]
+    })
+    setNewUnit('')
+    setNewGrams('')
+  }
+
+  function handleRemoveUnitWeight(unitToRemove: string) {
+    setUnitWeights((prev) => prev.filter((item) => item.unit !== unitToRemove))
+  }
 
   async function save() {
     const trimmedName = name.trim()
@@ -242,8 +321,70 @@ export function IngredientEditor({
         name: trimmedName,
         ...fields,
       } satisfies IngredientUpdatePayload)
+
       if (ok && neverPurchase !== initialNeverPurchase) {
         ok = (await submitOp('ingredient.set_never_purchase', { ingredientId, neverPurchase })) && ok
+      }
+
+      const hasEnteredNutrition = kcal !== '' || protein !== '' || carbs !== '' || fat !== '' || fiber !== ''
+      if (ok) {
+        if (nutritionCleared || (!hasEnteredNutrition && initialNutrition !== null)) {
+          if (initialNutrition !== null) {
+            ok = (await submitOp('ingredient.clear_nutrition', { ingredientId })) && ok
+          }
+        } else if (hasEnteredNutrition) {
+          const newKcal = kcal !== '' ? Number(kcal) : null
+          const newProtein = protein !== '' ? Number(protein) : null
+          const newCarbs = carbs !== '' ? Number(carbs) : null
+          const newFat = fat !== '' ? Number(fat) : null
+          const newFiber = fiber !== '' ? Number(fiber) : null
+          const source = (nutritionSource as 'usda_fdc' | 'manual' | 'label') || 'manual'
+          const fdcId = nutritionFdcId ?? null
+
+          const changed =
+            !initialNutrition ||
+            initialNutrition.kcalPer100g !== newKcal ||
+            initialNutrition.proteinGPer100g !== newProtein ||
+            initialNutrition.carbsGPer100g !== newCarbs ||
+            initialNutrition.fatGPer100g !== newFat ||
+            initialNutrition.fiberGPer100g !== newFiber ||
+            initialNutrition.source !== source ||
+            initialNutrition.fdcId !== fdcId
+
+          if (changed) {
+            ok =
+              (await submitOp('ingredient.set_nutrition', {
+                ingredientId,
+                kcalPer100g: newKcal,
+                proteinGPer100g: newProtein,
+                carbsGPer100g: newCarbs,
+                fatGPer100g: newFat,
+                fiberGPer100g: newFiber,
+                source,
+                fdcId,
+              })) && ok
+          }
+        }
+      }
+
+      if (ok) {
+        const removed = initialUnitWeights.filter((init) => !unitWeights.some((uw) => uw.unit === init.unit))
+        for (const r of removed) {
+          ok = (await submitOp('ingredient.clear_unit_weight', { ingredientId, unit: r.unit })) && ok
+        }
+
+        const addedOrUpdated = unitWeights.filter((uw) => {
+          const orig = initialUnitWeights.find((init) => init.unit === uw.unit)
+          return !orig || orig.gramsPerUnit !== uw.gramsPerUnit
+        })
+        for (const a of addedOrUpdated) {
+          ok =
+            (await submitOp('ingredient.set_unit_weight', {
+              ingredientId,
+              unit: a.unit,
+              gramsPerUnit: a.gramsPerUnit,
+            })) && ok
+        }
       }
     } else {
       ok = await submitOp('ingredient.create', { name: trimmedName, ...fields } satisfies IngredientCreatePayload)
@@ -393,6 +534,170 @@ export function IngredientEditor({
             <span className="block text-xs text-neutral-600">Drops it from grocery lists and hides it from the Pantry screen.</span>
           </span>
         </label>
+      )}
+
+      {/* Phase E4 (§3.4.5): Nutrition & unit weights section */}
+      {isEdit && (
+        <details className="rounded-lg border border-neutral-200 bg-neutral-50/50 p-4">
+          <summary className="cursor-pointer text-sm font-medium text-neutral-800">
+            Nutrition (per 100 g)
+          </summary>
+          <div className="mt-4 flex flex-col gap-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-medium text-neutral-600 uppercase">Source</span>
+                <span className="inline-flex items-center rounded-full bg-neutral-200 px-2.5 py-0.5 text-xs font-medium text-neutral-700">
+                  {nutritionSource === 'usda_fdc'
+                    ? `USDA #${nutritionFdcId ?? ''}`
+                    : nutritionSource === 'label'
+                    ? 'Label'
+                    : 'Manual'}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={handleClearNutrition}
+                className="text-xs font-medium text-neutral-600 hover:text-neutral-900 hover:underline"
+              >
+                Clear
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+              <Field label="Calories (kcal)">
+                <input
+                  type="number"
+                  step="any"
+                  min="0"
+                  value={kcal}
+                  onChange={(e) => {
+                    setKcal(e.target.value)
+                    setNutritionCleared(false)
+                  }}
+                  placeholder="0"
+                  className={inputClass}
+                />
+              </Field>
+              <Field label="Protein (g)">
+                <input
+                  type="number"
+                  step="any"
+                  min="0"
+                  value={protein}
+                  onChange={(e) => {
+                    setProtein(e.target.value)
+                    setNutritionCleared(false)
+                  }}
+                  placeholder="0"
+                  className={inputClass}
+                />
+              </Field>
+              <Field label="Carbs (g)">
+                <input
+                  type="number"
+                  step="any"
+                  min="0"
+                  value={carbs}
+                  onChange={(e) => {
+                    setCarbs(e.target.value)
+                    setNutritionCleared(false)
+                  }}
+                  placeholder="0"
+                  className={inputClass}
+                />
+              </Field>
+              <Field label="Fat (g)">
+                <input
+                  type="number"
+                  step="any"
+                  min="0"
+                  value={fat}
+                  onChange={(e) => {
+                    setFat(e.target.value)
+                    setNutritionCleared(false)
+                  }}
+                  placeholder="0"
+                  className={inputClass}
+                />
+              </Field>
+              <Field label="Fiber (g)">
+                <input
+                  type="number"
+                  step="any"
+                  min="0"
+                  value={fiber}
+                  onChange={(e) => {
+                    setFiber(e.target.value)
+                    setNutritionCleared(false)
+                  }}
+                  placeholder="0"
+                  className={inputClass}
+                />
+              </Field>
+            </div>
+
+            <div className="border-t border-neutral-200 pt-4">
+              <span className="text-xs font-medium tracking-wide text-neutral-600 uppercase">Unit weights</span>
+              <p className="mt-0.5 text-xs text-neutral-500">Weight for non-mass units (used for nutrition math only).</p>
+
+              {unitWeights.length > 0 && (
+                <ul className="mt-2.5 flex flex-col gap-1.5">
+                  {unitWeights.map((uw) => (
+                    <li
+                      key={uw.unit}
+                      className="flex items-center justify-between rounded-lg bg-white px-3 py-2 text-sm text-neutral-800 border border-neutral-200"
+                    >
+                      <span>
+                        1 {uw.unit} = <span className="font-medium">{uw.gramsPerUnit} g</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveUnitWeight(uw.unit)}
+                        aria-label={`Remove weight for ${uw.unit}`}
+                        className="flex h-6 w-6 items-center justify-center rounded-full text-neutral-500 hover:bg-neutral-100 hover:text-neutral-800"
+                      >
+                        ✕
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+
+              <div className="mt-3 flex items-end gap-2">
+                <div className="flex-1">
+                  <span className="block text-xs text-neutral-500 mb-1">Unit</span>
+                  <input
+                    type="text"
+                    placeholder="e.g. clove or cup"
+                    value={newUnit}
+                    onChange={(e) => setNewUnit(e.target.value)}
+                    className={inputClass}
+                  />
+                </div>
+                <div className="w-28">
+                  <span className="block text-xs text-neutral-500 mb-1">Grams (g)</span>
+                  <input
+                    type="number"
+                    step="any"
+                    min="0.1"
+                    placeholder="e.g. 3"
+                    value={newGrams}
+                    onChange={(e) => setNewGrams(e.target.value)}
+                    className={inputClass}
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={handleAddUnitWeight}
+                  disabled={!newUnit.trim() || !newGrams || parseFloat(newGrams) <= 0}
+                  className="shrink-0 rounded-lg border border-neutral-300 px-3 py-2.5 text-sm font-medium text-neutral-700 hover:border-accent-400 hover:text-accent-700 disabled:opacity-40"
+                >
+                  Add
+                </button>
+              </div>
+            </div>
+          </div>
+        </details>
       )}
 
       <div className="flex items-center gap-3">

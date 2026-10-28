@@ -88,6 +88,8 @@ describe('getIngredientDetail', () => {
       pantry: { status: 'in_stock', lastPurchasedAt: '2026-07-20T00:00:00.000Z' },
       substitutes: [],
       usedIn: { count: 0, recipes: [] },
+      nutrition: null,
+      unitWeights: [],
     })
     expect(JSON.stringify(body)).not.toMatch(/manual_override|manualOverride/)
   })
@@ -147,6 +149,62 @@ describe('getIngredientDetail', () => {
       { slug: 'ginger-beef', title: 'Ginger Beef', isComponent: false, timesCooked: 4 },
       { slug: 'chicken-marinade', title: 'Chicken Marinade', isComponent: true, timesCooked: 0 },
     ])
+  })
+
+
+  it('returns nutrition and unit weights when present on the ingredient', async () => {
+    const db = fakeDb({
+      ingredientRow: {
+        ...baseRow,
+        kcal_per_100g: 389,
+        protein_g_per_100g: 16.9,
+        carbs_g_per_100g: 66.3,
+        fat_g_per_100g: 6.9,
+        fiber_g_per_100g: 10.6,
+        nutrition_source: 'usda_fdc',
+        nutrition_fdc_id: 1101825,
+        nutrition_updated_at: '2026-10-28T09:00:00Z',
+      },
+    })
+
+    // Stub unit weights query for this test
+    const origPrepare = db.prepare
+    db.prepare = (sql: string) => {
+      if (sql.includes('FROM ingredient_unit_weights')) {
+        return {
+          bind: () => ({
+            all: async () => ({
+              results: [
+                { id: 1, unit: 'cup', grams_per_unit: 80, source: 'usda_fdc', note: '1 cup', updated_at: '2026-10-28T09:00:00Z' },
+              ],
+            }),
+          }),
+        } as unknown as ReturnType<typeof origPrepare>
+      }
+      return origPrepare(sql)
+    }
+
+    const res = await getIngredientDetail(db, '5')
+    const body = (await res.json()) as { nutrition: unknown; unitWeights: unknown[] }
+    expect(body.nutrition).toEqual({
+      kcalPer100g: 389,
+      proteinGPer100g: 16.9,
+      carbsGPer100g: 66.3,
+      fatGPer100g: 6.9,
+      fiberGPer100g: 10.6,
+      source: 'usda_fdc',
+      fdcId: 1101825,
+      updatedAt: '2026-10-28T09:00:00Z',
+    })
+    expect(body.unitWeights).toHaveLength(1)
+    expect(body.unitWeights[0]).toEqual({
+      id: 1,
+      unit: 'cup',
+      gramsPerUnit: 80,
+      source: 'usda_fdc',
+      note: '1 cup',
+      updatedAt: '2026-10-28T09:00:00Z',
+    })
   })
 
   it('404s for an unknown ingredient id', async () => {

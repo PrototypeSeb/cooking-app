@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { MassDisplaySystem } from '../../shared/convert'
 import { detectTimerSpans, formatTimerChipLabel, type TimerSpan } from '../../shared/durations'
 import { formatScaleFactor } from '../../shared/scale'
-import type { RecipeComponentView, RecipeIngredientView, RecipeStepView } from '../lib/api'
+import type { RecipeComponentView, RecipeIngredientView, RecipeNutrition, RecipeStepView } from '../lib/api'
 import { loadStoredMassDisplay, MeasurementsDrawer } from './MeasurementsDrawer'
 import {
   CHIME_MAX_DURATION_MS,
@@ -155,6 +155,7 @@ export function CookMode({
   ingredients,
   steps,
   components,
+  nutrition,
   onClose,
 }: {
   slug?: string
@@ -163,6 +164,7 @@ export function CookMode({
   ingredients?: RecipeIngredientView[]
   steps: RecipeStepView[]
   components?: RecipeComponentView[]
+  nutrition?: RecipeNutrition | null
   onClose: () => void
 }) {
   const sessionSlug = slug ?? defaultSlugFromTitle(title)
@@ -1163,6 +1165,7 @@ export function CookMode({
           onScaleChange={setScale}
           massDisplay={massDisplay}
           onMassDisplayChange={setMassDisplay}
+          nutrition={nutrition}
           onClose={() => setAmountsOpen(false)}
         />
       )}

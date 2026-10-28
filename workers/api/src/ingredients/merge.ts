@@ -89,6 +89,14 @@ interface IngredientRow {
   name: string
   aliases: string
   contains_allergens: string
+  kcal_per_100g?: number | null
+  protein_g_per_100g?: number | null
+  carbs_g_per_100g?: number | null
+  fat_g_per_100g?: number | null
+  fiber_g_per_100g?: number | null
+  nutrition_source?: string | null
+  nutrition_fdc_id?: number | null
+  nutrition_updated_at?: string | null
 }
 
 interface HouseholdRuleRow {
@@ -139,7 +147,10 @@ export async function buildIngredientMergeStatements(
   const { sourceId, targetId } = payload
 
   const { results: ingredientPair } = await db
-    .prepare(`SELECT id, name, aliases, contains_allergens FROM ingredients WHERE id IN (?, ?);`)
+    .prepare(`SELECT id, name, aliases, contains_allergens,
+              kcal_per_100g, protein_g_per_100g, carbs_g_per_100g, fat_g_per_100g, fiber_g_per_100g,
+              nutrition_source, nutrition_fdc_id, nutrition_updated_at
+         FROM ingredients WHERE id IN (?, ?);`)
     .bind(sourceId, targetId)
     .all<IngredientRow>()
   const source = ingredientPair.find((r) => r.id === sourceId)
@@ -162,6 +173,68 @@ export async function buildIngredientMergeStatements(
   statements.push(
     db.prepare(`UPDATE ingredients SET contains_allergens = ?, updated_at = ? WHERE id = ?;`).bind(JSON.stringify(mergedAllergens), clientTs, targetId),
   )
+
+  // ── 1b. Nutrition columns — target value wins, source fills target NULLs ─
+  const mergedKcal = target.kcal_per_100g ?? source.kcal_per_100g ?? null
+  const mergedProtein = target.protein_g_per_100g ?? source.protein_g_per_100g ?? null
+  const mergedCarbs = target.carbs_g_per_100g ?? source.carbs_g_per_100g ?? null
+  const mergedFat = target.fat_g_per_100g ?? source.fat_g_per_100g ?? null
+  const mergedFiber = target.fiber_g_per_100g ?? source.fiber_g_per_100g ?? null
+
+  const targetHasAny = [
+    target.kcal_per_100g,
+    target.protein_g_per_100g,
+    target.carbs_g_per_100g,
+    target.fat_g_per_100g,
+    target.fiber_g_per_100g,
+  ].some((v) => v !== null && v !== undefined)
+
+  const sourceFilledAny =
+    (target.kcal_per_100g == null && source.kcal_per_100g != null) ||
+    (target.protein_g_per_100g == null && source.protein_g_per_100g != null) ||
+    (target.carbs_g_per_100g == null && source.carbs_g_per_100g != null) ||
+    (target.fat_g_per_100g == null && source.fat_g_per_100g != null) ||
+    (target.fiber_g_per_100g == null && source.fiber_g_per_100g != null)
+
+  const mergedSource = targetHasAny
+    ? (target.nutrition_source ?? (sourceFilledAny ? source.nutrition_source : null))
+    : (source.nutrition_source ?? null)
+  const mergedFdcId = targetHasAny
+    ? (target.nutrition_fdc_id ?? (sourceFilledAny ? source.nutrition_fdc_id : null))
+    : (source.nutrition_fdc_id ?? null)
+  const mergedNutritionUpdatedAt = targetHasAny
+    ? (target.nutrition_updated_at ?? (sourceFilledAny ? source.nutrition_updated_at : null))
+    : (source.nutrition_updated_at ?? null)
+
+  const nutritionChanged =
+    mergedKcal !== (target.kcal_per_100g ?? null) ||
+    mergedProtein !== (target.protein_g_per_100g ?? null) ||
+    mergedCarbs !== (target.carbs_g_per_100g ?? null) ||
+    mergedFat !== (target.fat_g_per_100g ?? null) ||
+    mergedFiber !== (target.fiber_g_per_100g ?? null) ||
+    mergedSource !== (target.nutrition_source ?? null) ||
+    mergedFdcId !== (target.nutrition_fdc_id ?? null)
+
+  if (nutritionChanged) {
+    statements.push(
+      db
+        .prepare(
+          `UPDATE ingredients SET kcal_per_100g = ?, protein_g_per_100g = ?, carbs_g_per_100g = ?, fat_g_per_100g = ?, fiber_g_per_100g = ?, nutrition_source = ?, nutrition_fdc_id = ?, nutrition_updated_at = ?, updated_at = ? WHERE id = ?;`,
+        )
+        .bind(
+          mergedKcal,
+          mergedProtein,
+          mergedCarbs,
+          mergedFat,
+          mergedFiber,
+          mergedSource,
+          mergedFdcId,
+          mergedNutritionUpdatedAt,
+          clientTs,
+          targetId,
+        ),
+    )
+  }
 
   // ── 2. household_rules — repoint without duplicating ────────────────────
   // A blanket `UPDATE household_rules SET ingredient_id = target WHERE
@@ -279,6 +352,15 @@ export async function buildIngredientMergeStatements(
     db
       .prepare(`UPDATE ingredient_text_rules SET ingredient_id = ?, updated_at = ? WHERE ingredient_id = ?;`)
       .bind(targetId, clientTs, sourceId),
+  )
+
+  // ── 8b. ingredient_unit_weights — repoint before cascade delete ────────
+  statements.push(
+    db
+      .prepare(
+        `INSERT OR IGNORE INTO ingredient_unit_weights (ingredient_id, unit, grams_per_unit, source, note, updated_at) SELECT ?, unit, grams_per_unit, source, note, updated_at FROM ingredient_unit_weights WHERE ingredient_id = ?;`,
+      )
+      .bind(targetId, sourceId),
   )
 
   // ── 9. DELETE FROM ingredients — the hard delete, see file header ──────

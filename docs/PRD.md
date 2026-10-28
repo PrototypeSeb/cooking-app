@@ -39,7 +39,7 @@ Cook Well costs ~$10/month and does most of this. The case for building is **not
 
 Explicitly out of scope. Each may return later; none blocks launch.
 
-- **Nutrition and macro tracking.** Deferred repeatedly in Notion, still deferred.
+- ~~**Nutrition and macro tracking.** Deferred repeatedly in Notion, still deferred.~~ **AMENDED 2026-10-28 (D-36):** Lifted for informational recipe macros (per-serving on Recipe Detail with a Gaps sheet, scaled whole-dish total in Cook Mode drawer). Pool rollups and dinner averages skipped. Personal macro targets, intake logging, and personal goals remain deferred non-goals for this expansion, with recorded intention to revisit post-expansion.
 - **Cost tracking / price per meal.**
 - **Native App Store apps.** Installable PWA only (§8.3).
 - **Full bidirectional offline sync with conflict resolution.** Offline *shopping* is a P0 hard requirement (§8.4) — but two people editing the same list simultaneously while both offline is out of scope.
@@ -221,6 +221,10 @@ recipe_steps           recipe_id, step_number, text
                        depends_on_steps[]   -- step numbers that must finish first
                        station              -- stove|oven|prep|grill|blackstone
                                             -- drives equipment-contention warnings
+                       part_label           -- TEXT, nullable (length 1..40), migration 0012
+                                            -- (Phase E2, D-40). Written by parseSteps
+                                            -- from step text headers ('Sauce:') or
+                                            -- HowToSection on import. NULL = single-part.
 
 recipe_components      recipe_id, component_recipe_id, is_required
 
@@ -238,6 +242,21 @@ ingredients            id, name
                        substitutes[]        -- ingredient_ids that can stand in
                                             -- (Red Onion ⇄ White Onion ⇄ Shallot)
                                             -- populated during §9.2 generation
+                       kcal_per_100g, protein_g_per_100g, carbs_g_per_100g,
+                       fat_g_per_100g, fiber_g_per_100g
+                                            -- REAL, nullable (NULL = unknown).
+                                            -- Migration 0013 (Phase E4, D-36).
+                       nutrition_source     -- usda_fdc|manual|label
+                       nutrition_fdc_id     -- INT, provenance for re-review
+                       nutrition_updated_at -- TEXT
+
+ingredient_unit_weights id, ingredient_id (FK -> ingredients ON DELETE CASCADE),
+                       unit                 -- cup, clove, piece...
+                       grams_per_unit       -- REAL > 0
+                       source               -- usda_fdc|manual
+                       note, updated_at     -- Migration 0013 (Phase E4, D-39).
+                                            -- STRICTLY for nutrition math; never converts
+                                            -- mass↔volume for display, scaling, or grocery.
 
 pantry_state           ingredient_id (1:1)
                        status               -- in_stock|out_of_stock|low
@@ -348,15 +367,37 @@ The single screen that answers "what's going on with food right now." Mobile-fir
 - Fast text search across title, ingredients, and cuisine
 - `recipe_verified = false` renders a subtle "AI draft" marker (§9.2)
 
-### 6.3 F3 — Recipe detail (P0)
+### 6.3 F3 — Recipe detail & Cook Mode (P0)
 
+> **Amended 2026-10-28 (Expansion Phases E1–E3).** The detail page and Cook Mode
+> were substantially overhauled. The ingredient list remains amount-free
+> (`GroceryItemsBucket` chips, per 2026-08-20 redesign) to preserve scan-ability.
+> Amounts and serving scaling live exclusively in the **Measurements drawer** (D-37),
+> accessible from both Recipe Detail ("Amounts" button) and Cook Mode.
+
+**Recipe Detail:**
 - Hero image; tap → gallery of all photos for that dish
 - **Add photo** from phone camera or roll; any photo can be promoted to hero (explicit requirement)
-- Ingredients with quantities, scalable by serving count
-- Steps, numbered; **Cook Mode** — screen stays awake, one step at a time, large type
+- Ingredients: amount-free chips (`GroceryItemsBucket`). An **"Amounts"** button opens the Measurements drawer (§6.3.2) without altering the clean on-page display.
+- Steps, numbered; **Cook Mode** button launches the single-step reading surface (§6.3.1)
 - Required components shown as linked cards with live stock state
 - Source citation or link; origin badge
 - Actions: add to plan · clone & vary · edit · mark cooked
+
+#### 6.3.1 Revamped Cook Mode (P0, Phases E1 & E2)
+- **Single-step reading surface:** `chooseFontSize` fitting, sentence chunking with dot indicators, markdown stripping, scroll-locked background, safe-area padding.
+- **Screen Wake Lock:** powered by `useWakeLock(true)` (requires iOS ≥ 18.4 in standalone PWA, D-41; silent fallback otherwise). "Screen stays on" badge in header.
+- **Multi-part navigation (Phase E2):** Segmented pill switcher under header for multi-part recipes (`buildCookParts` combines unstocked required components and plain-text headers parsed by `parseSteps`, D-40). Tap or 1-finger horizontal swipe to switch parts. Independent per-part step cursors. Part completion handoff (`"<Part> done. Next: <NextPart> →"`). Single-part recipes render pixel-identical to original Cook Mode.
+- **Knuckle tap zones:** Left 30% = back, right 70% = next; 350 ms debounce; 10 px scroll/drag guard; explicit Back/Next buttons stay in footer.
+- **Smart in-step timers:** In-step duration spans (`detectTimerSpans`) generate inline timer chips (e.g. `▶ Simmer 25 min`). Wall-clock time (`endsAtMs`, never drift-prone ticks). Lower-bound alarm on ranges ("Check now · up to 2 more min"). Web Audio synthesized two-tone chimes (880/660 Hz). Persistent bottom timer dock across all parts with tap-to-jump. Ringing full-width banner with `Dismiss` and `+1 min`. Leaving with running timers prompts confirmation.
+- **F13-lite timeline integration:** "While this <verb> → <Part>, step N" hint during active passive timers; multi-part "Overview" bottom sheet.
+- **Device-local session resume:** Stored in `localStorage['cook-session:v1:<slug>']` (12h TTL, D-42). Sync mount prevents step 1 flash.
+
+#### 6.3.2 Measurements drawer & dynamic scaler (P1, Phase E3, D-37)
+- Bottom drawer opened via "Amounts" / "Amounts · 2×" handle in Cook Mode and "Amounts" button on Recipe Detail.
+- **Scaler stepper & chips:** `½× · 1× · 2× · 3×` quick chips + `– N servings +` stepper. Factor = target ÷ base. Culinary fractions formatting (promotes tsp → tbsp → cup, count nearest-½ with "about" prefix if >10% move). Unscaled "to taste" for pinches/dashes and honest "amount not specified" for nulls.
+- **Step prose invariant:** Step prose is **never** rewritten or scaled. When `scale !== 1×`, an undismissable banner warns: *"ⓘ Steps still show amounts for N servings. Use these for M."*
+- **Precision mass unit conversion:** Bidirectional `oz ↔ g` / `lb ↔ kg` toggle (`localStorage['mass-display']`, hidden when recipe has no mass lines). Per-row tap-to-convert. Full precision math with culinary rounding at display only. Dimension guard prevents mass ↔ volume conversions.
 
 ### 6.4 F4 — Guided pick (P0) — *the headline missing feature*
 
@@ -442,6 +483,18 @@ Notion's single `On Hand` checkbox conflated two different acts. Split them:
 | **Skip — not needed** | Dropping the item | → no change |
 
 Both bought and skipped items collapse out of the list. Every skip is one-tap-undoable.
+
+#### 6.5.3 Mise grocery row layout & in-store wake lock (P2, Phase E6, D-38)
+
+- **Single-line row format (D-38):**
+  - Left: Checkbox + Figtree 600 Ingredient name (`neutral-900`), min height 52 px (tap target ≥ 44 px).
+  - Right: Right-aligned tabular quantity pill on `accent-50` fill (`accent-800` text) + subtle trailing attribution indicator dots (one dot per contributing planned meal, max 3, then `3+`).
+  - Checkbox tap toggles checked state.
+  - Body tap opens `WhyPanel` with full recipe attribution details.
+- **Cluster exception preserved:** Inside same-name clusters (e.g. diced vs sliced onions), rows keep `qty · meal` with `hideName` so clustering never reads as accidental duplication.
+- **Unparsed lines:** Render name-only without a pill; never dropped.
+- **Aisle / Category density:** Compact category headers with unchecked count badge. Tap collapses category. Store-level grouping and specialty badges (GMart, Compare Foods) preserved.
+- **In-store wake-lock toggle:** Sun icon button in Grocery header (`useWakeLock(enabled && routeIsGrocery)`). Preserves screen wakefulness while actively shopping in the aisle.
 
 ### 6.6 F6 — Pantry that maintains itself (P0)
 
@@ -535,6 +588,15 @@ Recording which of the five stores a trip actually visited, to learn routing pat
 
 ### 6.12b F13 — Recipe timeline / "roadmap" (P2, late-stage)
 
+> **Amended 2026-10-28 (Phase E2, F13-lite).** While full Gantt scheduling and
+> station contention remain deferred until rich parallel data exists, Cook Mode
+> shipped a pragmatic F13-lite:
+> 1. "While this <verb> → <Part>, step N" hint when a passive timer runs and
+>    other parts have unfinished steps.
+> 2. Unified timer dock tracking all active timers across all sub-recipes/parts
+>    with tap-to-jump.
+> 3. Overview bottom sheet summarizing estimated durations per part.
+
 Reference: **[Forkestrate](https://www.forkestrate.com/)** — "Recipe Roadmaps," step-by-step visual guides described as *GPS for your kitchen*. Replaces a flat bulleted step list with an interactive timeline showing when to start each step and how long it runs.
 
 **Why it's worth building** — it targets the exact moment a bulleted list fails: knowing that you should start the rice *now*, while the chicken sears, instead of discovering at the end that you have twenty minutes of dead time. For a cook who improvises rather than following recipes line by line, a timeline is more useful than the recipe text itself.
@@ -559,6 +621,21 @@ A timeline cannot be derived from a bulleted list. It requires per-step **durati
 ### 6.12 F12 — Cooking log (P1)
 
 Marking a meal cooked records date, who cooked, optional photo, optional note. Feeds `times_cooked` and `last_planned_at`, which the guided pick flow's staleness ranking depends on. This is the first real usage data the system has ever had — Notion's `Last Planned` was never populated.
+
+### 6.13 F14 — Nutritional intelligence (P1, Phases E4 & E5, D-36)
+
+> **Amended 2026-10-28 (D-36).** Informational recipe macros only. Personal macro
+> target tracking, intake logging, and personal goals are non-goals for this
+> expansion, with Sebastian's explicit intention recorded to revisit them post-expansion.
+> Pool rollups and dinner averages on Plan/Home are skipped per Sebastian's direction.
+
+- **Data baseline (Phase E4):** 7 nullable nutrition columns on `ingredients` (`kcal_per_100g`, `protein_g_per_100g`, `carbs_g_per_100g`, `fat_g_per_100g`, `fiber_g_per_100g`, `nutrition_source`, `nutrition_fdc_id`, `nutrition_updated_at`) and `ingredient_unit_weights` table. Populated via USDA FoodData Central CLI curation pipeline (`scripts/source-nutrition.ts`) with strict human approval gate (`data/nutrition/approved.json`).
+- **Unit weights strictly for nutrition (D-39):** `ingredient_unit_weights` converts volume/count units to grams *solely* for nutrition math. Never converts mass↔volume for displayed quantities, scaler, or grocery list.
+- **Recipe Detail surface (Phase E5):** One quiet line under title block in tabular figures: `≈ 540 kcal · 38 g protein · 45 g carbs · 22 g fat per serving`, plus coverage status (`complete`, `partial` with `from N of M ingredients ›`, or `insufficient` with *"Not enough data yet"*).
+- **Never a dead end:** Tapping the coverage line opens the **Gaps sheet** with direct links to fix each missing element (*Add an amount* → EditRecipe, *Add nutrition* → IngredientEditor, *Link ingredient* → Cleanup).
+- **Cook Mode surface (Phase E5):** Scaled whole-dish total in the Measurements drawer footer (`Whole dish at 2×: ≈ 4,320 kcal`).
+- **Ingredient editor (Phase E4):** Collapsed "Nutrition (per 100 g)" `<details>` section with 5 macro inputs, source badge, Clear button, and Unit weights list with add/remove rows.
+- **Hidden machinery:** Nutrition is **never** shown on Grocery, Pantry, Pick, or planning cards.
 
 ---
 
@@ -781,6 +858,22 @@ through §9.4's checklist, and the Notion hub has not been archived. Phase 7
 2026-08-17 has been field-report-driven fix and feature passes, logged in
 `docs/PROGRESS.md` by session.
 
+### 10.1 Expansion Roadmap (2026-10, Promoted from Staging)
+
+Promoted from `Project Planning/Cooking-App-Expansion/PRD-EXPANSION.md` to this document as the single source of truth.
+
+| Stage | Scope | Status | Deployed Commit |
+|---|---|---|---|
+| **E0 — Decisions & Ground Truth** | Re-run measurement queries against remote D1; resolve X-1 to X-7 and log D-36 to D-42 in §13; check header grammar collisions (0 false positives across 325 steps); verify iOS ≥ 18.4 for PWA wake lock. | **Complete** (2026-10-28) | Codebase |
+| **E1 — Cook Mode Foundations** | `useWakeLock` hook; knuckle tap zones (30/70); `shared/durations.ts` + `detectTimerSpans`; smart timers, bottom dock, synthesized Web Audio chime, device-local session resume (`cook-session:v1:<slug>`, 12h TTL). In-store wake-lock toggle in `Grocery.tsx`. | **Complete** (2026-10-28) | Deployed `4651347` |
+| **E2 — Multi-part Cook Mode & F13-lite** | Migration `0012_recipe_step_parts.sql`; `parseSteps` plain-text headers (`Sauce:`) resetting dependencies; `buildCookParts` (unifying unstocked components and parts); segmented pill switcher + swipe; cross-part dock; F13-lite "While this <verb>" hint; multi-part overview sheet. Single-part mode pixel-identical to E1. | **Complete** (2026-10-28) | Deployed `4651347` |
+| **E3 — Units and Servings Scaler** | `shared/convert.ts` (precision mass math) & `shared/scale.ts` (culinary fractions); `MeasurementsDrawer.tsx` with `½×/1×/2×/3×` chips, servings stepper, `oz ↔ g` toggle, and tap-to-convert; wired into `CookMode` and `RecipeDetail` ("Amounts" button, keeping chips amount-free per D-37); `fl_oz` parsing audit and reconciliation. | **Complete** (2026-10-28) | Deployed `7a26d487` |
+| **E4 — Nutrition Data Baseline** | Migration `0013_ingredient_nutrition.sql` (7 columns on `ingredients`, `ingredient_unit_weights` table); merge statement builder preserving nutrition and repointing unit weights; worker ops (`set/clear_nutrition`, `set/clear_unit_weight`); `IngredientEditor.tsx` nutrition `<details>` + unit weights list; `scripts/source-nutrition.ts` CLI; approved USDA FDC nutrition populated for all 131 ingredients across 34 fully-quantified recipes in remote D1 with 0 gaps. | **Complete** (2026-10-28) | Deployed `808c0deb` |
+| **E5 — Nutrition Surfaces** | `shared/nutrition.ts` calculation engine; `GET /api/recipes/:slug` nutrition payload; Recipe Detail quiet tabular figures + coverage status (`complete`, `partial`, `insufficient`); `NutritionGapsSheet.tsx` (actionable links: EditRecipe, IngredientEditor, Cleanup); Cook Mode drawer scaled total. Pool rollups skipped per Sebastian's direction. | **Complete** (2026-10-28) | Deployed `96ac580a` |
+| **E6 — Grocery Streamlining (Mise Benchmark)** | Render-first in `blend-preview.html` against real list data; single-line row format (ingredient name on left, qty pill on right, meal attribution condensed to trailing dots that open `WhyPanel`, D-38); aisle cards with unchecked counts and smooth check-off animations; header wake-lock toggle refinement. | **Next Up** | — |
+| **E7 — Frictionless Ingestion** | Web import microdata and `HowToSection` → `part_label` mapping; cookbook OCR spike (`POST /api/import/ocr` via Workers AI vision model); social video transcript extraction spike. | **Planned** | — |
+| **Post-Expansion** | Personal macro target tracking, daily intake logging, and personal nutritional goals. | **Planned (Sebastian's recorded intent)** | — |
+
 ---
 
 ## 11. Risks
@@ -864,6 +957,13 @@ Three ways to keep it honest:
 | D-34 | **The pool has no time boundary.** It ends when someone taps "Start a fresh pool", never on a clock | Claude proposed, Sebastian accepted, Session 10 (2026-09-14) | Forced by real data loss: the plan was keyed to the ISO week containing the moment it was made, and a plan built on a Sunday became unreachable at the next UTC midnight, taking a 205-item grocery list and its 24 check-offs with it. Moving the boundary would only relocate the failure onto whoever plans the day before it. `grocery/date.ts` and its test were **deleted**, not amended — the test had asserted the fatal behaviour as correct, which is why 1245 passing tests never saw it |
 | D-35 | **A pantry-covered grocery line is shown, not deleted.** §6.5 step 3 partitions rather than filters | Claude proposed, Sebastian chose it from three options, Session 11 (2026-09-14) | Forced by a real missed shop: four ingredients of a planned component never reached the list because `pantry_state` said they were in stock, and nothing distinguished "we have it" from "the app lost it". 165 rows carry an `in_stock` flag inherited unaudited from the Notion import. Covered lines now land on the list flagged `pantry_covered` (migration 0011) in a collapsed section with a one-tap "Actually, I'm out". Deliberately asymmetric with `never_purchase`, which still drops silently — that is an explicit standing decision, not an inference off a stale flag |
 | C-3 | **A Cloudflare D1 `7403` is transient — retry before diagnosing** | Claude + Sebastian, Session 9, hit three times in one evening | "The given account is not valid or is not authorized to access this service" appeared on the remote migration, the snack load and an image-pipeline query, and every one succeeded on retry with nothing changed. Ruled out as an account problem: same OAuth identity, `d1 (write)` scope present, no `CLOUDFLARE_*` env vars in either shell, and `d1 migrations list --remote` (the same code path `apply` uses) working from one machine while `apply` failed on another. Retrying is safe because every write path here is atomic or idempotent — the migration is one transaction that rolls back whole, and the snack loader skips what exists |
+| D-36 | **Nutrition is informational recipe data only.** Macro rollups and personal tracking are non-goals for this expansion; pool rollups and dinner averages on Plan/Home are skipped per Sebastian's direction. Sebastian's explicit intention is recorded to revisit personal macro target tracking, intake logging, and personal goals post-expansion | Sebastian, decided during E0 promotion (2026-10-28) | Lifts §2.2 non-goal. Macros live on Recipe Detail (per-serving + Gaps sheet) and Cook Mode (scaled whole-dish in drawer). Never shown on Grocery, Pantry, Pick, or planning cards |
+| D-37 | **Servings scaler lives strictly in Measurements drawer, never rewriting step prose.** Accessible in Cook Mode and on Recipe Detail ("Amounts" button), keeping the on-page ingredient chips amount-free | Sebastian, decided during E0 promotion (2026-10-28) | Reverses 2026-08-20 retirement safely. Cook Mode handle shows active scale; prose-mismatch banner alerts cook when scale ≠ 1×. Recipe Detail ingredient list stays amount-free per Blend redesign |
+| D-38 | **Grocery rows adopt single-line Mise format with right-aligned quantity pill.** Meal attribution condenses to trailing dots (tap body opens `WhyPanel`); same-name cluster exception (`hideName`, `qty · meal`) is preserved | Sebastian, approved during E0 promotion (2026-10-28) | Supersedes 2026-08-19 meal-on-row rule to maximize scan density while keeping meal attribution accessible and preventing cluster confusion |
+| D-39 | **`ingredient_unit_weights` are used strictly for nutrition math.** Never convert mass ↔ volume for displayed quantities, scaler, or grocery aggregation | Claude proposed, confirmed at E0 (2026-10-28) | Preserves the non-negotiable dimension-crossing invariant (§5.3) while unlocking per-piece / per-cup USDA macro calculations |
+| D-40 | **Multi-part recipes are authored via plain-text header lines in step editor.** Parsed by `parseSteps` (`Sauce:`, `## Pasta & bake`); first step of each part resets dependencies to `[]`. No timeline UI controls in step editor | Claude proposed, confirmed at E0 (2026-10-28) | Zero false positives across all 325 existing steps in D1. Preserves "steps are edited as plain text only" invariant |
+| D-41 | **Screen Wake Lock API requires iOS ≥ 18.4 in standalone PWA mode.** Both household iPhones confirmed running iOS ≥ 18.4 | Sebastian, verified at E0 (2026-10-28) | WebKit fixed long-standing standalone PWA wake lock bug in iOS 18.4. `useWakeLock` hook provides silent fallback if unsupported or denied |
+| D-42 | **Cook sessions are device-local in `localStorage['cook-session:v1:<slug>']` (12h TTL).** The IndexedDB shopping database schema is untouched (`DB_VERSION = 1`) | Claude proposed, confirmed at E0 (2026-10-28) | Prevents cache migration risks for the P0 shopping loop while ensuring clock-accurate timer recovery and resume on the cooking device |
 
 **Still open:**
 

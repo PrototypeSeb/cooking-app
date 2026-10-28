@@ -28,6 +28,14 @@ interface IngredientRow {
   contains_allergens: string
   substitutes: string
   updated_at: string
+  kcal_per_100g?: number | null
+  protein_g_per_100g?: number | null
+  carbs_g_per_100g?: number | null
+  fat_g_per_100g?: number | null
+  fiber_g_per_100g?: number | null
+  nutrition_source?: string | null
+  nutrition_fdc_id?: number | null
+  nutrition_updated_at?: string | null
 }
 
 interface HouseholdRuleRow {
@@ -60,6 +68,15 @@ interface TextRuleRow {
   updated_at: string
 }
 
+interface UnitWeightRow {
+  ingredient_id: number
+  unit: string
+  grams_per_unit: number
+  source: string
+  note: string | null
+  updated_at: string
+}
+
 interface Tables {
   ingredients: IngredientRow[]
   household_rules: HouseholdRuleRow[]
@@ -67,10 +84,11 @@ interface Tables {
   grocery_items: GroceryItemRow[]
   pantry_state: PantryStateRow[]
   ingredient_text_rules: TextRuleRow[]
+  ingredient_unit_weights: UnitWeightRow[]
 }
 
 function emptyTables(): Tables {
-  return { ingredients: [], household_rules: [], recipe_ingredients: [], grocery_items: [], pantry_state: [], ingredient_text_rules: [] }
+  return { ingredients: [], household_rules: [], recipe_ingredients: [], grocery_items: [], pantry_state: [], ingredient_text_rules: [], ingredient_unit_weights: [] }
 }
 
 function applyWrite(tables: Tables, sql: string, params: unknown[]): void {
@@ -79,6 +97,38 @@ function applyWrite(tables: Tables, sql: string, params: unknown[]): void {
   // fake mirrors the real statements exactly, guard included or omitted,
   // because the absence of that guard is itself load-bearing D6 behaviour
   // (see the "arrives after a newer edit" regression test).
+  if (sql.startsWith('UPDATE ingredients SET kcal_per_100g = ?')) {
+    const [kcal, protein, carbs, fat, fiber, source, fdcId, nutritionUpdatedAt, updatedAt, id] = params as [
+      number | null, number | null, number | null, number | null, number | null, string | null, number | null, string | null, string, number
+    ]
+    tables.ingredients = tables.ingredients.map((r) =>
+      r.id === id
+        ? {
+            ...r,
+            kcal_per_100g: kcal,
+            protein_g_per_100g: protein,
+            carbs_g_per_100g: carbs,
+            fat_g_per_100g: fat,
+            fiber_g_per_100g: fiber,
+            nutrition_source: source,
+            nutrition_fdc_id: fdcId,
+            nutrition_updated_at: nutritionUpdatedAt,
+            updated_at: updatedAt,
+          }
+        : r
+    )
+    return
+  }
+  if (sql.startsWith('INSERT OR IGNORE INTO ingredient_unit_weights')) {
+    const [targetId, sourceId] = params as [number, number]
+    const sourceWeights = tables.ingredient_unit_weights.filter((w) => w.ingredient_id === sourceId)
+    for (const sw of sourceWeights) {
+      if (!tables.ingredient_unit_weights.some((tw) => tw.ingredient_id === targetId && tw.unit === sw.unit)) {
+        tables.ingredient_unit_weights.push({ ...sw, ingredient_id: targetId })
+      }
+    }
+    return
+  }
   if (sql.startsWith('UPDATE ingredients SET contains_allergens = ?, updated_at = ? WHERE id = ?')) {
     const [containsAllergens, updatedAt, id] = params as [string, string, number]
     tables.ingredients = tables.ingredients.map((r) => (r.id === id ? { ...r, contains_allergens: containsAllergens, updated_at: updatedAt } : r))
@@ -97,6 +147,7 @@ function applyWrite(tables: Tables, sql: string, params: unknown[]): void {
   if (sql.startsWith('DELETE FROM ingredients WHERE id = ?')) {
     const [id] = params as [number]
     tables.ingredients = tables.ingredients.filter((r) => r.id !== id)
+    tables.ingredient_unit_weights = tables.ingredient_unit_weights.filter((w) => w.ingredient_id !== id)
     return
   }
   if (sql.startsWith('DELETE FROM household_rules WHERE id = ?')) {
@@ -170,7 +221,7 @@ function fakeDb(seed: Partial<Tables> = {}) {
         throw new Error(`fakeDb: unhandled .first() SQL: ${sql}`)
       },
       all: async <T,>() => {
-        if (sql.startsWith('SELECT id, name, aliases, contains_allergens FROM ingredients WHERE id IN')) {
+        if (sql.startsWith('SELECT id, name, aliases, contains_allergens')) {
           const ids = params as number[]
           return { results: tables.ingredients.filter((r) => ids.includes(r.id)) } as unknown as { results: T[] }
         }
@@ -488,5 +539,77 @@ describe('buildIngredientMergeStatements — the rest of the merge', () => {
       expect(s.sql).not.toMatch(/default_store/)
       expect(s.sql).not.toMatch(/ingredient_type/)
     }
+  })
+})
+
+
+describe('buildIngredientMergeStatements — nutrition and unit weights (Phase E4)', () => {
+  it('target value wins, and source fills target nulls with provenance preserved', async () => {
+    const { db, tables } = fakeDb({
+      ingredients: [
+        ing({
+          id: 1,
+          name: 'Rolled Oats (Old Fashioned)',
+          kcal_per_100g: 389,
+          protein_g_per_100g: 16.9,
+          carbs_g_per_100g: null, // missing carbs on source
+          fat_g_per_100g: 6.9,
+          fiber_g_per_100g: 10.6,
+          nutrition_source: 'usda_fdc',
+          nutrition_fdc_id: 1101825,
+          nutrition_updated_at: '2026-10-27T00:00:00Z',
+        }),
+        ing({
+          id: 2,
+          name: 'Oats',
+          kcal_per_100g: 375, // target has its own kcal (target wins!)
+          protein_g_per_100g: null, // target lacks protein (source fills!)
+          carbs_g_per_100g: 68.0, // target has carbs
+          fat_g_per_100g: null,
+          fiber_g_per_100g: null,
+          nutrition_source: 'manual',
+          nutrition_fdc_id: null,
+          nutrition_updated_at: '2026-10-26T00:00:00Z',
+        }),
+      ],
+    })
+
+    const stmts = await buildIngredientMergeStatements(db, { sourceId: 1, targetId: 2 }, '2026-10-28T12:00:00.000Z')
+    await runAll(stmts)
+
+    const survivor = tables.ingredients.find((r) => r.id === 2)!
+    expect(survivor).toBeDefined()
+    expect(survivor.kcal_per_100g).toBe(375) // target won
+    expect(survivor.protein_g_per_100g).toBe(16.9) // filled from source
+    expect(survivor.carbs_g_per_100g).toBe(68.0) // target won
+    expect(survivor.fat_g_per_100g).toBe(6.9) // filled from source
+    expect(survivor.fiber_g_per_100g).toBe(10.6) // filled from source
+    // Target already had nutrition, so target source ('manual') is kept
+    expect(survivor.nutrition_source).toBe('manual')
+  })
+
+  it('repoints unit weights to target without overwriting existing target unit weight', async () => {
+    const { db, tables } = fakeDb({
+      ingredients: [ing({ id: 1, name: 'Garlic Bulb' }), ing({ id: 2, name: 'Garlic' })],
+      ingredient_unit_weights: [
+        { ingredient_id: 1, unit: 'clove', grams_per_unit: 4, source: 'manual', note: null, updated_at: '2026-10-27T00:00:00Z' },
+        { ingredient_id: 1, unit: 'head', grams_per_unit: 45, source: 'usda_fdc', note: '1 head', updated_at: '2026-10-27T00:00:00Z' },
+        { ingredient_id: 2, unit: 'clove', grams_per_unit: 3, source: 'manual', note: null, updated_at: '2026-10-26T00:00:00Z' },
+      ],
+    })
+
+    const stmts = await buildIngredientMergeStatements(db, { sourceId: 1, targetId: 2 }, '2026-10-28T12:00:00.000Z')
+    await runAll(stmts)
+
+    // Source is deleted
+    expect(tables.ingredients.some((r) => r.id === 1)).toBe(false)
+    // Target kept its own clove weight (3g, not source's 4g)
+    const targetClove = tables.ingredient_unit_weights.find((w) => w.ingredient_id === 2 && w.unit === 'clove')
+    expect(targetClove?.grams_per_unit).toBe(3)
+    // Target gained the unique head weight (45g) from source
+    const targetHead = tables.ingredient_unit_weights.find((w) => w.ingredient_id === 2 && w.unit === 'head')
+    expect(targetHead?.grams_per_unit).toBe(45)
+    // No orphan weights for source 1 remain
+    expect(tables.ingredient_unit_weights.some((w) => w.ingredient_id === 1)).toBe(false)
   })
 })

@@ -6,6 +6,7 @@ import { canGoBack, Link, navigate } from '../router'
 import { uniqueSlug } from '../lib/slug'
 import { RecipePlaceholderArt } from '../components/RecipePlaceholderArt'
 import { AddToPlanSheet } from '../components/AddToPlanSheet'
+import { NutritionGapsSheet } from '../components/NutritionGapsSheet'
 import { PhotoStrip } from '../components/PhotoStrip'
 import { CookMode } from '../components/CookMode'
 import { IngredientDetailModal } from '../components/IngredientDetailModal'
@@ -125,6 +126,7 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
   const [cloneError, setCloneError] = useState<string | null>(null)
   const [cookModeOpen, setCookModeOpen] = useState(false)
   const [amountsOpen, setAmountsOpen] = useState(false)
+  const [gapsSheetOpen, setGapsSheetOpen] = useState(false)
   const [scale, setScale] = useState(1)
   const [massDisplay, setMassDisplay] = useState<MassDisplaySystem>(() => loadStoredMassDisplay())
   const [ingredientModalId, setIngredientModalId] = useState<number | null>(null)
@@ -329,6 +331,49 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
           )}
         </header>
 
+        {/* Quiet per-serving macros line + coverage status (§6.13, D-36) */}
+        {recipe.nutrition && (
+          <div className="flex flex-col gap-1 text-sm">
+            {recipe.nutrition.coverage.status === 'insufficient' ? (
+              <button
+                type="button"
+                onClick={() => setGapsSheetOpen(true)}
+                aria-label="Nutrition coverage: Not enough data yet. Tap to view gaps."
+                className="group flex flex-wrap items-center gap-1.5 text-left text-neutral-600 hover:text-neutral-900"
+              >
+                <span className="font-medium text-neutral-700">Not enough data yet</span>
+                <span aria-hidden>·</span>
+                <span className="inline-flex items-center gap-0.5 text-xs text-neutral-500 group-hover:text-accent-800">
+                  from {recipe.nutrition.coverage.counted} of {recipe.nutrition.coverage.eligible} ingredients
+                  <span aria-hidden>›</span>
+                </span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setGapsSheetOpen(true)}
+                aria-label="Nutrition: tap to view coverage and gaps"
+                className="group flex flex-wrap items-center gap-x-2 gap-y-1 text-left text-neutral-700 hover:text-neutral-900"
+              >
+                <span className="tabular-nums font-normal text-neutral-800">
+                  {recipe.nutrition.coverage.status === 'partial' ? '≈ ' : ''}
+                  {recipe.nutrition.perServing.kcal.toLocaleString()} kcal · {recipe.nutrition.perServing.proteinG} g protein · {recipe.nutrition.perServing.carbsG} g carbs · {recipe.nutrition.perServing.fatG} g fat per serving
+                </span>
+                {recipe.nutrition.coverage.status === 'partial' ? (
+                  <span className="inline-flex items-center gap-0.5 text-xs text-neutral-500 group-hover:text-accent-800">
+                    from {recipe.nutrition.coverage.counted} of {recipe.nutrition.coverage.eligible} ingredients
+                    <span aria-hidden>›</span>
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
+                    100% data
+                  </span>
+                )}
+              </button>
+            )}
+          </div>
+        )}
+
         {/* R1's mitigation, made visible. Shown only when the recipe HAS
             content but hasn't been confirmed — 173 of 232 recipes are
             unverified, but those are the ones with no recipe written at all,
@@ -519,6 +564,7 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
           ingredients={recipe.ingredients}
           steps={recipe.steps}
           components={recipe.components}
+          nutrition={recipe.nutrition}
           onClose={() => setCookModeOpen(false)}
         />
       )}
@@ -531,7 +577,18 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
           onScaleChange={setScale}
           massDisplay={massDisplay}
           onMassDisplayChange={setMassDisplay}
+          nutrition={recipe.nutrition}
           onClose={() => setAmountsOpen(false)}
+        />
+      )}
+
+      {gapsSheetOpen && recipe.nutrition && (
+        <NutritionGapsSheet
+          recipeTitle={recipe.title}
+          recipeSlug={recipe.slug}
+          nutrition={recipe.nutrition}
+          components={recipe.components}
+          onClose={() => setGapsSheetOpen(false)}
         />
       )}
 

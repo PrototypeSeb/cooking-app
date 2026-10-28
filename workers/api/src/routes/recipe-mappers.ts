@@ -7,6 +7,14 @@
  * pure logic gets unit tests, D1 IO gets proven against the real thing).
  */
 
+import {
+  computeRecipeNutrition,
+  type NutritionUnitWeightInput,
+  type RecipeNutrition,
+} from '../../../../shared/nutrition'
+
+export type { NutritionUnitWeightInput, RecipeNutrition }
+
 function parseJsonArray(text: string | null): string[] {
   if (!text) return []
   try {
@@ -106,6 +114,11 @@ export interface RecipeIngredientRow {
   ingredient_group: string | null
   is_optional: number
   display_order: number
+  kcal_per_100g?: number | null
+  protein_g_per_100g?: number | null
+  carbs_g_per_100g?: number | null
+  fat_g_per_100g?: number | null
+  fiber_g_per_100g?: number | null
 }
 
 export interface RecipeIngredientView {
@@ -227,6 +240,7 @@ export interface RecipeDetail extends RecipeSummary {
   ingredients: RecipeIngredientView[]
   steps: RecipeStepView[]
   components: RecipeComponentView[]
+  nutrition: RecipeNutrition | null
 }
 
 export function mapRecipeDetail(
@@ -235,6 +249,7 @@ export function mapRecipeDetail(
   stepRows: RecipeStepRow[],
   componentRows: RecipeComponentRow[],
   componentStepRows: RecipeComponentStepRow[] = [],
+  unitWeightRows: NutritionUnitWeightInput[] = [],
 ): RecipeDetail {
   const stepsByComponentSlug = new Map<string, RecipeStepView[]>()
   for (const csRow of componentStepRows) {
@@ -243,6 +258,17 @@ export function mapRecipeDetail(
     stepsByComponentSlug.set(csRow.component_slug, list)
   }
 
+  const components = componentRows.map((c) => mapRecipeComponent(c, stepsByComponentSlug.get(c.slug) ?? []))
+
+  const nutrition =
+    ingredientRows.length > 0
+      ? computeRecipeNutrition(
+          { servings: row.servings, components },
+          ingredientRows,
+          unitWeightRows,
+        )
+      : null
+
   return {
     ...mapRecipeSummary(row),
     notes: row.notes,
@@ -250,6 +276,7 @@ export function mapRecipeDetail(
     sourceUrl: row.source_url,
     ingredients: ingredientRows.map(mapRecipeIngredient),
     steps: stepRows.map(mapRecipeStep),
-    components: componentRows.map((c) => mapRecipeComponent(c, stepsByComponentSlug.get(c.slug) ?? [])),
+    components,
+    nutrition,
   }
 }

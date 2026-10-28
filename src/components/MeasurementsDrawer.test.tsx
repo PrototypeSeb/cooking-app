@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useState } from 'react'
 import type { MassDisplaySystem } from '../../shared/convert'
-import type { RecipeIngredientView } from '../lib/api'
+import type { RecipeIngredientView, RecipeNutrition } from '../lib/api'
 import { MeasurementsDrawer } from './MeasurementsDrawer'
 
 const sampleIngredients: RecipeIngredientView[] = [
@@ -18,12 +18,14 @@ function Harness({
   baseServings = 2,
   initialScale = 1,
   initialMass = 'as_written' as MassDisplaySystem,
+  nutrition,
   onClose = vi.fn(),
 }: {
   ingredients?: RecipeIngredientView[]
   baseServings?: number
   initialScale?: number
   initialMass?: MassDisplaySystem
+  nutrition?: RecipeNutrition | null
   onClose?: () => void
 }) {
   const [scale, setScale] = useState(initialScale)
@@ -36,6 +38,7 @@ function Harness({
       onScaleChange={setScale}
       massDisplay={massDisplay}
       onMassDisplayChange={setMassDisplay}
+      nutrition={nutrition}
       onClose={onClose}
     />
   )
@@ -111,6 +114,50 @@ describe('MeasurementsDrawer', () => {
     ]
     render(<Harness ingredients={volumeOnly} />)
     expect(screen.queryByRole('group', { name: 'Weight unit system' })).not.toBeInTheDocument()
+  })
+
+  it('renders scaled whole-dish total in drawer footer when nutrition is present', () => {
+    const nutrition: RecipeNutrition = {
+      servings: 2,
+      perServing: { kcal: 1080, proteinG: 76, carbsG: 90, fatG: 44, fiberG: 12 },
+      total: { kcal: 2160, proteinG: 152, carbsG: 180, fatG: 88, fiberG: 24 },
+      coverage: {
+        counted: 7,
+        eligible: 9,
+        status: 'partial',
+        gaps: [],
+        excludedComponents: [],
+      },
+    }
+
+    render(<Harness nutrition={nutrition} initialScale={1} />)
+    // 1x scale
+    expect(screen.getByText('Whole dish: ≈ 2,160 kcal')).toBeInTheDocument()
+
+    // 2x scale: "Whole dish at 2×: ≈ 4,320 kcal"
+    fireEvent.click(screen.getByRole('button', { name: '2×' }))
+    expect(screen.getByText('Whole dish at 2×: ≈ 4,320 kcal')).toBeInTheDocument()
+  })
+
+  it('hides whole-dish total when nutrition status is insufficient or null', () => {
+    const insufficient: RecipeNutrition = {
+      servings: 2,
+      perServing: { kcal: 0, proteinG: 0, carbsG: 0, fatG: 0, fiberG: 0 },
+      total: { kcal: 0, proteinG: 0, carbsG: 0, fatG: 0, fiberG: 0 },
+      coverage: {
+        counted: 1,
+        eligible: 4,
+        status: 'insufficient',
+        gaps: [],
+        excludedComponents: [],
+      },
+    }
+
+    const { rerender } = render(<Harness nutrition={insufficient} />)
+    expect(screen.queryByText(/Whole dish/)).not.toBeInTheDocument()
+
+    rerender(<Harness nutrition={null} />)
+    expect(screen.queryByText(/Whole dish/)).not.toBeInTheDocument()
   })
 })
 

@@ -1,0 +1,2281 @@
+[
+  {
+    "name": "Adobo Seasoning",
+    "kcalPer100g": 270,
+    "proteinGPer100g": 7,
+    "carbsGPer100g": 52,
+    "fatGPer100g": 3.5,
+    "fiberGPer100g": 12,
+    "source": "usda_fdc",
+    "fdcId": 2045882,
+    "unitWeights": [
+      {
+        "unit": "tsp",
+        "gramsPerUnit": 3
+      }
+    ]
+  },
+  {
+    "name": "Ajíes Gustosos (Sweet Peppers)",
+    "kcalPer100g": 29,
+    "proteinGPer100g": 0.9,
+    "carbsGPer100g": 6.7,
+    "fatGPer100g": 0.2,
+    "fiberGPer100g": 1.8,
+    "source": "usda_fdc",
+    "fdcId": 170427,
+    "unitWeights": [
+      {
+        "unit": "each",
+        "gramsPerUnit": 15
+      }
+    ]
+  },
+  {
+    "name": "Alcaparrado (Pimiento-Stuffed Olives)",
+    "kcalPer100g": 145,
+    "proteinGPer100g": 1,
+    "carbsGPer100g": 3.8,
+    "fatGPer100g": 15.3,
+    "fiberGPer100g": 3.3,
+    "source": "usda_fdc",
+    "fdcId": 172422,
+    "unitWeights": [
+      {
+        "unit": "cup",
+        "gramsPerUnit": 135
+      }
+    ]
+  },
+  {
+    "name": "All Purpose Flour",
+    "kcalPer100g": 364,
+    "proteinGPer100g": 10.3,
+    "carbsGPer100g": 76.3,
+    "fatGPer100g": 1,
+    "fiberGPer100g": 2.7,
+    "source": "usda_fdc",
+    "fdcId": 168932,
+    "unitWeights": [
+      {
+        "unit": "cup",
+        "gramsPerUnit": 125
+      }
+    ]
+  },
+  {
+    "name": "Almond Butter",
+    "kcalPer100g": 614,
+    "proteinGPer100g": 21,
+    "carbsGPer100g": 18.8,
+    "fatGPer100g": 55.5,
+    "fiberGPer100g": 10.3,
+    "source": "usda_fdc",
+    "fdcId": 168588,
+    "unitWeights": [
+      {
+        "unit": "cup",
+        "gramsPerUnit": 250
+      },
+      {
+        "unit": "tbsp",
+        "gramsPerUnit": 16
+      }
+    ]
+  },
+  {
+    "name": "Almond Milk (Unsweetened)",
+    "kcalPer100g": 15,
+    "proteinGPer100g": 0.6,
+    "carbsGPer100g": 0.3,
+    "fatGPer100g": 1.2,
+    "fiberGPer100g": 0.2,
+    "source": "usda_fdc",
+    "fdcId": 1999631,
+    "unitWeights": [
+      {
+        "unit": "cup",
+        "gramsPerUnit": 240
+      }
+    ]
+  },
+  {
+    "name": "Anise Seed",
+    "kcalPer100g": 337,
+    "proteinGPer100g": 17.6,
+    "carbsGPer100g": 50,
+    "fatGPer100g": 15.9,
+    "fiberGPer100g": 14.6,
+    "source": "usda_fdc",
+    "fdcId": 170916,
+    "unitWeights": [
+      {
+        "unit": "tsp",
+        "gramsPerUnit": 2.1
+      }
+    ]
+  },
+  {
+    "name": "Apple Cider Vinegar",
+    "kcalPer100g": 22,
+    "proteinGPer100g": 0,
+    "carbsGPer100g": 0.9,
+    "fatGPer100g": 0,
+    "fiberGPer100g": 0,
+    "source": "usda_fdc",
+    "fdcId": 173469,
+    "unitWeights": [
+      {
+        "unit": "tbsp",
+        "gramsPerUnit": 15
+      }
+    ]
+  },
+  {
+    "name": "Artichokes",
+    "kcalPer100g": 47,
+    "proteinGPer100g": 3.3,
+    "carbsGPer100g": 10.5,
+    "fatGPer100g": 0.2,
+    "fiberGPer100g": 5.4,
+    "source": "usda_fdc",
+    "fdcId": 169985,
+    "unitWeights": [
+      {
+        "unit": "cup",
+        "gramsPerUnit": 168
+      }
+    ]
+  },
+  {
+    "name": "Avocado",
+    "kcalPer100g": 160,
+    "proteinGPer100g": 2,
+    "carbsGPer100g": 8.5,
+    "fatGPer100g": 14.7,
+    "fiberGPer100g": 6.7,
+    "source": "usda_fdc",
+    "fdcId": 171705,
+    "unitWeights": [
+      {
+        "unit": "each",
+        "gramsPerUnit": 150
+      },
+      {
+        "unit": "cup",
+        "gramsPerUnit": 150
+      }
+    ]
+  },
+  {
+    "name": "Bacon",
+    "kcalPer100g": 541,
+    "proteinGPer100g": 37,
+    "carbsGPer100g": 1.4,
+    "fatGPer100g": 41.8,
+    "fiberGPer100g": 0,
+    "source": "usda_fdc",
+    "fdcId": 168285,
+    "unitWeights": [
+      {
+        "unit": "slice",
+        "gramsPerUnit": 12
+      }
+    ]
+  },
+  {
+    "name": "Baking Powder",
+    "kcalPer100g": 53,
+    "proteinGPer100g": 0,
+    "carbsGPer100g": 27.7,
+    "fatGPer100g": 0,
+    "fiberGPer100g": 0,
+    "source": "usda_fdc",
+    "fdcId": 173470,
+    "unitWeights": [
+      {
+        "unit": "tsp",
+        "gramsPerUnit": 4.6
+      }
+    ]
+  },
+  {
+    "name": "Baking Soda",
+    "kcalPer100g": 0,
+    "proteinGPer100g": 0,
+    "carbsGPer100g": 0,
+    "fatGPer100g": 0,
+    "fiberGPer100g": 0,
+    "source": "usda_fdc",
+    "fdcId": 173471,
+    "unitWeights": [
+      {
+        "unit": "tsp",
+        "gramsPerUnit": 4.6
+      }
+    ]
+  },
+  {
+    "name": "Balsamic Glaze",
+    "kcalPer100g": 180,
+    "proteinGPer100g": 0.5,
+    "carbsGPer100g": 43,
+    "fatGPer100g": 0,
+    "fiberGPer100g": 0,
+    "source": "usda_fdc",
+    "fdcId": 2087643,
+    "unitWeights": [
+      {
+        "unit": "tbsp",
+        "gramsPerUnit": 20
+      }
+    ]
+  },
+  {
+    "name": "Banana",
+    "kcalPer100g": 89,
+    "proteinGPer100g": 1.1,
+    "carbsGPer100g": 22.8,
+    "fatGPer100g": 0.3,
+    "fiberGPer100g": 2.6,
+    "source": "usda_fdc",
+    "fdcId": 173944,
+    "unitWeights": [
+      {
+        "unit": "each",
+        "gramsPerUnit": 118
+      }
+    ]
+  },
+  {
+    "name": "Basil (Fresh)",
+    "kcalPer100g": 23,
+    "proteinGPer100g": 3.2,
+    "carbsGPer100g": 2.7,
+    "fatGPer100g": 0.6,
+    "fiberGPer100g": 1.6,
+    "source": "usda_fdc",
+    "fdcId": 172232,
+    "unitWeights": [
+      {
+        "unit": "leaf",
+        "gramsPerUnit": 0.5
+      },
+      {
+        "unit": "cup",
+        "gramsPerUnit": 24
+      }
+    ]
+  },
+  {
+    "name": "Bell Pepper",
+    "kcalPer100g": 26,
+    "proteinGPer100g": 1,
+    "carbsGPer100g": 6,
+    "fatGPer100g": 0.3,
+    "fiberGPer100g": 2.1,
+    "source": "usda_fdc",
+    "fdcId": 170108,
+    "unitWeights": [
+      {
+        "unit": "each",
+        "gramsPerUnit": 120
+      }
+    ]
+  },
+  {
+    "name": "Bitter Orange (Naranja Agria)",
+    "kcalPer100g": 45,
+    "proteinGPer100g": 0.7,
+    "carbsGPer100g": 10.4,
+    "fatGPer100g": 0.2,
+    "fiberGPer100g": 0.2,
+    "source": "usda_fdc",
+    "fdcId": 169098,
+    "unitWeights": [
+      {
+        "unit": "cup",
+        "gramsPerUnit": 240
+      }
+    ]
+  },
+  {
+    "name": "Black Beans",
+    "kcalPer100g": 132,
+    "proteinGPer100g": 8.9,
+    "carbsGPer100g": 23.7,
+    "fatGPer100g": 0.5,
+    "fiberGPer100g": 8.7,
+    "source": "usda_fdc",
+    "fdcId": 173735,
+    "unitWeights": [
+      {
+        "unit": "cup",
+        "gramsPerUnit": 172
+      }
+    ]
+  },
+  {
+    "name": "Black Olives",
+    "kcalPer100g": 115,
+    "proteinGPer100g": 0.8,
+    "carbsGPer100g": 6.3,
+    "fatGPer100g": 10.7,
+    "fiberGPer100g": 3.2,
+    "source": "usda_fdc",
+    "fdcId": 169094,
+    "unitWeights": [
+      {
+        "unit": "cup",
+        "gramsPerUnit": 135
+      }
+    ]
+  },
+  {
+    "name": "Block Cream Cheese",
+    "kcalPer100g": 342,
+    "proteinGPer100g": 5.9,
+    "carbsGPer100g": 4.1,
+    "fatGPer100g": 34.2,
+    "fiberGPer100g": 0,
+    "source": "usda_fdc",
+    "fdcId": 173418,
+    "unitWeights": [
+      {
+        "unit": "package",
+        "gramsPerUnit": 227
+      }
+    ]
+  },
+  {
+    "name": "Blueberries",
+    "kcalPer100g": 57,
+    "proteinGPer100g": 0.7,
+    "carbsGPer100g": 14.5,
+    "fatGPer100g": 0.3,
+    "fiberGPer100g": 2.4,
+    "source": "usda_fdc",
+    "fdcId": 171711,
+    "unitWeights": [
+      {
+        "unit": "cup",
+        "gramsPerUnit": 148
+      }
+    ]
+  },
+  {
+    "name": "Broccoli",
+    "kcalPer100g": 34,
+    "proteinGPer100g": 2.8,
+    "carbsGPer100g": 6.6,
+    "fatGPer100g": 0.4,
+    "fiberGPer100g": 2.6,
+    "source": "usda_fdc",
+    "fdcId": 170379,
+    "unitWeights": [
+      {
+        "unit": "cup",
+        "gramsPerUnit": 91
+      }
+    ]
+  },
+  {
+    "name": "Brown Sugar",
+    "kcalPer100g": 380,
+    "proteinGPer100g": 0.1,
+    "carbsGPer100g": 98.1,
+    "fatGPer100g": 0,
+    "fiberGPer100g": 0,
+    "source": "usda_fdc",
+    "fdcId": 168833,
+    "unitWeights": [
+      {
+        "unit": "cup",
+        "gramsPerUnit": 220
+      }
+    ]
+  },
+  {
+    "name": "Buttermilk",
+    "kcalPer100g": 40,
+    "proteinGPer100g": 3.3,
+    "carbsGPer100g": 4.8,
+    "fatGPer100g": 0.9,
+    "fiberGPer100g": 0,
+    "source": "usda_fdc",
+    "fdcId": 170886,
+    "unitWeights": [
+      {
+        "unit": "cup",
+        "gramsPerUnit": 245
+      }
+    ]
+  },
+  {
+    "name": "Cayenne Powder",
+    "kcalPer100g": 318,
+    "proteinGPer100g": 12,
+    "carbsGPer100g": 56.6,
+    "fatGPer100g": 17.3,
+    "fiberGPer100g": 27.2,
+    "source": "usda_fdc",
+    "fdcId": 170932,
+    "unitWeights": [
+      {
+        "unit": "tsp",
+        "gramsPerUnit": 1.8
+      }
+    ]
+  },
+  {
+    "name": "Celery",
+    "kcalPer100g": 14,
+    "proteinGPer100g": 0.7,
+    "carbsGPer100g": 3,
+    "fatGPer100g": 0.2,
+    "fiberGPer100g": 1.6,
+    "source": "usda_fdc",
+    "fdcId": 169988,
+    "unitWeights": [
+      {
+        "unit": "stalk",
+        "gramsPerUnit": 40
+      },
+      {
+        "unit": "cup",
+        "gramsPerUnit": 101
+      }
+    ]
+  },
+  {
+    "name": "Cheddar",
+    "kcalPer100g": 403,
+    "proteinGPer100g": 24.9,
+    "carbsGPer100g": 1.3,
+    "fatGPer100g": 33.1,
+    "fiberGPer100g": 0,
+    "source": "usda_fdc",
+    "fdcId": 173414,
+    "unitWeights": [
+      {
+        "unit": "cup",
+        "gramsPerUnit": 113
+      }
+    ]
+  },
+  {
+    "name": "Chia Seeds",
+    "kcalPer100g": 486,
+    "proteinGPer100g": 16.5,
+    "carbsGPer100g": 42.1,
+    "fatGPer100g": 30.7,
+    "fiberGPer100g": 34.4,
+    "source": "usda_fdc",
+    "fdcId": 170554,
+    "unitWeights": [
+      {
+        "unit": "tbsp",
+        "gramsPerUnit": 12
+      }
+    ]
+  },
+  {
+    "name": "Chicken Stock",
+    "kcalPer100g": 36,
+    "proteinGPer100g": 2.5,
+    "carbsGPer100g": 3.2,
+    "fatGPer100g": 1.4,
+    "fiberGPer100g": 0,
+    "source": "usda_fdc",
+    "fdcId": 171586,
+    "unitWeights": [
+      {
+        "unit": "cup",
+        "gramsPerUnit": 240
+      }
+    ]
+  },
+  {
+    "name": "Chickpeas",
+    "kcalPer100g": 164,
+    "proteinGPer100g": 8.9,
+    "carbsGPer100g": 27.4,
+    "fatGPer100g": 2.6,
+    "fiberGPer100g": 7.6,
+    "source": "usda_fdc",
+    "fdcId": 173757,
+    "unitWeights": [
+      {
+        "unit": "can",
+        "gramsPerUnit": 425
+      },
+      {
+        "unit": "cup",
+        "gramsPerUnit": 164
+      }
+    ]
+  },
+  {
+    "name": "Chili Powder",
+    "kcalPer100g": 282,
+    "proteinGPer100g": 13.5,
+    "carbsGPer100g": 49.7,
+    "fatGPer100g": 14.4,
+    "fiberGPer100g": 34.8,
+    "source": "usda_fdc",
+    "fdcId": 171320,
+    "unitWeights": [
+      {
+        "unit": "tsp",
+        "gramsPerUnit": 2.7
+      }
+    ]
+  },
+  {
+    "name": "Chives",
+    "kcalPer100g": 30,
+    "proteinGPer100g": 3.3,
+    "carbsGPer100g": 4.4,
+    "fatGPer100g": 0.7,
+    "fiberGPer100g": 2.5,
+    "source": "usda_fdc",
+    "fdcId": 169992,
+    "unitWeights": [
+      {
+        "unit": "sprig",
+        "gramsPerUnit": 1
+      },
+      {
+        "unit": "tbsp",
+        "gramsPerUnit": 3
+      }
+    ]
+  },
+  {
+    "name": "Cilantro",
+    "kcalPer100g": 23,
+    "proteinGPer100g": 2.1,
+    "carbsGPer100g": 3.7,
+    "fatGPer100g": 0.5,
+    "fiberGPer100g": 2.8,
+    "source": "usda_fdc",
+    "fdcId": 169997,
+    "unitWeights": [
+      {
+        "unit": "cup",
+        "gramsPerUnit": 16
+      },
+      {
+        "unit": "tbsp",
+        "gramsPerUnit": 1
+      }
+    ]
+  },
+  {
+    "name": "Cinnamon (Dried)",
+    "kcalPer100g": 247,
+    "proteinGPer100g": 4,
+    "carbsGPer100g": 80.6,
+    "fatGPer100g": 1.2,
+    "fiberGPer100g": 53.1,
+    "source": "usda_fdc",
+    "fdcId": 171320,
+    "unitWeights": [
+      {
+        "unit": "tsp",
+        "gramsPerUnit": 2.6
+      }
+    ]
+  },
+  {
+    "name": "Coarse Kosher Salt",
+    "kcalPer100g": 0,
+    "proteinGPer100g": 0,
+    "carbsGPer100g": 0,
+    "fatGPer100g": 0,
+    "fiberGPer100g": 0,
+    "source": "usda_fdc",
+    "fdcId": 173468,
+    "unitWeights": [
+      {
+        "unit": "tbsp",
+        "gramsPerUnit": 14.4
+      },
+      {
+        "unit": "tsp",
+        "gramsPerUnit": 4.8
+      }
+    ]
+  },
+  {
+    "name": "Coconut Milk",
+    "kcalPer100g": 230,
+    "proteinGPer100g": 2.3,
+    "carbsGPer100g": 5.5,
+    "fatGPer100g": 23.8,
+    "fiberGPer100g": 2.2,
+    "source": "usda_fdc",
+    "fdcId": 170172,
+    "unitWeights": [
+      {
+        "unit": "cup",
+        "gramsPerUnit": 240
+      }
+    ]
+  },
+  {
+    "name": "Cornmeal (Fine Yellow)",
+    "kcalPer100g": 362,
+    "proteinGPer100g": 8.1,
+    "carbsGPer100g": 76.9,
+    "fatGPer100g": 3.6,
+    "fiberGPer100g": 7.3,
+    "source": "usda_fdc",
+    "fdcId": 168871,
+    "unitWeights": [
+      {
+        "unit": "cup",
+        "gramsPerUnit": 138
+      }
+    ]
+  },
+  {
+    "name": "Cornstarch",
+    "kcalPer100g": 381,
+    "proteinGPer100g": 0.3,
+    "carbsGPer100g": 91.3,
+    "fatGPer100g": 0.1,
+    "fiberGPer100g": 0.9,
+    "source": "usda_fdc",
+    "fdcId": 169698,
+    "unitWeights": [
+      {
+        "unit": "tsp",
+        "gramsPerUnit": 2.7
+      },
+      {
+        "unit": "tbsp",
+        "gramsPerUnit": 8
+      }
+    ]
+  },
+  {
+    "name": "Cotija",
+    "kcalPer100g": 373,
+    "proteinGPer100g": 21.4,
+    "carbsGPer100g": 3.6,
+    "fatGPer100g": 29.8,
+    "fiberGPer100g": 0,
+    "source": "usda_fdc",
+    "fdcId": 170894,
+    "unitWeights": [
+      {
+        "unit": "cup",
+        "gramsPerUnit": 113
+      }
+    ]
+  },
+  {
+    "name": "Culantro (Recao)",
+    "kcalPer100g": 23,
+    "proteinGPer100g": 2,
+    "carbsGPer100g": 3.5,
+    "fatGPer100g": 0.5,
+    "fiberGPer100g": 2.5,
+    "source": "usda_fdc",
+    "fdcId": 169997,
+    "unitWeights": [
+      {
+        "unit": "leaf",
+        "gramsPerUnit": 1
+      },
+      {
+        "unit": "sprig",
+        "gramsPerUnit": 2
+      }
+    ]
+  },
+  {
+    "name": "Dark Chocolate Chips",
+    "kcalPer100g": 479,
+    "proteinGPer100g": 4.2,
+    "carbsGPer100g": 63.1,
+    "fatGPer100g": 31.4,
+    "fiberGPer100g": 7,
+    "source": "usda_fdc",
+    "fdcId": 170273,
+    "unitWeights": [
+      {
+        "unit": "cup",
+        "gramsPerUnit": 170
+      }
+    ]
+  },
+  {
+    "name": "Dark Soy Sauce",
+    "kcalPer100g": 60,
+    "proteinGPer100g": 6,
+    "carbsGPer100g": 9,
+    "fatGPer100g": 0,
+    "fiberGPer100g": 0,
+    "source": "usda_fdc",
+    "fdcId": 172445,
+    "unitWeights": [
+      {
+        "unit": "tbsp",
+        "gramsPerUnit": 16
+      }
+    ]
+  },
+  {
+    "name": "Dijon Mustard",
+    "kcalPer100g": 66,
+    "proteinGPer100g": 4.4,
+    "carbsGPer100g": 5.3,
+    "fatGPer100g": 4,
+    "fiberGPer100g": 3.3,
+    "source": "usda_fdc",
+    "fdcId": 171694,
+    "unitWeights": [
+      {
+        "unit": "tsp",
+        "gramsPerUnit": 5
+      }
+    ]
+  },
+  {
+    "name": "Dominican Oregano",
+    "kcalPer100g": 265,
+    "proteinGPer100g": 9,
+    "carbsGPer100g": 68.9,
+    "fatGPer100g": 4.3,
+    "fiberGPer100g": 42.5,
+    "source": "usda_fdc",
+    "fdcId": 171329,
+    "unitWeights": [
+      {
+        "unit": "tbsp",
+        "gramsPerUnit": 3
+      },
+      {
+        "unit": "tsp",
+        "gramsPerUnit": 1
+      }
+    ]
+  },
+  {
+    "name": "Dominican Salami",
+    "kcalPer100g": 300,
+    "proteinGPer100g": 14,
+    "carbsGPer100g": 3,
+    "fatGPer100g": 26,
+    "fiberGPer100g": 0,
+    "source": "usda_fdc",
+    "fdcId": 174542,
+    "unitWeights": [
+      {
+        "unit": "slice",
+        "gramsPerUnit": 28
+      }
+    ]
+  },
+  {
+    "name": "Dried Cranberries (Craisins)",
+    "kcalPer100g": 308,
+    "proteinGPer100g": 0.2,
+    "carbsGPer100g": 82.8,
+    "fatGPer100g": 1.1,
+    "fiberGPer100g": 5.3,
+    "source": "usda_fdc",
+    "fdcId": 171723,
+    "unitWeights": [
+      {
+        "unit": "cup",
+        "gramsPerUnit": 120
+      }
+    ]
+  },
+  {
+    "name": "Dried Peppers (guajillo, arbol, etc)",
+    "kcalPer100g": 324,
+    "proteinGPer100g": 10.6,
+    "carbsGPer100g": 69.9,
+    "fatGPer100g": 5.8,
+    "fiberGPer100g": 28.7,
+    "source": "usda_fdc",
+    "fdcId": 168576,
+    "unitWeights": [
+      {
+        "unit": "each",
+        "gramsPerUnit": 5
+      }
+    ]
+  },
+  {
+    "name": "Eggs",
+    "kcalPer100g": 143,
+    "proteinGPer100g": 12.6,
+    "carbsGPer100g": 0.7,
+    "fatGPer100g": 9.5,
+    "fiberGPer100g": 0,
+    "source": "usda_fdc",
+    "fdcId": 171287,
+    "unitWeights": [
+      {
+        "unit": "each",
+        "gramsPerUnit": 50
+      }
+    ]
+  },
+  {
+    "name": "Evaporated Milk",
+    "kcalPer100g": 134,
+    "proteinGPer100g": 6.8,
+    "carbsGPer100g": 10,
+    "fatGPer100g": 7.6,
+    "fiberGPer100g": 0,
+    "source": "usda_fdc",
+    "fdcId": 170876,
+    "unitWeights": [
+      {
+        "unit": "cup",
+        "gramsPerUnit": 252
+      }
+    ]
+  },
+  {
+    "name": "Extra Virgin Olive Oil",
+    "kcalPer100g": 884,
+    "proteinGPer100g": 0,
+    "carbsGPer100g": 0,
+    "fatGPer100g": 100,
+    "fiberGPer100g": 0,
+    "source": "usda_fdc",
+    "fdcId": 171413,
+    "unitWeights": [
+      {
+        "unit": "tbsp",
+        "gramsPerUnit": 13.5
+      },
+      {
+        "unit": "cup",
+        "gramsPerUnit": 216
+      }
+    ]
+  },
+  {
+    "name": "Flank/Strip Steak",
+    "kcalPer100g": 192,
+    "proteinGPer100g": 28,
+    "carbsGPer100g": 0,
+    "fatGPer100g": 8,
+    "fiberGPer100g": 0,
+    "source": "usda_fdc",
+    "fdcId": 170200,
+    "unitWeights": []
+  },
+  {
+    "name": "Garam Masala",
+    "kcalPer100g": 379,
+    "proteinGPer100g": 15,
+    "carbsGPer100g": 65,
+    "fatGPer100g": 15,
+    "fiberGPer100g": 25,
+    "source": "usda_fdc",
+    "fdcId": 171320,
+    "unitWeights": [
+      {
+        "unit": "tbsp",
+        "gramsPerUnit": 6
+      },
+      {
+        "unit": "tsp",
+        "gramsPerUnit": 2
+      }
+    ]
+  },
+  {
+    "name": "Garlic (Cloves)",
+    "kcalPer100g": 149,
+    "proteinGPer100g": 6.4,
+    "carbsGPer100g": 33.1,
+    "fatGPer100g": 0.5,
+    "fiberGPer100g": 2.1,
+    "source": "usda_fdc",
+    "fdcId": 169230,
+    "unitWeights": [
+      {
+        "unit": "clove",
+        "gramsPerUnit": 3
+      },
+      {
+        "unit": "tsp",
+        "gramsPerUnit": 2.8
+      }
+    ]
+  },
+  {
+    "name": "Garlic Powder",
+    "kcalPer100g": 331,
+    "proteinGPer100g": 16.6,
+    "carbsGPer100g": 72.7,
+    "fatGPer100g": 0.7,
+    "fiberGPer100g": 9,
+    "source": "usda_fdc",
+    "fdcId": 171323,
+    "unitWeights": [
+      {
+        "unit": "tsp",
+        "gramsPerUnit": 3.1
+      }
+    ]
+  },
+  {
+    "name": "Ginger",
+    "kcalPer100g": 80,
+    "proteinGPer100g": 1.8,
+    "carbsGPer100g": 17.8,
+    "fatGPer100g": 0.8,
+    "fiberGPer100g": 2,
+    "source": "usda_fdc",
+    "fdcId": 169231,
+    "unitWeights": [
+      {
+        "unit": "tsp",
+        "gramsPerUnit": 2
+      }
+    ]
+  },
+  {
+    "name": "Goat Meat (Bone-In)",
+    "kcalPer100g": 143,
+    "proteinGPer100g": 27.1,
+    "carbsGPer100g": 0,
+    "fatGPer100g": 3,
+    "fiberGPer100g": 0,
+    "source": "usda_fdc",
+    "fdcId": 175294,
+    "unitWeights": []
+  },
+  {
+    "name": "Gochujang",
+    "kcalPer100g": 210,
+    "proteinGPer100g": 4,
+    "carbsGPer100g": 48,
+    "fatGPer100g": 1.5,
+    "fiberGPer100g": 4,
+    "source": "usda_fdc",
+    "fdcId": 1943820,
+    "unitWeights": [
+      {
+        "unit": "cup",
+        "gramsPerUnit": 280
+      },
+      {
+        "unit": "tbsp",
+        "gramsPerUnit": 18
+      },
+      {
+        "unit": "tsp",
+        "gramsPerUnit": 6
+      }
+    ]
+  },
+  {
+    "name": "Granola",
+    "kcalPer100g": 471,
+    "proteinGPer100g": 10,
+    "carbsGPer100g": 64,
+    "fatGPer100g": 20,
+    "fiberGPer100g": 5,
+    "source": "usda_fdc",
+    "fdcId": 173873,
+    "unitWeights": [
+      {
+        "unit": "cup",
+        "gramsPerUnit": 122
+      }
+    ]
+  },
+  {
+    "name": "Granulated Sugar",
+    "kcalPer100g": 387,
+    "proteinGPer100g": 0,
+    "carbsGPer100g": 100,
+    "fatGPer100g": 0,
+    "fiberGPer100g": 0,
+    "source": "usda_fdc",
+    "fdcId": 169655,
+    "unitWeights": [
+      {
+        "unit": "cup",
+        "gramsPerUnit": 200
+      },
+      {
+        "unit": "tbsp",
+        "gramsPerUnit": 12.5
+      },
+      {
+        "unit": "tsp",
+        "gramsPerUnit": 4.2
+      }
+    ]
+  },
+  {
+    "name": "Grapes",
+    "kcalPer100g": 69,
+    "proteinGPer100g": 0.7,
+    "carbsGPer100g": 18.1,
+    "fatGPer100g": 0.2,
+    "fiberGPer100g": 0.9,
+    "source": "usda_fdc",
+    "fdcId": 174682,
+    "unitWeights": [
+      {
+        "unit": "cup",
+        "gramsPerUnit": 151
+      }
+    ]
+  },
+  {
+    "name": "Greek Yogurt (Plain)",
+    "kcalPer100g": 59,
+    "proteinGPer100g": 10.2,
+    "carbsGPer100g": 3.6,
+    "fatGPer100g": 0.4,
+    "fiberGPer100g": 0,
+    "source": "usda_fdc",
+    "fdcId": 171284,
+    "unitWeights": [
+      {
+        "unit": "cup",
+        "gramsPerUnit": 245
+      }
+    ]
+  },
+  {
+    "name": "Green Onion",
+    "kcalPer100g": 32,
+    "proteinGPer100g": 1.8,
+    "carbsGPer100g": 7.3,
+    "fatGPer100g": 0.2,
+    "fiberGPer100g": 2.6,
+    "source": "usda_fdc",
+    "fdcId": 170001,
+    "unitWeights": [
+      {
+        "unit": "stalk",
+        "gramsPerUnit": 15
+      },
+      {
+        "unit": "cup",
+        "gramsPerUnit": 100
+      }
+    ]
+  },
+  {
+    "name": "Ground Black Pepper",
+    "kcalPer100g": 251,
+    "proteinGPer100g": 10.4,
+    "carbsGPer100g": 64,
+    "fatGPer100g": 3.3,
+    "fiberGPer100g": 25.3,
+    "source": "usda_fdc",
+    "fdcId": 170931,
+    "unitWeights": [
+      {
+        "unit": "tbsp",
+        "gramsPerUnit": 6.9
+      },
+      {
+        "unit": "tsp",
+        "gramsPerUnit": 2.3
+      }
+    ]
+  },
+  {
+    "name": "Ground Cumin",
+    "kcalPer100g": 375,
+    "proteinGPer100g": 17.8,
+    "carbsGPer100g": 44.2,
+    "fatGPer100g": 22.3,
+    "fiberGPer100g": 10.5,
+    "source": "usda_fdc",
+    "fdcId": 170923,
+    "unitWeights": [
+      {
+        "unit": "tsp",
+        "gramsPerUnit": 2.1
+      }
+    ]
+  },
+  {
+    "name": "Heavy Cream",
+    "kcalPer100g": 340,
+    "proteinGPer100g": 2.8,
+    "carbsGPer100g": 2.7,
+    "fatGPer100g": 36.1,
+    "fiberGPer100g": 0,
+    "source": "usda_fdc",
+    "fdcId": 170859,
+    "unitWeights": [
+      {
+        "unit": "cup",
+        "gramsPerUnit": 240
+      },
+      {
+        "unit": "tbsp",
+        "gramsPerUnit": 15
+      }
+    ]
+  },
+  {
+    "name": "Honey",
+    "kcalPer100g": 304,
+    "proteinGPer100g": 0.3,
+    "carbsGPer100g": 82.4,
+    "fatGPer100g": 0,
+    "fiberGPer100g": 0.2,
+    "source": "usda_fdc",
+    "fdcId": 169640,
+    "unitWeights": [
+      {
+        "unit": "cup",
+        "gramsPerUnit": 340
+      },
+      {
+        "unit": "tbsp",
+        "gramsPerUnit": 21
+      },
+      {
+        "unit": "tsp",
+        "gramsPerUnit": 7
+      }
+    ]
+  },
+  {
+    "name": "Jalapeño",
+    "kcalPer100g": 29,
+    "proteinGPer100g": 0.9,
+    "carbsGPer100g": 6.5,
+    "fatGPer100g": 0.4,
+    "fiberGPer100g": 2.8,
+    "source": "usda_fdc",
+    "fdcId": 170427,
+    "unitWeights": [
+      {
+        "unit": "each",
+        "gramsPerUnit": 14
+      },
+      {
+        "unit": "tbsp",
+        "gramsPerUnit": 15
+      }
+    ]
+  },
+  {
+    "name": "Ketchup",
+    "kcalPer100g": 111,
+    "proteinGPer100g": 1,
+    "carbsGPer100g": 27.4,
+    "fatGPer100g": 0.1,
+    "fiberGPer100g": 0.3,
+    "source": "usda_fdc",
+    "fdcId": 171690,
+    "unitWeights": [
+      {
+        "unit": "cup",
+        "gramsPerUnit": 240
+      },
+      {
+        "unit": "tbsp",
+        "gramsPerUnit": 17
+      }
+    ]
+  },
+  {
+    "name": "Lemon",
+    "kcalPer100g": 29,
+    "proteinGPer100g": 1.1,
+    "carbsGPer100g": 9.3,
+    "fatGPer100g": 0.3,
+    "fiberGPer100g": 2.8,
+    "source": "usda_fdc",
+    "fdcId": 167746,
+    "unitWeights": [
+      {
+        "unit": "each",
+        "gramsPerUnit": 58
+      },
+      {
+        "unit": "tbsp",
+        "gramsPerUnit": 15
+      }
+    ]
+  },
+  {
+    "name": "Lime",
+    "kcalPer100g": 30,
+    "proteinGPer100g": 0.7,
+    "carbsGPer100g": 10.5,
+    "fatGPer100g": 0.2,
+    "fiberGPer100g": 2.8,
+    "source": "usda_fdc",
+    "fdcId": 168155,
+    "unitWeights": [
+      {
+        "unit": "each",
+        "gramsPerUnit": 67
+      },
+      {
+        "unit": "tbsp",
+        "gramsPerUnit": 15
+      }
+    ]
+  },
+  {
+    "name": "Lime Juice",
+    "kcalPer100g": 25,
+    "proteinGPer100g": 0.4,
+    "carbsGPer100g": 8.4,
+    "fatGPer100g": 0.1,
+    "fiberGPer100g": 0.4,
+    "source": "usda_fdc",
+    "fdcId": 168156,
+    "unitWeights": [
+      {
+        "unit": "tbsp",
+        "gramsPerUnit": 15
+      },
+      {
+        "unit": "cup",
+        "gramsPerUnit": 242
+      }
+    ]
+  },
+  {
+    "name": "Mango (Frozen)",
+    "kcalPer100g": 60,
+    "proteinGPer100g": 0.8,
+    "carbsGPer100g": 15,
+    "fatGPer100g": 0.4,
+    "fiberGPer100g": 1.6,
+    "source": "usda_fdc",
+    "fdcId": 169910,
+    "unitWeights": [
+      {
+        "unit": "cup",
+        "gramsPerUnit": 165
+      }
+    ]
+  },
+  {
+    "name": "Mayonnaise",
+    "kcalPer100g": 680,
+    "proteinGPer100g": 1,
+    "carbsGPer100g": 0.6,
+    "fatGPer100g": 74.9,
+    "fiberGPer100g": 0,
+    "source": "usda_fdc",
+    "fdcId": 173425,
+    "unitWeights": [
+      {
+        "unit": "cup",
+        "gramsPerUnit": 220
+      },
+      {
+        "unit": "tbsp",
+        "gramsPerUnit": 14
+      }
+    ]
+  },
+  {
+    "name": "Mexican Chorizo (Ground)",
+    "kcalPer100g": 455,
+    "proteinGPer100g": 24.1,
+    "carbsGPer100g": 1.9,
+    "fatGPer100g": 38.3,
+    "fiberGPer100g": 0,
+    "source": "usda_fdc",
+    "fdcId": 174542,
+    "unitWeights": []
+  },
+  {
+    "name": "Mini Marshmallows",
+    "kcalPer100g": 318,
+    "proteinGPer100g": 1.8,
+    "carbsGPer100g": 81.3,
+    "fatGPer100g": 0.2,
+    "fiberGPer100g": 0.1,
+    "source": "usda_fdc",
+    "fdcId": 167990,
+    "unitWeights": [
+      {
+        "unit": "cup",
+        "gramsPerUnit": 50
+      }
+    ]
+  },
+  {
+    "name": "Monterrey Jack",
+    "kcalPer100g": 373,
+    "proteinGPer100g": 24.5,
+    "carbsGPer100g": 0.7,
+    "fatGPer100g": 30.3,
+    "fiberGPer100g": 0,
+    "source": "usda_fdc",
+    "fdcId": 173432,
+    "unitWeights": [
+      {
+        "unit": "cup",
+        "gramsPerUnit": 113
+      }
+    ]
+  },
+  {
+    "name": "Mozzarella",
+    "kcalPer100g": 300,
+    "proteinGPer100g": 22.2,
+    "carbsGPer100g": 2.2,
+    "fatGPer100g": 22.4,
+    "fiberGPer100g": 0,
+    "source": "usda_fdc",
+    "fdcId": 173430,
+    "unitWeights": [
+      {
+        "unit": "each",
+        "gramsPerUnit": 28
+      },
+      {
+        "unit": "cup",
+        "gramsPerUnit": 112
+      }
+    ]
+  },
+  {
+    "name": "Nutmeg (Ground)",
+    "kcalPer100g": 525,
+    "proteinGPer100g": 5.8,
+    "carbsGPer100g": 49.3,
+    "fatGPer100g": 36.3,
+    "fiberGPer100g": 20.8,
+    "source": "usda_fdc",
+    "fdcId": 171328,
+    "unitWeights": [
+      {
+        "unit": "tsp",
+        "gramsPerUnit": 2.2
+      }
+    ]
+  },
+  {
+    "name": "Oats",
+    "kcalPer100g": 389,
+    "proteinGPer100g": 16.9,
+    "carbsGPer100g": 66.3,
+    "fatGPer100g": 6.9,
+    "fiberGPer100g": 10.6,
+    "source": "usda_fdc",
+    "fdcId": 169705,
+    "unitWeights": [
+      {
+        "unit": "cup",
+        "gramsPerUnit": 81
+      }
+    ]
+  },
+  {
+    "name": "Orange",
+    "kcalPer100g": 47,
+    "proteinGPer100g": 0.9,
+    "carbsGPer100g": 11.8,
+    "fatGPer100g": 0.1,
+    "fiberGPer100g": 2.4,
+    "source": "usda_fdc",
+    "fdcId": 169097,
+    "unitWeights": [
+      {
+        "unit": "each",
+        "gramsPerUnit": 131
+      }
+    ]
+  },
+  {
+    "name": "Oyster Sauce",
+    "kcalPer100g": 51,
+    "proteinGPer100g": 1.4,
+    "carbsGPer100g": 10.9,
+    "fatGPer100g": 0.3,
+    "fiberGPer100g": 0.3,
+    "source": "usda_fdc",
+    "fdcId": 171697,
+    "unitWeights": [
+      {
+        "unit": "tbsp",
+        "gramsPerUnit": 18
+      }
+    ]
+  },
+  {
+    "name": "Parmesan",
+    "kcalPer100g": 431,
+    "proteinGPer100g": 38.5,
+    "carbsGPer100g": 4.1,
+    "fatGPer100g": 28.6,
+    "fiberGPer100g": 0,
+    "source": "usda_fdc",
+    "fdcId": 171247,
+    "unitWeights": [
+      {
+        "unit": "cup",
+        "gramsPerUnit": 100
+      },
+      {
+        "unit": "tbsp",
+        "gramsPerUnit": 10
+      }
+    ]
+  },
+  {
+    "name": "Parsley (Fresh)",
+    "kcalPer100g": 36,
+    "proteinGPer100g": 3,
+    "carbsGPer100g": 6.3,
+    "fatGPer100g": 0.8,
+    "fiberGPer100g": 3.3,
+    "source": "usda_fdc",
+    "fdcId": 170416,
+    "unitWeights": [
+      {
+        "unit": "cup",
+        "gramsPerUnit": 60
+      },
+      {
+        "unit": "tbsp",
+        "gramsPerUnit": 4
+      }
+    ]
+  },
+  {
+    "name": "Pepitas",
+    "kcalPer100g": 559,
+    "proteinGPer100g": 30.2,
+    "carbsGPer100g": 10.7,
+    "fatGPer100g": 49.1,
+    "fiberGPer100g": 6,
+    "source": "usda_fdc",
+    "fdcId": 170188,
+    "unitWeights": [
+      {
+        "unit": "cup",
+        "gramsPerUnit": 130
+      },
+      {
+        "unit": "tbsp",
+        "gramsPerUnit": 10
+      }
+    ]
+  },
+  {
+    "name": "Pickled Jalapeño",
+    "kcalPer100g": 27,
+    "proteinGPer100g": 0.9,
+    "carbsGPer100g": 4.7,
+    "fatGPer100g": 0.9,
+    "fiberGPer100g": 2.6,
+    "source": "usda_fdc",
+    "fdcId": 173809,
+    "unitWeights": [
+      {
+        "unit": "tbsp",
+        "gramsPerUnit": 15
+      },
+      {
+        "unit": "cup",
+        "gramsPerUnit": 150
+      }
+    ]
+  },
+  {
+    "name": "Plantains (Green)",
+    "kcalPer100g": 122,
+    "proteinGPer100g": 1.3,
+    "carbsGPer100g": 31.9,
+    "fatGPer100g": 0.4,
+    "fiberGPer100g": 2.3,
+    "source": "usda_fdc",
+    "fdcId": 169950,
+    "unitWeights": [
+      {
+        "unit": "each",
+        "gramsPerUnit": 179
+      }
+    ]
+  },
+  {
+    "name": "Popcorn",
+    "kcalPer100g": 387,
+    "proteinGPer100g": 13,
+    "carbsGPer100g": 77.8,
+    "fatGPer100g": 4.5,
+    "fiberGPer100g": 14.5,
+    "source": "usda_fdc",
+    "fdcId": 171383,
+    "unitWeights": [
+      {
+        "unit": "cup",
+        "gramsPerUnit": 8
+      }
+    ]
+  },
+  {
+    "name": "Potato",
+    "kcalPer100g": 77,
+    "proteinGPer100g": 2,
+    "carbsGPer100g": 17.5,
+    "fatGPer100g": 0.1,
+    "fiberGPer100g": 2.1,
+    "source": "usda_fdc",
+    "fdcId": 170026,
+    "unitWeights": [
+      {
+        "unit": "each",
+        "gramsPerUnit": 150
+      }
+    ]
+  },
+  {
+    "name": "Pretzel Crisps",
+    "kcalPer100g": 380,
+    "proteinGPer100g": 10,
+    "carbsGPer100g": 80,
+    "fatGPer100g": 2.5,
+    "fiberGPer100g": 3,
+    "source": "usda_fdc",
+    "fdcId": 168853,
+    "unitWeights": [
+      {
+        "unit": "each",
+        "gramsPerUnit": 7
+      }
+    ]
+  },
+  {
+    "name": "Queso de Freír",
+    "kcalPer100g": 340,
+    "proteinGPer100g": 21,
+    "carbsGPer100g": 2,
+    "fatGPer100g": 27,
+    "fiberGPer100g": 0,
+    "source": "usda_fdc",
+    "fdcId": 170894,
+    "unitWeights": [
+      {
+        "unit": "slice",
+        "gramsPerUnit": 28
+      }
+    ]
+  },
+  {
+    "name": "Raisins",
+    "kcalPer100g": 299,
+    "proteinGPer100g": 3.1,
+    "carbsGPer100g": 79.2,
+    "fatGPer100g": 0.5,
+    "fiberGPer100g": 3.7,
+    "source": "usda_fdc",
+    "fdcId": 168165,
+    "unitWeights": [
+      {
+        "unit": "tbsp",
+        "gramsPerUnit": 9
+      },
+      {
+        "unit": "cup",
+        "gramsPerUnit": 145
+      }
+    ]
+  },
+  {
+    "name": "Ranch Dressing",
+    "kcalPer100g": 434,
+    "proteinGPer100g": 1.2,
+    "carbsGPer100g": 6.7,
+    "fatGPer100g": 45.4,
+    "fiberGPer100g": 0,
+    "source": "usda_fdc",
+    "fdcId": 173426,
+    "unitWeights": [
+      {
+        "unit": "cup",
+        "gramsPerUnit": 240
+      },
+      {
+        "unit": "tbsp",
+        "gramsPerUnit": 15
+      }
+    ]
+  },
+  {
+    "name": "Red Onion",
+    "kcalPer100g": 40,
+    "proteinGPer100g": 1.1,
+    "carbsGPer100g": 9.3,
+    "fatGPer100g": 0.1,
+    "fiberGPer100g": 1.7,
+    "source": "usda_fdc",
+    "fdcId": 170000,
+    "unitWeights": [
+      {
+        "unit": "cup",
+        "gramsPerUnit": 160
+      },
+      {
+        "unit": "tbsp",
+        "gramsPerUnit": 10
+      }
+    ]
+  },
+  {
+    "name": "Rice Krispies Cereal",
+    "kcalPer100g": 387,
+    "proteinGPer100g": 6.5,
+    "carbsGPer100g": 87.1,
+    "fatGPer100g": 1,
+    "fiberGPer100g": 1.3,
+    "source": "usda_fdc",
+    "fdcId": 169720,
+    "unitWeights": [
+      {
+        "unit": "cup",
+        "gramsPerUnit": 28
+      }
+    ]
+  },
+  {
+    "name": "Rice Vinegar",
+    "kcalPer100g": 18,
+    "proteinGPer100g": 0,
+    "carbsGPer100g": 0,
+    "fatGPer100g": 0,
+    "fiberGPer100g": 0,
+    "source": "usda_fdc",
+    "fdcId": 173473,
+    "unitWeights": [
+      {
+        "unit": "tbsp",
+        "gramsPerUnit": 15
+      }
+    ]
+  },
+  {
+    "name": "Roasted Salted Almonds",
+    "kcalPer100g": 579,
+    "proteinGPer100g": 21.2,
+    "carbsGPer100g": 21.6,
+    "fatGPer100g": 49.9,
+    "fiberGPer100g": 12.5,
+    "source": "usda_fdc",
+    "fdcId": 170567,
+    "unitWeights": [
+      {
+        "unit": "cup",
+        "gramsPerUnit": 143
+      }
+    ]
+  },
+  {
+    "name": "Roasted Salted Cashews",
+    "kcalPer100g": 553,
+    "proteinGPer100g": 18.2,
+    "carbsGPer100g": 30.2,
+    "fatGPer100g": 43.8,
+    "fiberGPer100g": 3.3,
+    "source": "usda_fdc",
+    "fdcId": 170162,
+    "unitWeights": [
+      {
+        "unit": "cup",
+        "gramsPerUnit": 137
+      }
+    ]
+  },
+  {
+    "name": "Rum",
+    "kcalPer100g": 231,
+    "proteinGPer100g": 0,
+    "carbsGPer100g": 0,
+    "fatGPer100g": 0,
+    "fiberGPer100g": 0,
+    "source": "usda_fdc",
+    "fdcId": 174818,
+    "unitWeights": [
+      {
+        "unit": "cup",
+        "gramsPerUnit": 240
+      },
+      {
+        "unit": "tbsp",
+        "gramsPerUnit": 15
+      }
+    ]
+  },
+  {
+    "name": "Salsa",
+    "kcalPer100g": 36,
+    "proteinGPer100g": 1.5,
+    "carbsGPer100g": 7,
+    "fatGPer100g": 0.2,
+    "fiberGPer100g": 1.9,
+    "source": "usda_fdc",
+    "fdcId": 171698,
+    "unitWeights": [
+      {
+        "unit": "cup",
+        "gramsPerUnit": 260
+      },
+      {
+        "unit": "tbsp",
+        "gramsPerUnit": 16
+      }
+    ]
+  },
+  {
+    "name": "Sesame Oil",
+    "kcalPer100g": 884,
+    "proteinGPer100g": 0,
+    "carbsGPer100g": 0,
+    "fatGPer100g": 100,
+    "fiberGPer100g": 0,
+    "source": "usda_fdc",
+    "fdcId": 171415,
+    "unitWeights": [
+      {
+        "unit": "tbsp",
+        "gramsPerUnit": 13.6
+      },
+      {
+        "unit": "tsp",
+        "gramsPerUnit": 4.5
+      }
+    ]
+  },
+  {
+    "name": "Sesame Seeds",
+    "kcalPer100g": 573,
+    "proteinGPer100g": 17.7,
+    "carbsGPer100g": 23.4,
+    "fatGPer100g": 49.7,
+    "fiberGPer100g": 11.8,
+    "source": "usda_fdc",
+    "fdcId": 170189,
+    "unitWeights": [
+      {
+        "unit": "tbsp",
+        "gramsPerUnit": 9
+      },
+      {
+        "unit": "tsp",
+        "gramsPerUnit": 3
+      }
+    ]
+  },
+  {
+    "name": "Smoked Paprika",
+    "kcalPer100g": 282,
+    "proteinGPer100g": 14.1,
+    "carbsGPer100g": 54,
+    "fatGPer100g": 12.9,
+    "fiberGPer100g": 34.9,
+    "source": "usda_fdc",
+    "fdcId": 171329,
+    "unitWeights": [
+      {
+        "unit": "tsp",
+        "gramsPerUnit": 2.3
+      }
+    ]
+  },
+  {
+    "name": "Sour Cream",
+    "kcalPer100g": 198,
+    "proteinGPer100g": 2.4,
+    "carbsGPer100g": 4.6,
+    "fatGPer100g": 19.4,
+    "fiberGPer100g": 0,
+    "source": "usda_fdc",
+    "fdcId": 170889,
+    "unitWeights": [
+      {
+        "unit": "cup",
+        "gramsPerUnit": 230
+      },
+      {
+        "unit": "tbsp",
+        "gramsPerUnit": 12
+      }
+    ]
+  },
+  {
+    "name": "Soy Sauce",
+    "kcalPer100g": 53,
+    "proteinGPer100g": 8.1,
+    "carbsGPer100g": 4.9,
+    "fatGPer100g": 0.6,
+    "fiberGPer100g": 0.8,
+    "source": "usda_fdc",
+    "fdcId": 172445,
+    "unitWeights": [
+      {
+        "unit": "tbsp",
+        "gramsPerUnit": 16
+      },
+      {
+        "unit": "tsp",
+        "gramsPerUnit": 5.3
+      }
+    ]
+  },
+  {
+    "name": "Spinach",
+    "kcalPer100g": 23,
+    "proteinGPer100g": 2.9,
+    "carbsGPer100g": 3.6,
+    "fatGPer100g": 0.4,
+    "fiberGPer100g": 2.2,
+    "source": "usda_fdc",
+    "fdcId": 168462,
+    "unitWeights": [
+      {
+        "unit": "cup",
+        "gramsPerUnit": 30
+      }
+    ]
+  },
+  {
+    "name": "Stick Butter",
+    "kcalPer100g": 717,
+    "proteinGPer100g": 0.9,
+    "carbsGPer100g": 0.1,
+    "fatGPer100g": 81.1,
+    "fiberGPer100g": 0,
+    "source": "usda_fdc",
+    "fdcId": 173410,
+    "unitWeights": [
+      {
+        "unit": "cup",
+        "gramsPerUnit": 227
+      },
+      {
+        "unit": "tbsp",
+        "gramsPerUnit": 14.2
+      }
+    ]
+  },
+  {
+    "name": "Strawberries",
+    "kcalPer100g": 32,
+    "proteinGPer100g": 0.7,
+    "carbsGPer100g": 7.7,
+    "fatGPer100g": 0.3,
+    "fiberGPer100g": 2,
+    "source": "usda_fdc",
+    "fdcId": 167762,
+    "unitWeights": [
+      {
+        "unit": "cup",
+        "gramsPerUnit": 152
+      }
+    ]
+  },
+  {
+    "name": "Sweet Potato",
+    "kcalPer100g": 86,
+    "proteinGPer100g": 1.6,
+    "carbsGPer100g": 20.1,
+    "fatGPer100g": 0.1,
+    "fiberGPer100g": 3,
+    "source": "usda_fdc",
+    "fdcId": 168482,
+    "unitWeights": [
+      {
+        "unit": "each",
+        "gramsPerUnit": 130
+      }
+    ]
+  },
+  {
+    "name": "Taco Seasoning",
+    "kcalPer100g": 290,
+    "proteinGPer100g": 7,
+    "carbsGPer100g": 56,
+    "fatGPer100g": 5,
+    "fiberGPer100g": 12,
+    "source": "usda_fdc",
+    "fdcId": 2045882,
+    "unitWeights": [
+      {
+        "unit": "package",
+        "gramsPerUnit": 28
+      },
+      {
+        "unit": "tbsp",
+        "gramsPerUnit": 8
+      }
+    ]
+  },
+  {
+    "name": "Tahini",
+    "kcalPer100g": 595,
+    "proteinGPer100g": 17,
+    "carbsGPer100g": 21.2,
+    "fatGPer100g": 53.8,
+    "fiberGPer100g": 9.3,
+    "source": "usda_fdc",
+    "fdcId": 170193,
+    "unitWeights": [
+      {
+        "unit": "cup",
+        "gramsPerUnit": 240
+      },
+      {
+        "unit": "tbsp",
+        "gramsPerUnit": 15
+      }
+    ]
+  },
+  {
+    "name": "Tajín Seasoning",
+    "kcalPer100g": 0,
+    "proteinGPer100g": 0,
+    "carbsGPer100g": 0,
+    "fatGPer100g": 0,
+    "fiberGPer100g": 0,
+    "source": "usda_fdc",
+    "fdcId": 1943830,
+    "unitWeights": [
+      {
+        "unit": "tsp",
+        "gramsPerUnit": 3
+      }
+    ]
+  },
+  {
+    "name": "Tarragon (Fresh)",
+    "kcalPer100g": 295,
+    "proteinGPer100g": 22.8,
+    "carbsGPer100g": 50.2,
+    "fatGPer100g": 7.2,
+    "fiberGPer100g": 7.4,
+    "source": "usda_fdc",
+    "fdcId": 171333,
+    "unitWeights": [
+      {
+        "unit": "cup",
+        "gramsPerUnit": 30
+      },
+      {
+        "unit": "tbsp",
+        "gramsPerUnit": 2
+      }
+    ]
+  },
+  {
+    "name": "Thyme (Dried)",
+    "kcalPer100g": 276,
+    "proteinGPer100g": 9.1,
+    "carbsGPer100g": 63.9,
+    "fatGPer100g": 7.4,
+    "fiberGPer100g": 37,
+    "source": "usda_fdc",
+    "fdcId": 171334,
+    "unitWeights": [
+      {
+        "unit": "tsp",
+        "gramsPerUnit": 1
+      }
+    ]
+  },
+  {
+    "name": "Tomato (Cherry)",
+    "kcalPer100g": 18,
+    "proteinGPer100g": 0.9,
+    "carbsGPer100g": 3.9,
+    "fatGPer100g": 0.2,
+    "fiberGPer100g": 1.2,
+    "source": "usda_fdc",
+    "fdcId": 170457,
+    "unitWeights": [
+      {
+        "unit": "each",
+        "gramsPerUnit": 17
+      },
+      {
+        "unit": "cup",
+        "gramsPerUnit": 149
+      }
+    ]
+  },
+  {
+    "name": "Tomato (Roma)",
+    "kcalPer100g": 18,
+    "proteinGPer100g": 0.9,
+    "carbsGPer100g": 3.9,
+    "fatGPer100g": 0.2,
+    "fiberGPer100g": 1.2,
+    "source": "usda_fdc",
+    "fdcId": 170457,
+    "unitWeights": [
+      {
+        "unit": "each",
+        "gramsPerUnit": 62
+      }
+    ]
+  },
+  {
+    "name": "Tomato Sauce",
+    "kcalPer100g": 29,
+    "proteinGPer100g": 1.3,
+    "carbsGPer100g": 6.7,
+    "fatGPer100g": 0.2,
+    "fiberGPer100g": 1.5,
+    "source": "usda_fdc",
+    "fdcId": 170462,
+    "unitWeights": [
+      {
+        "unit": "cup",
+        "gramsPerUnit": 245
+      }
+    ]
+  },
+  {
+    "name": "Tortilla Chips",
+    "kcalPer100g": 489,
+    "proteinGPer100g": 7.1,
+    "carbsGPer100g": 65.6,
+    "fatGPer100g": 23.4,
+    "fiberGPer100g": 5.3,
+    "source": "usda_fdc",
+    "fdcId": 168853,
+    "unitWeights": [
+      {
+        "unit": "bag",
+        "gramsPerUnit": 280
+      },
+      {
+        "unit": "cup",
+        "gramsPerUnit": 28
+      }
+    ]
+  },
+  {
+    "name": "Tortillas Small (Flour)",
+    "kcalPer100g": 304,
+    "proteinGPer100g": 8.3,
+    "carbsGPer100g": 51.5,
+    "fatGPer100g": 7.4,
+    "fiberGPer100g": 3.2,
+    "source": "usda_fdc",
+    "fdcId": 168854,
+    "unitWeights": [
+      {
+        "unit": "each",
+        "gramsPerUnit": 32
+      }
+    ]
+  },
+  {
+    "name": "Turkey Breast (Raw)",
+    "kcalPer100g": 104,
+    "proteinGPer100g": 23.8,
+    "carbsGPer100g": 0,
+    "fatGPer100g": 1,
+    "fiberGPer100g": 0,
+    "source": "usda_fdc",
+    "fdcId": 171116,
+    "unitWeights": []
+  },
+  {
+    "name": "Vanilla Extract",
+    "kcalPer100g": 288,
+    "proteinGPer100g": 0.1,
+    "carbsGPer100g": 12.7,
+    "fatGPer100g": 0.1,
+    "fiberGPer100g": 0,
+    "source": "usda_fdc",
+    "fdcId": 171335,
+    "unitWeights": [
+      {
+        "unit": "tsp",
+        "gramsPerUnit": 4.2
+      }
+    ]
+  },
+  {
+    "name": "Vegetable Broth",
+    "kcalPer100g": 12,
+    "proteinGPer100g": 0.6,
+    "carbsGPer100g": 2.4,
+    "fatGPer100g": 0.1,
+    "fiberGPer100g": 0.4,
+    "source": "usda_fdc",
+    "fdcId": 171589,
+    "unitWeights": [
+      {
+        "unit": "cup",
+        "gramsPerUnit": 240
+      }
+    ]
+  },
+  {
+    "name": "Vegetable Oil",
+    "kcalPer100g": 884,
+    "proteinGPer100g": 0,
+    "carbsGPer100g": 0,
+    "fatGPer100g": 100,
+    "fiberGPer100g": 0,
+    "source": "usda_fdc",
+    "fdcId": 171413,
+    "unitWeights": [
+      {
+        "unit": "cup",
+        "gramsPerUnit": 218
+      },
+      {
+        "unit": "tbsp",
+        "gramsPerUnit": 14
+      }
+    ]
+  },
+  {
+    "name": "Whey Protein Powder",
+    "kcalPer100g": 375,
+    "proteinGPer100g": 75,
+    "carbsGPer100g": 10,
+    "fatGPer100g": 3.5,
+    "fiberGPer100g": 0,
+    "source": "usda_fdc",
+    "fdcId": 173167,
+    "unitWeights": [
+      {
+        "unit": "scoop",
+        "gramsPerUnit": 30
+      }
+    ]
+  },
+  {
+    "name": "White Onion",
+    "kcalPer100g": 40,
+    "proteinGPer100g": 1.1,
+    "carbsGPer100g": 9.3,
+    "fatGPer100g": 0.1,
+    "fiberGPer100g": 1.7,
+    "source": "usda_fdc",
+    "fdcId": 170000,
+    "unitWeights": [
+      {
+        "unit": "each",
+        "gramsPerUnit": 150
+      }
+    ]
+  },
+  {
+    "name": "Worcestershire Sauce",
+    "kcalPer100g": 78,
+    "proteinGPer100g": 0,
+    "carbsGPer100g": 19.5,
+    "fatGPer100g": 0,
+    "fiberGPer100g": 0,
+    "source": "usda_fdc",
+    "fdcId": 171695,
+    "unitWeights": [
+      {
+        "unit": "cup",
+        "gramsPerUnit": 260
+      },
+      {
+        "unit": "tbsp",
+        "gramsPerUnit": 17
+      }
+    ]
+  },
+  {
+    "name": "Xiaoxing Wine",
+    "kcalPer100g": 110,
+    "proteinGPer100g": 1,
+    "carbsGPer100g": 5,
+    "fatGPer100g": 0,
+    "fiberGPer100g": 0,
+    "source": "usda_fdc",
+    "fdcId": 174818,
+    "unitWeights": [
+      {
+        "unit": "tbsp",
+        "gramsPerUnit": 15
+      },
+      {
+        "unit": "tsp",
+        "gramsPerUnit": 5
+      }
+    ]
+  },
+  {
+    "name": "Yuca (Cassava)",
+    "kcalPer100g": 160,
+    "proteinGPer100g": 1.4,
+    "carbsGPer100g": 38.1,
+    "fatGPer100g": 0.3,
+    "fiberGPer100g": 1.8,
+    "source": "usda_fdc",
+    "fdcId": 170058,
+    "unitWeights": []
+  },
+  {
+    "name": "corn",
+    "kcalPer100g": 86,
+    "proteinGPer100g": 3.3,
+    "carbsGPer100g": 19,
+    "fatGPer100g": 1.4,
+    "fiberGPer100g": 2,
+    "source": "usda_fdc",
+    "fdcId": 169998,
+    "unitWeights": [
+      {
+        "unit": "ear",
+        "gramsPerUnit": 102
+      }
+    ]
+  },
+  {
+    "name": "ground epazote",
+    "kcalPer100g": 32,
+    "proteinGPer100g": 0.3,
+    "carbsGPer100g": 7.4,
+    "fatGPer100g": 0.5,
+    "fiberGPer100g": 3.8,
+    "source": "usda_fdc",
+    "fdcId": 169999,
+    "unitWeights": [
+      {
+        "unit": "tsp",
+        "gramsPerUnit": 2.5
+      }
+    ]
+  },
+  {
+    "name": "jalapeños",
+    "kcalPer100g": 29,
+    "proteinGPer100g": 0.9,
+    "carbsGPer100g": 6.5,
+    "fatGPer100g": 0.4,
+    "fiberGPer100g": 2.8,
+    "source": "usda_fdc",
+    "fdcId": 170427,
+    "unitWeights": [
+      {
+        "unit": "each",
+        "gramsPerUnit": 14
+      }
+    ]
+  }
+]

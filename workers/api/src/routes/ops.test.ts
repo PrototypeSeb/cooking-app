@@ -48,6 +48,7 @@ interface Tables {
   pantry_state: Row[]
   grocery_items: Row[]
   ingredient_text_rules: Row[]
+  ingredient_unit_weights: Row[]
 }
 
 function emptyTables(): Tables {
@@ -68,6 +69,7 @@ function emptyTables(): Tables {
     pantry_state: [],
     grocery_items: [],
     ingredient_text_rules: [],
+    ingredient_unit_weights: [],
   }
 }
 
@@ -102,7 +104,7 @@ function applyRead(tables: Tables, sql: string, params: unknown[]): { first?: Ro
     return { first: row ? { aliases: row.aliases } : null }
   }
 
-  if (sql.startsWith('SELECT id, name, aliases, contains_allergens FROM ingredients WHERE id IN')) {
+  if (sql.startsWith('SELECT id, name, aliases, contains_allergens')) {
     return { results: tables.ingredients.filter((r) => params.includes(r.id)) }
   }
 
@@ -318,6 +320,73 @@ function applyWrite(tables: Tables, sql: string, params: unknown[]): void {
   if (sql.startsWith('DELETE FROM pantry_state WHERE ingredient_id = ?')) {
     const [id] = params
     tables.pantry_state = tables.pantry_state.filter((r) => r.ingredient_id !== id)
+    return
+  }
+
+
+  // ── ingredient nutrition & unit weights (Phase E4) ──────────────────────
+  if (sql.startsWith('UPDATE ingredients') && sql.includes('kcal_per_100g = ?')) {
+    const [kcal, protein, carbs, fat, fiber, source, fdcId, nutritionUpdatedAt, updatedAt, id, clientTs] = params
+    const idx = tables.ingredients.findIndex((r) => r.id === id)
+    if (idx !== -1 && lwwOk(tables.ingredients[idx], clientTs as string)) {
+      tables.ingredients[idx] = {
+        ...tables.ingredients[idx],
+        kcal_per_100g: kcal,
+        protein_g_per_100g: protein,
+        carbs_g_per_100g: carbs,
+        fat_g_per_100g: fat,
+        fiber_g_per_100g: fiber,
+        nutrition_source: source,
+        nutrition_fdc_id: fdcId,
+        nutrition_updated_at: nutritionUpdatedAt,
+        updated_at: updatedAt,
+      }
+    }
+    return
+  }
+  if (sql.startsWith('UPDATE ingredients') && sql.includes('kcal_per_100g = NULL')) {
+    const [updatedAt, id, clientTs] = params
+    const idx = tables.ingredients.findIndex((r) => r.id === id)
+    if (idx !== -1 && lwwOk(tables.ingredients[idx], clientTs as string)) {
+      tables.ingredients[idx] = {
+        ...tables.ingredients[idx],
+        kcal_per_100g: null,
+        protein_g_per_100g: null,
+        carbs_g_per_100g: null,
+        fat_g_per_100g: null,
+        fiber_g_per_100g: null,
+        nutrition_source: null,
+        nutrition_fdc_id: null,
+        nutrition_updated_at: null,
+        updated_at: updatedAt,
+      }
+    }
+    return
+  }
+
+  if (sql.startsWith('INSERT OR IGNORE INTO ingredient_unit_weights')) {
+    const [targetId, sourceId] = params as [number, number]
+    const sourceWeights = tables.ingredient_unit_weights.filter((w) => w.ingredient_id === sourceId)
+    for (const sw of sourceWeights) {
+      if (!tables.ingredient_unit_weights.some((tw) => tw.ingredient_id === targetId && tw.unit === sw.unit)) {
+        tables.ingredient_unit_weights.push({ ...sw, ingredient_id: targetId })
+      }
+    }
+    return
+  }
+  if (sql.startsWith('INSERT INTO ingredient_unit_weights')) {
+    const [ingredientId, unit, gramsPerUnit, source, note, updatedAt] = params
+    const idx = tables.ingredient_unit_weights.findIndex((r) => r.ingredient_id === ingredientId && r.unit === unit)
+    const next = { ingredient_id: ingredientId, unit, grams_per_unit: gramsPerUnit, source, note, updated_at: updatedAt }
+    if (idx === -1) tables.ingredient_unit_weights.push(next)
+    else tables.ingredient_unit_weights[idx] = next
+    return
+  }
+  if (sql.startsWith('DELETE FROM ingredient_unit_weights WHERE ingredient_id = ? AND unit = ?')) {
+    const [ingredientId, unit] = params
+    tables.ingredient_unit_weights = tables.ingredient_unit_weights.filter(
+      (r) => !(r.ingredient_id === ingredientId && r.unit === unit)
+    )
     return
   }
 
@@ -1126,5 +1195,110 @@ describe('ingredient.split_text', () => {
     const body = (await res.json()) as { results: { applied: boolean; error?: string }[] }
     expect(body.results[0].applied).toBe(false)
     expect(body.results[0].error).toMatch(/two targets/i)
+  })
+})
+
+
+describe('ingredient nutrition ops (Phase E4)', () => {
+  it('ingredient.set_nutrition applies macros and respects last-write-wins', async () => {
+    const { db, tables } = fakeDb({
+      ingredients: [{ id: 10, name: 'Rolled Oats', updated_at: '2026-10-28T09:00:00.000Z' }],
+    })
+
+    // Newer write succeeds
+    await applyOps(db, [
+      op({
+        type: 'ingredient.set_nutrition',
+        payload: {
+          ingredientId: 10,
+          kcalPer100g: 389,
+          proteinGPer100g: 16.9,
+          carbsGPer100g: 66.3,
+          fatGPer100g: 6.9,
+          fiberGPer100g: 10.6,
+          source: 'manual',
+        },
+        clientTs: '2026-10-28T10:00:00.000Z',
+      }),
+    ])
+
+    const row = tables.ingredients.find((r) => r.id === 10)!
+    expect(row.kcal_per_100g).toBe(389)
+    expect(row.protein_g_per_100g).toBe(16.9)
+    expect(row.nutrition_source).toBe('manual')
+
+    // Stale write loses to LWW
+    await applyOps(db, [
+      op({
+        type: 'ingredient.set_nutrition',
+        payload: { ingredientId: 10, kcalPer100g: 100 },
+        clientTs: '2026-10-28T09:30:00.000Z',
+      }),
+    ])
+    expect(tables.ingredients.find((r) => r.id === 10)!.kcal_per_100g).toBe(389)
+  })
+
+  it('ingredient.clear_nutrition resets macros to null with LWW', async () => {
+    const { db, tables } = fakeDb({
+      ingredients: [
+        {
+          id: 10,
+          name: 'Rolled Oats',
+          kcal_per_100g: 389,
+          nutrition_source: 'manual',
+          updated_at: '2026-10-28T09:00:00.000Z',
+        },
+      ],
+    })
+
+    await applyOps(db, [
+      op({
+        type: 'ingredient.clear_nutrition',
+        payload: { ingredientId: 10 },
+        clientTs: '2026-10-28T10:00:00.000Z',
+      }),
+    ])
+
+    const row = tables.ingredients.find((r) => r.id === 10)!
+    expect(row.kcal_per_100g).toBeNull()
+    expect(row.nutrition_source).toBeNull()
+  })
+
+  it('ingredient.set_unit_weight upserts unit weights and clear_unit_weight removes them', async () => {
+    const { db, tables } = fakeDb({
+      ingredients: [{ id: 10, name: 'Rolled Oats', updated_at: '2026-10-28T09:00:00.000Z' }],
+      ingredient_unit_weights: [],
+    })
+
+    await applyOps(db, [
+      op({
+        type: 'ingredient.set_unit_weight',
+        payload: { ingredientId: 10, unit: 'cup', gramsPerUnit: 80, source: 'manual', note: '1 cup rolled oats' },
+      }),
+    ])
+
+    expect(tables.ingredient_unit_weights).toHaveLength(1)
+    expect(tables.ingredient_unit_weights[0].grams_per_unit).toBe(80)
+
+    // Upsert update
+    await applyOps(db, [
+      op({
+        opId: 'op-2',
+        type: 'ingredient.set_unit_weight',
+        payload: { ingredientId: 10, unit: 'cup', gramsPerUnit: 82, source: 'manual' },
+      }),
+    ])
+    expect(tables.ingredient_unit_weights).toHaveLength(1)
+    expect(tables.ingredient_unit_weights[0].grams_per_unit).toBe(82)
+
+    // Clear unit weight
+    await applyOps(db, [
+      op({
+        opId: 'op-3',
+        type: 'ingredient.clear_unit_weight',
+        payload: { ingredientId: 10, unit: 'cup' },
+      }),
+    ])
+    expect(tables.ingredient_unit_weights).toHaveLength(0)
   })
 })
