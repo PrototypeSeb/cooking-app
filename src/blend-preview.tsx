@@ -119,6 +119,8 @@ const ITEMS = [
   // Grocery.tsx's `hideName`). Worth having on screen in the harness.
   ['Ginger', 1, 'tsp', 'Food Lion', 'Produce', 'needed'],
   ['Ginger', 2, 'tbsp', 'Food Lion', 'Produce', 'needed'],
+  // Mixed-dimension line (Phase E6 / D-38 benchmark: shows first line + +1 in quantity pill)
+  ['Garlic', 3, 'cloves', 'Food Lion', 'Produce', 'needed'],
 ] as const
 
 // Ingredients that more than one planned meal needs at once. One source
@@ -144,10 +146,16 @@ const GROCERY = {
     skipReason: status === 'skipped' ? 'have_it' : null,
     substitutedIngredientName: null,
     pantryStatus: null,
-    sources: Array.from({ length: MULTI_SOURCE.has(name) ? 3 : 1 }, (_, k) => {
-      const r = RECIPES[(i + k) % RECIPES.length]
-      return { recipeId: r.id, recipeTitle: r.title, recipeSlug: r.slug, amount: amountTotal, unit, assignedDate: null }
-    }),
+    sources:
+      name === 'Garlic'
+        ? [
+            { recipeId: 2, recipeTitle: 'Sheet-Pan Gochujang Salmon with Broccolini', recipeSlug: 'gochujang-salmon', amount: 3, unit: 'cloves', assignedDate: null },
+            { recipeId: 4, recipeTitle: 'Weeknight Miso Butter Udon with Soft Egg', recipeSlug: 'miso-butter-udon', amount: 1, unit: 'tbsp', assignedDate: null },
+          ]
+        : Array.from({ length: MULTI_SOURCE.has(name) ? 3 : 1 }, (_, k) => {
+            const r = RECIPES[(i + k) % RECIPES.length]
+            return { recipeId: r.id, recipeTitle: r.title, recipeSlug: r.slug, amount: amountTotal, unit, assignedDate: null }
+          }),
   })),
   staples: [
     {

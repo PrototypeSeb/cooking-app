@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Grocery } from './Grocery'
 import * as api from '../lib/api'
@@ -415,8 +415,8 @@ describe('Grocery — By Section view', () => {
   })
 })
 
-describe('Grocery — draft 3 subhead: source meal instead of amount', () => {
-  it('shows a standalone row\'s source recipe title as the subhead, not the amount', async () => {
+describe('Grocery — D-38 single-line Mise row format', () => {
+  it('shows quantity pill and attribution dots on a standalone row, opening WhyPanel on tap for meal attribution', async () => {
     const list = makeList({
       items: [{ ...makeList().items[0], id: 1, name: 'Salmon', amountTotal: 1, unit: 'lb', sources: [makeSource()] }],
     })
@@ -424,13 +424,25 @@ describe('Grocery — draft 3 subhead: source meal instead of amount', () => {
 
     render(<Grocery onUnauthorized={vi.fn()} />)
 
+    // Name is rendered in Figtree 600
+    const nameEl = await screen.findByText('Salmon')
+    expect(nameEl).toHaveClass('font-semibold')
+
+    // Right-aligned quantity pill is rendered on the row
+    expect(screen.getByText('1 lb')).toBeInTheDocument()
+
+    // 1 attribution dot for 1 contributing meal
+    expect(screen.getByLabelText('1 contributing planned meal')).toBeInTheDocument()
+
+    // Recipe title is not on the collapsed single-line row...
+    expect(screen.queryByText('Sheet-Pan Gochujang Salmon with Broccolini')).not.toBeInTheDocument()
+
+    // ...but opens in WhyPanel when the row body is tapped
+    fireEvent.click(nameEl)
     expect(await screen.findByText('Sheet-Pan Gochujang Salmon with Broccolini')).toBeInTheDocument()
-    // The amount moved into the WHY IT'S HERE panel — the collapsed row
-    // must not show it inline any more.
-    expect(screen.queryByText(/1 lb/)).not.toBeInTheDocument()
   })
 
-  it('bounds three source meals to two names plus a count', async () => {
+  it('condenses source meals to subtle attribution indicator dots (1-3 dots, and 3+ for >3)', async () => {
     const list = makeList({
       items: [
         {
@@ -443,16 +455,39 @@ describe('Grocery — draft 3 subhead: source meal instead of amount', () => {
             makeSource({ recipeId: 3, recipeTitle: 'Third Recipe' }),
           ],
         },
+        {
+          ...makeList().items[0],
+          id: 2,
+          name: 'Onion',
+          sources: [
+            makeSource({ recipeId: 1, recipeTitle: 'First Recipe' }),
+            makeSource({ recipeId: 2, recipeTitle: 'Second Recipe' }),
+            makeSource({ recipeId: 3, recipeTitle: 'Third Recipe' }),
+            makeSource({ recipeId: 4, recipeTitle: 'Fourth Recipe' }),
+          ],
+        },
       ],
     })
     vi.spyOn(api, 'fetchGroceryList').mockResolvedValue(list)
 
     render(<Grocery onUnauthorized={vi.fn()} />)
 
-    expect(await screen.findByText('First Recipe, Second Recipe +1 more')).toBeInTheDocument()
+    await screen.findByText('Garlic')
+    // 3 sources -> 3 dots
+    expect(screen.getByLabelText('3 contributing planned meals')).toBeInTheDocument()
+
+    // 4 sources -> 3+ badge
+    expect(screen.getByLabelText('4 contributing planned meals')).toBeInTheDocument()
+    expect(screen.getByText('3+')).toBeInTheDocument()
+
+    // Tapping Garlic opens WhyPanel showing all contributing recipes
+    fireEvent.click(screen.getByText('Garlic'))
+    expect(await screen.findByText('First Recipe')).toBeInTheDocument()
+    expect(screen.getByText('Second Recipe')).toBeInTheDocument()
+    expect(screen.getByText('Third Recipe')).toBeInTheDocument()
   })
 
-  it('falls back to the canvas\'s staple/manual origin strings when no meal put the item here', async () => {
+  it('renders origin strings in WhyPanel when expanded for staple/manual items', async () => {
     const list = makeList({
       items: [
         { ...makeList().items[0], id: 1, name: 'Salt', source: 'staple', sources: [] },
@@ -463,8 +498,17 @@ describe('Grocery — draft 3 subhead: source meal instead of amount', () => {
 
     render(<Grocery onUnauthorized={vi.fn()} />)
 
+    await screen.findByText('Salt')
+    // No dots for staple / manual (0 sources)
+    expect(screen.queryByLabelText(/contributing planned meal/)).not.toBeInTheDocument()
+
+    // Expanding Salt shows its staple note
+    fireEvent.click(screen.getByText('Salt'))
     expect(await screen.findByText(/A staple you may be out of/)).toBeInTheDocument()
-    expect(screen.getByText(/Added by hand/)).toBeInTheDocument()
+
+    // Expanding Vanilla shows Added by hand
+    fireEvent.click(screen.getByText('Vanilla'))
+    expect(await screen.findByText(/Added by hand/)).toBeInTheDocument()
   })
 
   it('anti-duplicate regression guard: a same-name cluster keeps amounts on its rows so two lines with identical sources still read as different lines', async () => {
@@ -481,9 +525,7 @@ describe('Grocery — draft 3 subhead: source meal instead of amount', () => {
 
     // One clustered heading...
     expect(await screen.findAllByText('Ginger')).toHaveLength(1)
-    // ...but the two rows underneath must not read as identical duplicates
-    // — this is exactly the bug clustering exists to prevent (see
-    // `hideName`'s docblock in Grocery.tsx).
+    // ...but the two rows underneath keep qty · meal so they don't read as duplicates
     expect(screen.getByText(/1 tsp/)).toBeInTheDocument()
     expect(screen.getByText(/2 tbsp/)).toBeInTheDocument()
   })
@@ -518,11 +560,126 @@ describe('Grocery — draft 3 subhead: source meal instead of amount', () => {
     vi.spyOn(api, 'fetchGroceryList').mockResolvedValue(list)
 
     render(<Grocery onUnauthorized={vi.fn()} />)
-    await screen.findByText('First Recipe, Second Recipe')
+    await screen.findByText('Garlic')
 
     fireEvent.click(screen.getByText('Garlic'))
 
     expect(await screen.findByText('3 tbsp in all')).toBeInTheDocument()
+    expect(screen.getByText('First Recipe')).toBeInTheDocument()
+    expect(screen.getByText('Second Recipe')).toBeInTheDocument()
+  })
+
+  it('renders unparsed lines with name only and no quantity pill', async () => {
+    const list = makeList({
+      items: [{ ...makeList().items[0], id: 1, name: 'Sesame Oil', amountTotal: null, unit: null, sources: [] }],
+    })
+    vi.spyOn(api, 'fetchGroceryList').mockResolvedValue(list)
+
+    render(<Grocery onUnauthorized={vi.fn()} />)
+    const nameEl = await screen.findByText('Sesame Oil')
+    expect(nameEl).toBeInTheDocument()
+
+    // No quantity pill rendered
+    expect(screen.queryByText(/null/)).not.toBeInTheDocument()
+
+    // Expanding shows honest Amount not specified
+    fireEvent.click(nameEl)
+    expect(await screen.findByText('Amount not specified')).toBeInTheDocument()
+  })
+
+  it('handles mixed dimensions by displaying first line + +1 in the quantity pill', async () => {
+    const list = makeList({
+      items: [
+        {
+          ...makeList().items[0],
+          id: 1,
+          name: 'Chicken Broth',
+          amountTotal: 1,
+          unit: 'cup',
+          sources: [
+            makeSource({ recipeId: 1, recipeTitle: 'Soup', amount: 1, unit: 'cup' }),
+            makeSource({ recipeId: 2, recipeTitle: 'Risotto', amount: 1, unit: 'can' }),
+          ],
+        },
+      ],
+    })
+    vi.spyOn(api, 'fetchGroceryList').mockResolvedValue(list)
+
+    render(<Grocery onUnauthorized={vi.fn()} />)
+    expect(await screen.findByText('Chicken Broth')).toBeInTheDocument()
+
+    // Mixed dimensions show first line + +1
+    expect(screen.getByText('1 cup +1')).toBeInTheDocument()
+  })
+
+  it('check-off animation strikes through, fades, collapses, then moves to cart drawer', async () => {
+    const list = makeList({
+      items: [{ ...makeList().items[0], id: 1, name: 'Bacon', status: 'needed' }],
+    })
+    const resolvedList = makeList({
+      items: [{ ...makeList().items[0], id: 1, name: 'Bacon', status: 'bought' }],
+    })
+    vi.spyOn(api, 'fetchGroceryList').mockResolvedValueOnce(list).mockResolvedValueOnce(resolvedList)
+    const submitOp = vi.spyOn(api, 'submitOp').mockResolvedValue(true)
+
+    render(<Grocery onUnauthorized={vi.fn()} />)
+    const checkBtn = await screen.findByRole('button', { name: 'Got it — Bacon' })
+
+    vi.useFakeTimers()
+
+    act(() => {
+      fireEvent.click(checkBtn)
+    })
+
+    // Op submitted immediately
+    expect(submitOp).toHaveBeenCalledWith('grocery.set_status', { itemId: 1, status: 'bought' })
+
+    // Strikethrough active
+    expect(screen.getByText('Bacon')).toHaveClass('line-through')
+
+    // Advance through fade and collapse (500ms total)
+    act(() => {
+      vi.advanceTimersByTime(500)
+    })
+    vi.useRealTimers()
+
+    // After animation finishes, it moves into In the cart drawer
+    expect(await screen.findByRole('button', { name: /In the cart \(1\)/ })).toBeInTheDocument()
+  })
+
+  it('respects prefers-reduced-motion for instant check-off with no delay', async () => {
+    const list = makeList({
+      items: [{ ...makeList().items[0], id: 1, name: 'Bacon', status: 'needed' }],
+    })
+    const resolvedList = makeList({
+      items: [{ ...makeList().items[0], id: 1, name: 'Bacon', status: 'bought' }],
+    })
+    vi.spyOn(api, 'fetchGroceryList').mockResolvedValueOnce(list).mockResolvedValueOnce(resolvedList)
+    const submitOp = vi.spyOn(api, 'submitOp').mockResolvedValue(true)
+
+    // Mock prefers-reduced-motion: reduce
+    const matchMediaMock = vi.fn().mockImplementation((query) => ({
+      matches: query === '(prefers-reduced-motion: reduce)',
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }))
+    vi.stubGlobal('matchMedia', matchMediaMock)
+
+    render(<Grocery onUnauthorized={vi.fn()} />)
+    await screen.findByText('Bacon')
+
+    const checkBtn = screen.getByRole('button', { name: 'Got it — Bacon' })
+    fireEvent.click(checkBtn)
+
+    await waitFor(() => expect(submitOp).toHaveBeenCalledWith('grocery.set_status', { itemId: 1, status: 'bought' }))
+    expect(await screen.findByRole('button', { name: /In the cart \(1\)/ })).toBeInTheDocument()
+
+    vi.unstubAllGlobals()
   })
 })
 

@@ -6,7 +6,19 @@ building a feature. Do not re-derive decisions already logged there (§13).
 The Cooking App Expansion has been fully promoted into `docs/PRD.md` as the
 single source of truth.
 
-## Current state (2026-10-28, Session 16 — Phase E5 Nutrition surfaces, deployed `96ac580a`)
+## Current state (2026-10-28, Session 17 — Phase E6 Grocery Streamlining, deployed `dd695f86`)
+
+Read the newest `docs/PROGRESS.md` entry ("Phase E6 — Grocery Streamlining (Mise Benchmark)").
+Phase E6 of `docs/PRD.md §10.1` shipped:
+- **Single-line row format (D-38, PRD §6.5.3):** Checkbox (44 px target) + Figtree 600 Ingredient name (`neutral-900`), min height 52 px; right-aligned tabular quantity pill on `accent-50` fill (`accent-800` text) + trailing attribution indicator dots (1-3 dots, `3+` for >3 contributing planned meals). Row body tap opens `WhyPanel`.
+- **Pill content:** Aggregate quantity; mixed dimensions show first line + `+1` (never cross dimensions, D-39); unparsed lines render name only without a pill (never dropped).
+- **Cluster exception preserved:** Inside same-name clusters, rows keep `qty · meal` with `hideName` so clustering never reads as accidental duplication.
+- **Aisle / Category density:** Compact category headers with remaining-unchecked count badge and collapse toggle. By Store / By Section toggle and specialty store badges (GMart, Compare Foods) preserved.
+- **Check-off animation:** Checked row strikes through (120 ms), fades (180 ms), and collapses (200 ms) into the "In the cart (N)" drawer. Respects `prefers-reduced-motion`. Repeated fast taps queue cleanly without blocking input.
+- **In-store wake-lock toggle:** Sun icon button in Grocery header (`useWakeLock(keepScreenOn)`) with `aria-pressed` and `localStorage` persistence.
+- **Preserved invariants (§3.5.4):** Pantry-covered section and "Actually, I'm out" (D-35), silent drop for `never_purchase`, header counter excluding staples, no op regenerating list, offline P0 invariants.
+
+## Earlier state (2026-10-28, Session 16 — Phase E5 Nutrition surfaces, deployed `96ac580a`)
 
 Read the newest `docs/PROGRESS.md` entry ("Phase E5 — Nutrition surfaces").
 Phase E5 of `docs/PRD.md §10.1` shipped:

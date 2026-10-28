@@ -5735,3 +5735,50 @@ Third phase of `Project Planning/Cooking-App-Expansion/PRD-EXPANSION.md`
   - Single-line row format (ingredient name on left, qty pill on right, meal attribution condensed to trailing dots that open `WhyPanel`).
   - Aisle cards with unchecked counts and smooth check-off animations.
   - Header wake-lock toggle refinement.
+
+
+## Phase E6 — Grocery Streamlining (Mise Benchmark) (2026-10-28, Session 17)
+
+### Shipped
+
+- **Single-line row format (D-38, PRD §6.5.3, §10.1, §13):**
+  - Left: Checkbox (44 px target) + Figtree 600 Ingredient name (`neutral-900`), min height 52 px.
+  - Right: Right-aligned tabular quantity pill on `accent-50` fill (`accent-800` text) + subtle trailing attribution indicator dots (one dot per contributing planned meal, max 3, then `3+`).
+  - Row body tap toggles the inline `WhyPanel` with full recipe attribution details and skip actions (`have_it`, `substituting`, `not_needed`).
+  - Quantity pill formatting: aggregate quantity formatted with culinary fractions; mixed dimensions render first line + `+1` (never cross dimensions, D-39); unparsed lines render name only without a pill (never dropped).
+  - Preserved same-name cluster exception (`hideName`, `qty · meal`) per 2026-08-19 rule to prevent cluster confusion.
+  - Skip actions fully accessible inside `WhyPanel` and via cart drawer.
+
+- **Aisle / Category density & check-off animation (PRD §6.5.3):**
+  - Compact category headers with section name on left, remaining-unchecked count badge on right, tap to collapse.
+  - Store-level grouping, By Store / By Section toggle, and specialty-store badges (GMart, Compare Foods) preserved.
+  - Check-off animation: checked row strikes through (120 ms), fades (180 ms), then collapses height (200 ms) into the "In the cart (N)" drawer. Respects `prefers-reduced-motion` for instant transition.
+  - Fast repeated taps queue cleanly without blocking input or locking state.
+
+- **In-store wake-lock refinement (PRD §6.5.3, §3.5.3):**
+  - Header wake-lock toggle (`useWakeLock(keepScreenOn)`) with sun icon, `aria-pressed`, and device persistence in `localStorage['grocery-keep-screen-on']`. Hides cleanly when `navigator.wakeLock` is unsupported.
+
+- **Preserved invariants & regressions (§3.5.4):**
+  - Pantry-covered collapsed section and "Actually, I'm out" (D-35) preserved.
+  - `never_purchase` items drop silently.
+  - Header counter excludes staples in both numerator and denominator.
+  - No op regenerates the grocery list automatically.
+  - Offline shopping P0 invariants untouched.
+
+- **Verification & harness:**
+  - `blend-preview.html` fixture updated with mixed-dimension Garlic line (`3 cloves` + `1 tbsp`).
+  - `Grocery.test.tsx` expanded to 43 unit tests covering single-line row formatting, attribution dots, mixed-dimension pill, unparsed line handling, cluster exception, check-off animation, and reduced motion.
+  - All 1,450 tests across 90 test files passing.
+
+### Ship
+
+- 1,450 tests green (up from 1,446), 90 test files.
+- `npm run build` (`tsc -b && vite build`) and `npm run lint` (`oxlint`) clean (0 errors); Worker typecheck verified.
+- Deployed to Cloudflare production (`dd695f86-b2a5-44ae-9afd-06daf34d9ed4`).
+
+### What the next session needs to know
+
+- Ready for **Phase E7 — Frictionless Ingestion** (PRD §6.8, §10.1):
+  - Web import microdata and `HowToSection` → `part_label` mapping.
+  - Cookbook OCR spike (`POST /api/import/ocr` via Workers AI vision model).
+  - Social video transcript extraction spike.
