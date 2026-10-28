@@ -30,6 +30,7 @@ const UNIT_SYNONYMS: Record<string, string> = {
   g: 'g', gram: 'g', grams: 'g',
   kg: 'kg', kilogram: 'kg', kilograms: 'kg',
   oz: 'oz', ounce: 'oz', ounces: 'oz',
+  fl_oz: 'fl_oz',
   lb: 'lb', lbs: 'lb', pound: 'lb', pounds: 'lb',
   ml: 'ml', milliliter: 'ml', milliliters: 'ml',
   l: 'l', liter: 'l', liters: 'l',
@@ -102,6 +103,10 @@ const UNIT_SYNONYMS: Record<string, string> = {
 // unambiguously one pinch.
 const UNIT_FIRST = /^(pinch|dash|splash)(?:es)?\s+of\s+/i
 
+// Two-word fluid-ounce phrasing ("8 fl oz", "8 fl. oz.", "8 fluid ounces")
+// matched before single-word units so "fl" is not left on the descriptor (§3.2.4).
+const FLUID_OUNCE_PREFIX = /^(?:fl\.?\s*oz\.?|fluid\s+ounces?|fl_oz)(?=\s|,|$)/i
+
 function tryRange(text: string): { amount: null; length: number } | null {
   const m = text.match(/^(\d+(?:\.\d+)?)\s*(?:-|to)\s*(\d+(?:\.\d+)?)/i)
   return m ? { amount: null, length: m[0].length } : null
@@ -160,6 +165,16 @@ export function parseIngredientLine(rawLine: string): ParsedIngredientLine {
   let rest = text.slice(length).trim()
 
   let unit: string | null = null
+
+  const flOzMatch = rest.match(FLUID_OUNCE_PREFIX)
+  if (flOzMatch) {
+    const afterFlOz = rest.slice(flOzMatch[0].length).trim().replace(/^of\s+/i, '')
+    if (afterFlOz.length > 0 && !afterFlOz.startsWith(',')) {
+      unit = 'fl_oz'
+      rest = afterFlOz
+    }
+  }
+
   // Real bug, found live on a real import: "2 tsp. ground coriander" and
   // "2 lb. skinless, boneless chicken breasts" both produced a stray
   // leading "." on the descriptor (". ground coriander", ". skinless" —
@@ -172,7 +187,7 @@ export function parseIngredientLine(rawLine: string): ParsedIngredientLine {
   // Matching the period explicitly and OUTSIDE the boundary-sensitive
   // group, rather than leaning on `\b` to consume it, fixes this for every
   // abbreviated unit ("tbsp.", "oz.", "c.", …), not just the two observed.
-  const unitMatch = rest.match(/^([a-zA-Z]+)\.?/)
+  const unitMatch = unit === null ? rest.match(/^([a-zA-Z]+)\.?/) : null
   if (unitMatch) {
     const word = unitMatch[1].toLowerCase()
     const canonical = UNIT_SYNONYMS[word]

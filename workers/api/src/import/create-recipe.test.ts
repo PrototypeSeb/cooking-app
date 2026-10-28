@@ -134,7 +134,7 @@ describe('buildRecipeCreateStatements — the slug-subquery design', () => {
     expect(line.params).toEqual(['garlic-noodles', 'a pinch of MSG, to taste', null, null, null, null, 0, 0])
   })
 
-  it('binds all four timeline fields for every step, defaulting the ones the payload omits', () => {
+  it('binds all four timeline fields plus part_label for every step, defaulting the ones the payload omits', () => {
     const { db, statements } = fakeDb()
     buildRecipeCreateStatements(db, basePayload({ steps: [{ text: 'Simmer for 20 minutes' }] }))
     const step = statements.find((s) => s.sql.startsWith('INSERT INTO recipe_steps'))!
@@ -142,35 +142,42 @@ describe('buildRecipeCreateStatements — the slug-subquery design', () => {
     expect(step.sql).toContain('is_passive')
     expect(step.sql).toContain('depends_on_steps')
     expect(step.sql).toContain('station')
-    // params: [slug, step_number, text, duration_minutes, is_passive, depends_on_steps, station]
-    expect(step.params).toEqual(['garlic-noodles', 1, 'Simmer for 20 minutes', null, 0, JSON.stringify([]), null])
+    expect(step.sql).toContain('part_label')
+    // params: [slug, step_number, text, duration_minutes, is_passive, depends_on_steps, station, part_label]
+    expect(step.params).toEqual(['garlic-noodles', 1, 'Simmer for 20 minutes', null, 0, JSON.stringify([]), null, null])
   })
 
-  it('binds explicit timeline fields when the payload provides them', () => {
+  it('binds explicit timeline fields and partLabel when the payload provides them', () => {
     const { db, statements } = fakeDb()
     buildRecipeCreateStatements(
       db,
       basePayload({
         steps: [
-          { text: 'Prep', station: 'prep' },
-          { text: 'Sear', durationMinutes: 8, isPassive: false, station: 'stove', dependsOnSteps: [1] },
+          { text: 'Prep', station: 'prep', partLabel: 'Sauce' },
+          { text: 'Sear', durationMinutes: 8, isPassive: false, station: 'stove', dependsOnSteps: [1], partLabel: 'Sauce' },
         ],
       }),
     )
     const steps = statements.filter((s) => s.sql.startsWith('INSERT INTO recipe_steps'))
-    expect(steps[1].params).toEqual(['garlic-noodles', 2, 'Sear', 8, 0, JSON.stringify([1]), 'stove'])
+    expect(steps[1].params).toEqual(['garlic-noodles', 2, 'Sear', 8, 0, JSON.stringify([1]), 'stove', 'Sauce'])
   })
 
-  it('depends_on_steps defaults to [] for the first step and [stepNumber - 1] for later ones', () => {
+  it('depends_on_steps defaults to [] for the first step of each part and [stepNumber - 1] within a part', () => {
     const { db, statements } = fakeDb()
     buildRecipeCreateStatements(
       db,
-      basePayload({ steps: [{ text: 'One' }, { text: 'Two' }, { text: 'Three' }] }),
+      basePayload({
+        steps: [
+          { text: 'One', partLabel: 'Sauce' },
+          { text: 'Two', partLabel: 'Sauce' },
+          { text: 'Three', partLabel: 'Pasta' },
+        ],
+      }),
     )
     const steps = statements.filter((s) => s.sql.startsWith('INSERT INTO recipe_steps'))
     expect(steps[0].params[5]).toBe(JSON.stringify([]))
     expect(steps[1].params[5]).toBe(JSON.stringify([1]))
-    expect(steps[2].params[5]).toBe(JSON.stringify([2]))
+    expect(steps[2].params[5]).toBe(JSON.stringify([]))
   })
 
   it('recipe_verified is hardcoded 0 in SQL even if the payload smuggles recipeVerified: 1', () => {
@@ -248,7 +255,7 @@ describe('buildRecipeCloneStatements', () => {
     ...over,
   })
 
-  it('copies all four timeline fields on recipe_steps', () => {
+  it('copies all four timeline fields plus part_label on recipe_steps', () => {
     const { db, statements } = fakeDb()
     buildRecipeCloneStatements(db, clonePayload())
     const stepCopy = statements.find((s) => s.sql.includes('INSERT INTO recipe_steps'))!
@@ -256,6 +263,7 @@ describe('buildRecipeCloneStatements', () => {
     expect(stepCopy.sql).toContain('is_passive')
     expect(stepCopy.sql).toContain('depends_on_steps')
     expect(stepCopy.sql).toContain('station')
+    expect(stepCopy.sql).toContain('part_label')
     expect(stepCopy.sql).toContain('FROM recipe_steps WHERE recipe_id = ?')
     expect(stepCopy.params).toEqual(['garlic-noodles-remix', 17])
   })
@@ -441,15 +449,19 @@ describe('buildRecipeReplaceStepsStatements', () => {
     for (const i of insertIndexes) expect(i).toBeGreaterThan(deleteIndex)
   })
 
-  it('re-derives timeline fields from the edited text via parseSteps, rather than leaving them stale', () => {
+  it('re-derives timeline fields and part_label from the edited text via parseSteps, rather than leaving them stale', () => {
     const { db, statements } = fakeDb()
-    buildRecipeReplaceStepsStatements(db, { recipeId: 7, stepTexts: ['Simmer for 20 minutes on the stove'] })
-    const insert = statements.find((s) => s.sql.startsWith('INSERT INTO recipe_steps'))!
-    // params: recipeId, step_number, text, duration_minutes, is_passive, depends_on_steps, station
+    buildRecipeReplaceStepsStatements(db, { recipeId: 7, stepTexts: ['Sauce:', 'Simmer for 20 minutes on the stove'] })
+    const inserts = statements.filter((s) => s.sql.startsWith('INSERT INTO recipe_steps'))
+    // Header line is not inserted as a step; only the real step is inserted with part_label = 'Sauce'
+    expect(inserts).toHaveLength(1)
+    const insert = inserts[0]
+    // params: recipeId, step_number, text, duration_minutes, is_passive, depends_on_steps, station, part_label
     expect(insert.params[0]).toBe(7)
     expect(insert.params[1]).toBe(1)
     expect(insert.params[3]).toBe(20) // duration parsed from "20 minutes"
     expect(insert.params[6]).toBe('stove') // station parsed from "on the stove"
+    expect(insert.params[7]).toBe('Sauce') // part_label parsed from "Sauce:"
   })
 
   it('rejects a missing recipeId', () => {

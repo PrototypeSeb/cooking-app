@@ -17,6 +17,16 @@ function parseJsonArray(text: string | null): string[] {
   }
 }
 
+function parseJsonNumberArray(text: string | null | undefined): number[] {
+  if (!text) return []
+  try {
+    const parsed = JSON.parse(text)
+    return Array.isArray(parsed) ? parsed.filter((n): n is number => typeof n === 'number' && Number.isFinite(n)) : []
+  } catch {
+    return []
+  }
+}
+
 // ── recipe list row ──────────────────────────────────────────────────
 
 export interface RecipeSummaryRow {
@@ -137,6 +147,8 @@ export interface RecipeStepRow {
   duration_minutes: number | null
   is_passive: number
   station: string | null
+  part_label?: string | null
+  depends_on_steps?: string | null
 }
 
 export interface RecipeStepView {
@@ -145,6 +157,8 @@ export interface RecipeStepView {
   durationMinutes: number | null
   isPassive: boolean
   station: string | null
+  partLabel: string | null
+  dependsOnSteps: number[]
 }
 
 export function mapRecipeStep(row: RecipeStepRow): RecipeStepView {
@@ -154,6 +168,8 @@ export function mapRecipeStep(row: RecipeStepRow): RecipeStepView {
     durationMinutes: row.duration_minutes,
     isPassive: row.is_passive === 1,
     station: row.station,
+    partLabel: row.part_label ?? null,
+    dependsOnSteps: parseJsonNumberArray(row.depends_on_steps),
   }
 }
 
@@ -167,21 +183,32 @@ export interface RecipeComponentRow {
   in_stock: number
 }
 
+export interface RecipeComponentStepRow extends RecipeStepRow {
+  component_slug: string
+}
+
 export interface RecipeComponentView {
   slug: string
   title: string
   isRequired: boolean
   heroImageKey: string | null
   inStock: boolean
+  /**
+   * Expansion §2.3.5 / §2.4.1: embedding component steps in the parent detail
+   * payload makes multi-part Cook Mode work offline without needing separate
+   * cache entries for unplanned components.
+   */
+  steps: RecipeStepView[]
 }
 
-export function mapRecipeComponent(row: RecipeComponentRow): RecipeComponentView {
+export function mapRecipeComponent(row: RecipeComponentRow, steps: RecipeStepView[] = []): RecipeComponentView {
   return {
     slug: row.slug,
     title: row.title,
     isRequired: row.is_required === 1,
     heroImageKey: row.hero_image_key,
     inStock: row.in_stock === 1,
+    steps,
   }
 }
 
@@ -207,7 +234,15 @@ export function mapRecipeDetail(
   ingredientRows: RecipeIngredientRow[],
   stepRows: RecipeStepRow[],
   componentRows: RecipeComponentRow[],
+  componentStepRows: RecipeComponentStepRow[] = [],
 ): RecipeDetail {
+  const stepsByComponentSlug = new Map<string, RecipeStepView[]>()
+  for (const csRow of componentStepRows) {
+    const list = stepsByComponentSlug.get(csRow.component_slug) ?? []
+    list.push(mapRecipeStep(csRow))
+    stepsByComponentSlug.set(csRow.component_slug, list)
+  }
+
   return {
     ...mapRecipeSummary(row),
     notes: row.notes,
@@ -215,6 +250,6 @@ export function mapRecipeDetail(
     sourceUrl: row.source_url,
     ingredients: ingredientRows.map(mapRecipeIngredient),
     steps: stepRows.map(mapRecipeStep),
-    components: componentRows.map(mapRecipeComponent),
+    components: componentRows.map((c) => mapRecipeComponent(c, stepsByComponentSlug.get(c.slug) ?? [])),
   }
 }

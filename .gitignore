@@ -35,3 +35,6 @@ data/images-sourced/
 Thumbs.db
 .vscode/
 .idea/
+
+# Archived source scans — large, non-code assets
+archive/cookbook-scans/

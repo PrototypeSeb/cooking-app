@@ -193,6 +193,27 @@ describe('parseIngredientLine', () => {
       prepNote: null,
     })
   })
+
+  it('recognizes fl oz, fl. oz., and fluid ounces as fl_oz (§3.2.4)', () => {
+    expect(parseIngredientLine('48 fl oz tomato juice')).toEqual({
+      amount: 48,
+      unit: 'fl_oz',
+      descriptor: 'tomato juice',
+      prepNote: null,
+    })
+    expect(parseIngredientLine('8 fl. oz. coconut milk')).toEqual({
+      amount: 8,
+      unit: 'fl_oz',
+      descriptor: 'coconut milk',
+      prepNote: null,
+    })
+    expect(parseIngredientLine('12 fluid ounces chicken broth')).toEqual({
+      amount: 12,
+      unit: 'fl_oz',
+      descriptor: 'chicken broth',
+      prepNote: null,
+    })
+  })
 })
 
 /**

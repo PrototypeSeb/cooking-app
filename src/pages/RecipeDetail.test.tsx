@@ -128,4 +128,23 @@ describe('RecipeDetail — Grocery items bucket', () => {
 
     expect(await screen.findByText('Heat 2 tbsp vegetable oil in a wok.')).toBeInTheDocument()
   })
+
+  it('opens the MeasurementsDrawer from the Amounts button without replacing GroceryItemsBucket (D-37)', async () => {
+    vi.spyOn(api, 'fetchRecipeDetail').mockResolvedValue(detail())
+    render(<RecipeDetail slug="kimchi-and-spam-fried-rice" onUnauthorized={noop} />)
+
+    const amountsBtn = await screen.findByRole('button', { name: 'Amounts' })
+    fireEvent.click(amountsBtn)
+
+    expect(screen.getByRole('dialog', { name: 'Amounts' })).toBeInTheDocument()
+    expect(screen.getByText('2 tbsp')).toBeInTheDocument()
+    expect(screen.getByText('½')).toBeInTheDocument()
+
+    // Scale to 2x -> 2 tbsp × 2 = ¼ cup, ½ × 2 = 1
+    fireEvent.click(screen.getByRole('button', { name: '2×' }))
+    expect(screen.getByText('¼ cup')).toBeInTheDocument()
+    expect(screen.getByText('8 servings')).toBeInTheDocument()
+    // Static "Serves 4" on RecipeDetail header remains unchanged
+    expect(screen.getByText('Serves 4')).toBeInTheDocument()
+  })
 })

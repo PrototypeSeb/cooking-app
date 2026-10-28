@@ -4,7 +4,44 @@ Mobile-first PWA replacing a Notion meal-planning system for a two-person
 household. Full spec: `docs/PRD.md` — read the relevant section before
 building a feature. Do not re-derive decisions already logged there (§13).
 
-## Current state (2026-09-15, Session 11)
+## Current state (2026-10-28, Session 14 — Phase E3 Units and scaler, deployed `7a26d487`)
+
+Read the newest `docs/PROGRESS.md` entry ("Phase E3 — Units and scaler").
+Phase E3 of `Project Planning/Cooking-App-Expansion/PRD-EXPANSION.md` shipped:
+- **`shared/convert.ts` & `shared/scale.ts`:** Precision mass conversion (`GRAMS_PER_OZ = 28.349523125`, `GRAMS_PER_LB = 453.59237`, `toGrams`, `fromGrams`, `formatMass`) and dynamic servings scaling + culinary fraction formatting (`formatScaledIngredient`, `formatCulinaryFraction`, `formatScaleFactor`) covering US/metric volume promotion (`5 tbsp + 1 tsp`, `1 cup + 2 tbsp`), mass conversion, count nearest-½ rounding with `>10%` `"about "` prefix, unscaled `pinch`/`dash`/`splash`/`"to taste"`, and `"amount not specified"` for `null`.
+- **`src/components/MeasurementsDrawer.tsx`, `CookMode.tsx`, & `RecipeDetail.tsx`:** Shared bottom drawer with `½× / 1× / 2× / 3×` chips, synchronized `– N servings +` stepper, `oz | g` weight toggle (`localStorage["mass-display"]`, hidden when no mass rows exist), per-row tap-to-convert for mass items, and undismissable prose-mismatch note (`"ⓘ Steps still show amounts for N servings. Use these for M."`) when `scale !== 1`. Wired into `CookMode` (`"Amounts"` / `"Amounts · 2×"` drawer handle + `CookSession` persistence) and `RecipeDetail` (`"Amounts"` button alongside `GroceryItemsBucket`, keeping the on-page ingredient list amount-free per D-37).
+- **`workers/api/src/shared/units.ts` & `scripts/fix-fluid-ounces.ts`:** `parseIngredientLine` now parses `fl oz` / `fl. oz.` / `fluid ounce(s)` as `"fl_oz"`; audited all 55 mass rows in D1 (28 `oz` + 27 `lb`) and reconciled the sole liquid `oz` row (`gazpacho` `48 oz Tomato Juice`) to `fl_oz` via `scripts/fix-fluid-ounces.ts`.
+
+## Earlier state (2026-10-28, Session 13 — Phase E2 Multi-part and F13-lite)
+
+Read the newest `docs/PROGRESS.md` entry ("Phase E2 — Multi-part Cook Mode and F13-lite").
+Phase E2 of `Project Planning/Cooking-App-Expansion/PRD-EXPANSION.md` shipped:
+- **Migration `0012_recipe_step_parts.sql`** adds `part_label TEXT CHECK (part_label IS NULL OR (length(part_label) BETWEEN 1 AND 40))` to `recipe_steps`. Applied to local D1 and populated on 7 multitasking recipes (plus the 3 existing parent recipes with required components).
+- **`workers/api/src/import/steps.ts` & `scrape.ts` & `create-recipe.ts`:** Plain-text step header lines (`Sauce:` or `## Pasta & bake`) and schema.org `HowToSection` names populate `part_label` without storing headers as numbered steps, resetting `depends_on_steps` to `[]` at each part boundary.
+- **`workers/api/src/routes/recipes.ts` & `recipe-mappers.ts`:** `GET /api/recipes/:slug` returns `partLabel` and `dependsOnSteps` on `RecipeStepView`, and embeds `steps: RecipeStepView[]` on each `RecipeComponentView` in a single batch query.
+- **`src/lib/cook/parts.ts` & `src/components/CookMode.tsx`:** `buildCookParts` unifies required unstocked components and inline `partLabel` sections into an ordered list of parts; `CookMode.tsx` adds the segmented pill switcher (tap + horizontal swipe), per-part cursor persistence, part completion handoff (`"<Part> done. Next: <NextPart> →"`), cross-part timer dock jumping, F13-lite `"While this <verb> → <Part>, step N"` prompt, and the multi-part `Overview` bottom sheet while keeping single-part recipes (`parts.length === 1`) DOM-identical to E1.
+
+## Earlier state (2026-10-28, Session 12 — Phase E1 Cook Mode foundations)
+
+Read the newest `docs/PROGRESS.md` entry ("Phase E1 — Cook Mode foundations").
+Phase E1 of `Project Planning/Cooking-App-Expansion/PRD-EXPANSION.md` shipped:
+- **`shared/durations.ts`** holds `parseDurationMinutes` (imported by both the
+  client and `workers/api/src/import/steps.ts`), `detectTimerSpans`, and
+  `formatTimerChipLabel`. Verified against all 325 real recipe steps in D1
+  (167 spans across 137 steps, 0 false positives).
+- **`src/lib/useWakeLock.ts`** is the shared wake-lock hook (`off` |
+  `requesting` | `held` | `released` | `unsupported` | `denied`) used by both
+  `CookMode.tsx` and the new in-store wake-lock toggle in `Grocery.tsx` (§3.5.3).
+- **`src/lib/cook/`** (`session.ts`, `timers.ts`, `chime.ts`) powers
+  device-local Cook Mode session persistence (`cook-session:v1:<slug>`, 12h TTL),
+  wall-clock timers (`endsAtMs`, lower-bound alarm on ranges), and synthesized
+  Web Audio two-tone chimes.
+- **`src/components/CookMode.tsx`** now has inline timer chips, a bottom timer
+  dock, ringing banner, leave confirmation when timers are active, 12h resume
+  prompt, and knuckle tap zones (left 30% back / right 70% next, 350ms debounce,
+  10px scroll/drag guard).
+
+## Earlier state (2026-09-15, Session 11)
 
 Read the newest docs/PROGRESS.md entry ("Session 11 — the pantry was eating
 the grocery list, plus a cleanup hub"). Three things shipped together: the

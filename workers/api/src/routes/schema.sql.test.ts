@@ -6,6 +6,7 @@ import { getPlan } from './plans'
 import { getGroceryList } from './grocery'
 import { getRecipeGaps } from './gaps'
 import { getDuplicateIngredients } from './duplicates'
+import { getRecipeDetail } from './recipes'
 
 /**
  * Every read endpoint, run against the REAL schema built from the REAL
@@ -99,7 +100,8 @@ function seed(raw: DatabaseSync) {
       VALUES (204, 'shawarma-chicken', 'Shawarma-Spiced Chicken', 2, 1);
     INSERT INTO recipe_components (recipe_id, component_recipe_id, is_required) VALUES (72, 204, 1);
     INSERT INTO recipe_ingredients (recipe_id, ingredient_id, amount, unit) VALUES (204, 1, 2, 'lb'), (204, 2, 1, 'tsp');
-    INSERT INTO recipe_steps (recipe_id, step_number, text) VALUES (72, 1, 'Cook it.');
+    INSERT INTO recipe_steps (recipe_id, step_number, text, part_label, depends_on_steps) VALUES (72, 1, 'Cook it.', 'Assembly', '[]');
+    INSERT INTO recipe_steps (recipe_id, step_number, text, duration_minutes, is_passive, depends_on_steps) VALUES (204, 1, 'Marinate the chicken.', 30, 1, '[]');
 
     INSERT INTO meal_plans (id, period_type, start_date) VALUES (1, 'week', '2026-09-07');
     INSERT INTO meal_plan_entries (plan_id, recipe_id, slot) VALUES (1, 72, 'dinner');
@@ -139,8 +141,22 @@ describe('every read endpoint runs against the real migrations', () => {
     const body = (await (await getRecipeGaps(db)).json()) as { recipes: Array<{ title: string; gaps: Record<string, boolean> }> }
     expect(body.recipes).toHaveLength(2)
     const component = body.recipes.find((r) => r.title === 'Shawarma-Spiced Chicken')!
-    expect(component.gaps.steps).toBe(true)
+    expect(component.gaps.steps).toBe(false)
     expect(component.gaps.ingredients).toBe(false)
+  })
+
+  it('GET /api/recipes/:slug (including partLabel, dependsOnSteps, and embedded component steps)', async () => {
+    const body = (await (await getRecipeDetail(db, 'shawarma-plate')).json()) as {
+      steps: Array<{ partLabel: string | null; dependsOnSteps: number[] }>
+      components: Array<{ slug: string; steps: Array<{ text: string; durationMinutes: number | null }> }>
+    }
+    expect(body.steps).toHaveLength(1)
+    expect(body.steps[0].partLabel).toBe('Assembly')
+    expect(body.steps[0].dependsOnSteps).toEqual([])
+    expect(body.components).toHaveLength(1)
+    expect(body.components[0].slug).toBe('shawarma-chicken')
+    expect(body.components[0].steps).toHaveLength(1)
+    expect(body.components[0].steps[0].text).toBe('Marinate the chicken.')
   })
 
   it('GET /api/cleanup/duplicates', async () => {

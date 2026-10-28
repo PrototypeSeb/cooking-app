@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { classifyPassive, classifyStation, needsTimelineEnrichment, parseSteps } from './steps'
+import { classifyPassive, classifyStation, needsTimelineEnrichment, parsePartHeader, parseSteps } from './steps'
 
 describe('parseSteps — duration_minutes', () => {
   it('reads a plain "for N minutes" duration', () => {
@@ -174,6 +174,57 @@ describe('parseSteps — dependsOnSteps and structure', () => {
 
   it('handles an empty step list', () => {
     expect(parseSteps([])).toEqual([])
+  })
+})
+
+describe('parseSteps — part headers and per-part dependsOnSteps (Expansion §2.2, §3.1.2)', () => {
+  it('parses colon-terminated headers and markdown headings without saving them as steps', () => {
+    const steps = parseSteps([
+      'Sauce:',
+      'Brown the beef in a heavy pot over medium-high heat, about 8 minutes.',
+      'Add the tomatoes and simmer uncovered for 25 minutes.',
+      '## Pasta & bake',
+      'Boil the ziti 2 minutes short of the package time.',
+      'Layer with sauce and mozzarella; bake at 375°F for 30 minutes.',
+    ])
+    expect(steps).toHaveLength(4)
+    expect(steps.map((s) => s.stepNumber)).toEqual([1, 2, 3, 4])
+    expect(steps.map((s) => s.partLabel)).toEqual(['Sauce', 'Sauce', 'Pasta & bake', 'Pasta & bake'])
+    // First step of each part has [] dependencies (§2.2, D-40)
+    expect(steps.map((s) => s.dependsOnSteps)).toEqual([[], [1], [], [3]])
+  })
+
+  it('keeps partLabel null for steps before the first header', () => {
+    const steps = parseSteps([
+      'Preheat the oven to 375°F.',
+      'Sauce:',
+      'Simmer tomatoes for 20 minutes.',
+    ])
+    expect(steps).toHaveLength(2)
+    expect(steps[0].partLabel).toBeNull()
+    expect(steps[0].dependsOnSteps).toEqual([])
+    expect(steps[1].partLabel).toBe('Sauce')
+    expect(steps[1].dependsOnSteps).toEqual([])
+  })
+
+  it('recognizes a header line embedded at the top of a multiline step textarea', () => {
+    const steps = parseSteps([
+      'Sauce:\nBrown the beef for 8 minutes.',
+      'Add tomatoes and simmer for 20 minutes.',
+    ])
+    expect(steps).toHaveLength(2)
+    expect(steps[0].text).toBe('Brown the beef for 8 minutes.')
+    expect(steps[0].partLabel).toBe('Sauce')
+    expect(steps[1].partLabel).toBe('Sauce')
+  })
+
+  it('rejects real recipe steps containing sentence punctuation or exceeding 40 chars', () => {
+    expect(parsePartHeader('Brown the beef for 8 minutes.')).toBeNull()
+    expect(parsePartHeader('Note: do not overmix.')).toBeNull()
+    expect(parsePartHeader('This header label is deliberately much longer than forty characters:')).toBeNull()
+    expect(parsePartHeader('Sauce:')).toBe('Sauce')
+    expect(parsePartHeader('  ## Pasta & bake  ')).toBe('Pasta & bake')
+    expect(parsePartHeader('### For the Glaze:')).toBe('For the Glaze')
   })
 })
 

@@ -753,3 +753,42 @@ describe('Grocery — meals the list was never built against', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Rebuild the list' })).toBeNull())
   })
 })
+
+describe('Grocery — in-store wake-lock toggle (Expansion §3.5.3)', () => {
+  it('hides the toggle entirely when navigator.wakeLock is unsupported, and toggles screen lock when supported', async () => {
+    localStorage.clear()
+    vi.spyOn(api, 'fetchGroceryList').mockResolvedValue(makeList())
+
+    // Unsupported by default in jsdom
+    const { unmount } = render(<Grocery onUnauthorized={vi.fn()} />)
+    await screen.findByText('Bacon')
+    expect(screen.queryByRole('button', { name: 'Keep screen on' })).toBeNull()
+    unmount()
+
+    // Supported
+    const release = vi.fn().mockResolvedValue(undefined)
+    const request = vi.fn().mockResolvedValue({
+      released: false,
+      release,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })
+    Object.defineProperty(navigator, 'wakeLock', { value: { request }, configurable: true })
+
+    render(<Grocery onUnauthorized={vi.fn()} />)
+    await screen.findByText('Bacon')
+    const toggle = screen.getByRole('button', { name: 'Keep screen on' })
+    expect(toggle.getAttribute('aria-pressed')).toBe('false')
+    expect(toggle.textContent).toContain('Keep screen on')
+
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-pressed')).toBe('true')
+    await waitFor(() => expect(screen.getByText('Screen stays on')).toBeTruthy())
+    expect(request).toHaveBeenCalledWith('screen')
+    // Label hides after first visit/interaction (§3.5.3)
+    expect(toggle.textContent).not.toContain('Keep screen on')
+
+    Reflect.deleteProperty(navigator, 'wakeLock')
+    localStorage.clear()
+  })
+})

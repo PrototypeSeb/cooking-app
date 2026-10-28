@@ -423,14 +423,27 @@ function stepTextOf(item: unknown): string | null {
   return null
 }
 
-/** Flattens `HowToStep`/`HowToSection` nodes (and arrays of them) into an ordered list of step strings, descending into `itemListElement` wherever present. */
+/**
+ * Flattens `HowToStep`/`HowToSection` nodes (and arrays of them) into an
+ * ordered list of step strings, descending into `itemListElement` wherever
+ * present. When a `HowToSection` carries a `name`, emits a `## <name>` header
+ * line ahead of its steps so `parseSteps` maps it to `part_label` (Expansion §3.1.2).
+ */
 function flattenInstructionNodes(nodes: unknown[]): string[] {
   const steps: string[] = []
   for (const node of nodes) {
     if (node && typeof node === 'object' && !Array.isArray(node)) {
-      const nested = (node as Record<string, unknown>)['itemListElement']
+      const obj = node as Record<string, unknown>
+      const nested = obj['itemListElement']
       if (Array.isArray(nested)) {
-        steps.push(...flattenInstructionNodes(nested))
+        const innerSteps = flattenInstructionNodes(nested)
+        if (innerSteps.length > 0 && typeof obj['name'] === 'string') {
+          const sectionLabel = cleanText(obj['name']).replace(/:\s*$/, '').slice(0, 40).trim()
+          if (sectionLabel.length > 0) {
+            steps.push(`## ${sectionLabel}`)
+          }
+        }
+        steps.push(...innerSteps)
         continue
       }
     }

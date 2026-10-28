@@ -98,10 +98,26 @@ describe('mapRecipeIngredient', () => {
 })
 
 describe('mapRecipeStep', () => {
-  it('coerces is_passive to a boolean', () => {
-    const result = mapRecipeStep({ step_number: 1, text: 'Simmer.', duration_minutes: 20, is_passive: 1, station: 'stove' })
+  it('coerces is_passive to a boolean and maps partLabel and dependsOnSteps', () => {
+    const result = mapRecipeStep({
+      step_number: 2,
+      text: 'Simmer.',
+      duration_minutes: 20,
+      is_passive: 1,
+      station: 'stove',
+      part_label: 'Sauce',
+      depends_on_steps: '[1]',
+    })
     expect(result.isPassive).toBe(true)
     expect(result.durationMinutes).toBe(20)
+    expect(result.partLabel).toBe('Sauce')
+    expect(result.dependsOnSteps).toEqual([1])
+  })
+
+  it('defaults partLabel to null and dependsOnSteps to [] when omitted', () => {
+    const result = mapRecipeStep({ step_number: 1, text: 'Simmer.', duration_minutes: 20, is_passive: 1, station: 'stove' })
+    expect(result.partLabel).toBeNull()
+    expect(result.dependsOnSteps).toEqual([])
   })
 })
 
@@ -111,6 +127,7 @@ describe('mapRecipeComponent', () => {
     const optional = mapRecipeComponent({ slug: 'chimichurri', title: 'Chimichurri', is_required: 0, hero_image_key: null, in_stock: 0 })
     expect(required.isRequired).toBe(true)
     expect(optional.isRequired).toBe(false)
+    expect(required.steps).toEqual([])
   })
 
   it('coerces in_stock to a boolean — drives §6.7\'s "add to batch prep" prompt', () => {
@@ -146,7 +163,7 @@ describe('mapRecipeDetail', () => {
     source_url: null,
   }
 
-  it('combines the recipe row with its ingredients, steps, and components', () => {
+  it('combines the recipe row with its ingredients, steps, and components (including component steps)', () => {
     const result = mapRecipeDetail(
       detailRow,
       [
@@ -162,13 +179,28 @@ describe('mapRecipeDetail', () => {
           display_order: 0,
         },
       ],
-      [{ step_number: 1, text: 'Marinate the chicken.', duration_minutes: null, is_passive: 0, station: null }],
-      [],
+      [{ step_number: 1, text: 'Marinate the chicken.', duration_minutes: null, is_passive: 0, station: null, part_label: 'Chicken', depends_on_steps: '[]' }],
+      [{ slug: 'ragu', title: 'Ragù', is_required: 1, hero_image_key: null, in_stock: 0 }],
+      [
+        {
+          component_slug: 'ragu',
+          step_number: 1,
+          text: 'Simmer the ragù for 45 minutes.',
+          duration_minutes: 45,
+          is_passive: 1,
+          station: 'stove',
+          part_label: null,
+          depends_on_steps: '[]',
+        },
+      ],
     )
     expect(result.sourceCitation).toBe('The Dominican Kitchen, p. 118')
     expect(result.ingredients).toHaveLength(1)
     expect(result.ingredients[0].name).toBe('Garlic')
     expect(result.steps).toHaveLength(1)
-    expect(result.components).toHaveLength(0)
+    expect(result.steps[0].partLabel).toBe('Chicken')
+    expect(result.components).toHaveLength(1)
+    expect(result.components[0].steps).toHaveLength(1)
+    expect(result.components[0].steps[0].text).toBe('Simmer the ragù for 45 minutes.')
   })
 })

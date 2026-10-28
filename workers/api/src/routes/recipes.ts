@@ -1,5 +1,5 @@
 /**
- * GET /api/recipes and GET /api/recipes/:slug (§6.2, §6.3).
+ * GET /api/recipes and GET /api/recipes/:slug (§6.2, §6.3, Expansion §2.4.1).
  *
  * All 232 recipe summaries ship in one payload rather than a paginated /
  * server-filtered endpoint — a deliberate call, not an oversight: measured
@@ -24,6 +24,7 @@ import {
   mapRecipeDetail,
   mapRecipeSummary,
   type RecipeComponentRow,
+  type RecipeComponentStepRow,
   type RecipeDetailRow,
   type RecipeIngredientRow,
   type RecipeStepRow,
@@ -71,7 +72,7 @@ export async function getRecipeDetail(db: D1Database, slug: string): Promise<Res
 
   if (!row) return new Response('Not found', { status: 404 })
 
-  const [ingredients, steps, components] = await Promise.all([
+  const [ingredients, steps, components, componentSteps] = await Promise.all([
     db
       .prepare(
         `SELECT ri.ingredient_id, i.name AS ingredient_name, ri.display_text, ri.amount, ri.unit,
@@ -84,7 +85,7 @@ export async function getRecipeDetail(db: D1Database, slug: string): Promise<Res
       .all<RecipeIngredientRow>(),
     db
       .prepare(
-        `SELECT step_number, text, duration_minutes, is_passive, station
+        `SELECT step_number, text, duration_minutes, is_passive, station, part_label, depends_on_steps
            FROM recipe_steps WHERE recipe_id = ? ORDER BY step_number;`,
       )
       .bind(row.id)
@@ -99,8 +100,20 @@ export async function getRecipeDetail(db: D1Database, slug: string): Promise<Res
       )
       .bind(row.id)
       .all<RecipeComponentRow>(),
+    db
+      .prepare(
+        `SELECT c.slug AS component_slug, s.step_number, s.text, s.duration_minutes, s.is_passive,
+                s.station, s.part_label, s.depends_on_steps
+           FROM recipe_components rc
+           JOIN recipes c ON c.id = rc.component_recipe_id
+           JOIN recipe_steps s ON s.recipe_id = c.id
+          WHERE rc.recipe_id = ?
+          ORDER BY c.slug, s.step_number;`,
+      )
+      .bind(row.id)
+      .all<RecipeComponentStepRow>(),
   ])
 
-  const detail = mapRecipeDetail(row, ingredients.results, steps.results, components.results)
+  const detail = mapRecipeDetail(row, ingredients.results, steps.results, components.results, componentSteps.results)
   return Response.json(detail, { headers: { 'Cache-Control': 'private, max-age=60' } })
 }

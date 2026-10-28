@@ -22,7 +22,7 @@
     "erasableSyntaxOnly": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["src"],
+  "include": ["src", "shared"],
   // src/sw.ts runs in a ServiceWorkerGlobalScope, not a DOM window — it has
   // its own project (tsconfig.sw.json, "lib": ["WebWorker"]) since DOM and
   // WebWorker declare conflicting globals (`self` chief among them) and

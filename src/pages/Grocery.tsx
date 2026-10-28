@@ -13,6 +13,7 @@ import { formatAmount } from '../lib/format'
 import { clusterByName, groceryLocationLabel, groupByAisle, groupByStoreAndAisle, locationTint, STORE_ORDER } from '../lib/grocery-groups'
 import { getCachedGroceryList, subscribeCacheChanged } from '../lib/offline/cache'
 import { useVisualViewport } from '../lib/useVisualViewport'
+import { useWakeLock } from '../lib/useWakeLock'
 import { Link } from '../router'
 import { IconCheck, IconClose, IconPlus, IconRows, IconStore } from '../components/BlendIcons'
 import { QuickAdd } from '../components/QuickAdd'
@@ -632,6 +633,21 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
   // forth doesn't clobber either one's collapsed state.
   const [collapsedStores, setCollapsedStores] = useState<Set<string>>(() => loadStoredCollapsedSet(COLLAPSED_STORES_KEY))
   const [collapsedAisles, setCollapsedAisles] = useState<Set<string>>(() => loadStoredCollapsedSet(COLLAPSED_AISLES_KEY))
+  const [keepScreenOn, setKeepScreenOn] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('grocery-keep-screen-on') === '1'
+    } catch {
+      return false
+    }
+  })
+  const [wakeLabelSeen, setWakeLabelSeen] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('grocery-wake-label-seen') === '1'
+    } catch {
+      return false
+    }
+  })
+  const wakeLock = useWakeLock(keepScreenOn)
   const { message, flash } = useToast()
 
   const load = useCallback(() => {
@@ -835,15 +851,59 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
           <p className="mt-1 text-[13px] font-semibold text-neutral-700">
             {doneCount} of {totalTracked} in the cart
           </p>
+          {keepScreenOn && wakeLock.status === 'held' && (
+            <p className="mt-0.5 text-[11.5px] font-semibold text-neutral-600">Screen stays on</p>
+          )}
         </div>
-        <button
-          type="button"
-          onClick={() => setQuickAddOpen(true)}
-          aria-label="Quick-add an item"
-          className={`flex h-13 w-13 shrink-0 items-center justify-center rounded-full bg-accent-700 text-white shadow-md shadow-neutral-900/15 hover:bg-accent-800 ${FOCUS_RING}`}
-        >
-          <IconPlus size={27} />
-        </button>
+        <div className="flex shrink-0 items-center gap-2">
+          {wakeLock.supported && (
+            <button
+              type="button"
+              aria-pressed={keepScreenOn}
+              aria-label="Keep screen on"
+              onClick={() => {
+                const next = !keepScreenOn
+                setKeepScreenOn(next)
+                setWakeLabelSeen(true)
+                try {
+                  localStorage.setItem('grocery-keep-screen-on', next ? '1' : '0')
+                  localStorage.setItem('grocery-wake-label-seen', '1')
+                } catch {
+                  // Ignore storage errors
+                }
+              }}
+              className={`inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 text-[12.5px] font-bold transition-colors ${
+                keepScreenOn
+                  ? 'bg-accent-700 text-white hover:bg-accent-800'
+                  : 'bg-neutral-0 text-neutral-700 shadow-sm shadow-neutral-900/8 hover:bg-neutral-50'
+              } ${FOCUS_RING}`}
+            >
+              <svg
+                width={18}
+                height={18}
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={2.5}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <circle cx="12" cy="12" r="4" />
+                <path d="M12 2.5v2.5M12 19v2.5M4.7 4.7l1.8 1.8M17.5 17.5l1.8 1.8M2.5 12H5M19 12h2.5M4.7 19.3l1.8-1.8M17.5 6.5l1.8-1.8" />
+              </svg>
+              {!wakeLabelSeen && <span>Keep screen on</span>}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setQuickAddOpen(true)}
+            aria-label="Quick-add an item"
+            className={`flex h-13 w-13 shrink-0 items-center justify-center rounded-full bg-accent-700 text-white shadow-md shadow-neutral-900/15 hover:bg-accent-800 ${FOCUS_RING}`}
+          >
+            <IconPlus size={27} />
+          </button>
+        </div>
       </div>
 
       {/* The one number a shopper checks without reading anything: how much

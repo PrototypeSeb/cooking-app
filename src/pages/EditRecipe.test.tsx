@@ -247,4 +247,31 @@ describe('EditRecipe — saving', () => {
 
     await waitFor(() => expect(router.navigate).toHaveBeenCalledWith('/recipes/garlic-noodles'))
   })
+
+  it('seeds partLabel header lines into the step editor and preserves them across step edits', async () => {
+    vi.spyOn(api, 'fetchRecipeDetail').mockResolvedValue(
+      detail({
+        steps: [
+          { stepNumber: 1, text: 'Simmer sauce.', durationMinutes: 20, isPassive: true, station: 'stovetop', partLabel: 'Sauce' },
+          { stepNumber: 2, text: 'Boil pasta.', durationMinutes: 10, isPassive: true, station: 'stovetop', partLabel: 'Pasta & bake' },
+        ],
+      }),
+    )
+    const submitOp = vi.spyOn(api, 'submitOp').mockResolvedValue(true)
+    render(<EditRecipe slug="garlic-noodles" onUnauthorized={noop} />)
+
+    expect(await screen.findByDisplayValue('Sauce:')).toBeInTheDocument()
+    expect(screen.getByDisplayValue('Pasta & bake:')).toBeInTheDocument()
+
+    const stepInput = screen.getByDisplayValue('Boil pasta.')
+    fireEvent.change(stepInput, { target: { value: 'Boil pasta for 10 minutes.' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+
+    await waitFor(() =>
+      expect(submitOp).toHaveBeenCalledWith('recipe.replace_steps', {
+        recipeId: 5,
+        stepTexts: ['Sauce:', 'Simmer sauce.', 'Pasta & bake:', 'Boil pasta for 10 minutes.'],
+      }),
+    )
+  })
 })

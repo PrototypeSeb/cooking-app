@@ -29,73 +29,34 @@ export interface ParsedStep {
   isPassive: boolean
   dependsOnSteps: number[]
   station: string | null
+  /** Multi-part Cook Mode (Expansion §2.2, §3.1.2, D-40). NULL = single-part or before the first header. */
+  partLabel: string | null
   /** True exactly when `durationMinutes` was read from the text (§9.2 still
    * owns anything genuinely inferred — this module never guesses). */
   durationInferred: boolean
 }
 
-// ── duration ────────────────────────────────────────────────────────────
-
-// Ordered from most to least specific. A range and an "N hour(s) M
-// minute(s)" combination both contain a plain number-plus-unit substring
-// that would otherwise satisfy the "plain minutes" rule below (e.g. the
-// "2" in "1-2 hours", or the "30" in "1 hour 30 minutes") — checking the
-// more specific shapes first is what stops those from being misread as a
-// short, wrong duration instead of the real, longer one.
-const RANGE_RE =
-  /(\d+(?:\.\d+)?)\s*(?:-|–|—|to)\s*(\d+(?:\.\d+)?)\s*(hours?|hrs?|hr|minutes?|mins?|min|seconds?|secs?|sec)\b/
-const HOUR_MIN_RE =
-  /(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|hr)\b(?:\s*(?:and\s+)?(\d+(?:\.\d+)?)\s*(?:minutes?|mins?|min)\b)?/
-const HALF_HOUR_RE = /\bhalf\s+(?:an|a)\s+hour\b/
-const BARE_HOUR_RE = /\ban?\s+hour\b/
-const PLAIN_MINUTES_RE = /(\d+(?:\.\d+)?)\s*(?:minutes?|mins?|min)\b/
-const PLAIN_SECONDS_RE = /(\d+(?:\.\d+)?)\s*(?:seconds?|secs?|sec)\b/
-
-function unitToMinutes(value: number, unit: string): number {
-  const first = unit[0]
-  if (first === 'h') return Math.round(value * 60)
-  if (first === 'm') return Math.round(value)
-  // Seconds — round up, never down to 0. A stated "45 seconds" is real
-  // time on the timeline, and a 0-minute step would collapse to nothing.
-  return Math.max(1, Math.ceil(value / 60))
-}
-
 /**
- * Extracts a stated duration in whole minutes, or `null` if the text
- * states none. Never invents a number — see this file's header comment.
- *
- * "for 5-7 minutes" resolves to the upper bound (7): a step that might
- * take 7 minutes occupies 7 minutes of a timeline slot, so the pessimistic
- * end is the honest one to schedule against, not the average.
+ * Header grammar (Expansion §3.1.2): a markdown heading (`#`–`###`), or a
+ * short colon-terminated line (1–40 chars) with no sentence punctuation.
+ * Verified against all 325 existing steps in D1 (0 matches).
  */
-function parseDurationMinutes(text: string): number | null {
-  const lower = text.toLowerCase()
+export const PART_HEADER_RE = /^\s*(?:#{1,3}\s+(.{1,40}?)|([^.!?:]{1,40}):)\s*$/
 
-  const range = lower.match(RANGE_RE)
-  if (range) return unitToMinutes(Number(range[2]), range[3])
-
-  const hourMin = lower.match(HOUR_MIN_RE)
-  if (hourMin) {
-    const hours = Number(hourMin[1])
-    const minutes = hourMin[2] ? Number(hourMin[2]) : 0
-    return Math.round(hours * 60 + minutes)
-  }
-
-  // "let rest for half an hour" / "proof for an hour" — a stated duration
-  // that never spells out a digit. Checked after the digit-based forms
-  // (so "1 hour" etc. take the digit path) but before plain minutes/
-  // seconds, which don't apply here at all.
-  if (HALF_HOUR_RE.test(lower)) return 30
-  if (BARE_HOUR_RE.test(lower)) return 60
-
-  const min = lower.match(PLAIN_MINUTES_RE)
-  if (min) return Math.round(Number(min[1]))
-
-  const sec = lower.match(PLAIN_SECONDS_RE)
-  if (sec) return unitToMinutes(Number(sec[1]), 'seconds')
-
-  return null
+export function parsePartHeader(line: string): string | null {
+  const match = PART_HEADER_RE.exec(line)
+  if (!match) return null
+  const raw = (match[1] ?? match[2] ?? '').replace(/:\s*$/, '').trim()
+  if (raw.length < 1 || raw.length > 40) return null
+  return raw
 }
+
+// ── duration ────────────────────────────────────────────────────────────
+//
+// Shared with the client (Expansion §2.4.5): `shared/durations.ts` owns the
+// duration regexes, `parseDurationMinutes` (upper-bound scheduling rule for
+// timelines), and `detectTimerSpans` (lower-bound alarm rule for Cook Mode).
+import { parseDurationMinutes } from '../../../../shared/durations'
 
 // ── word matching ──────────────────────────────────────────────────────
 //
@@ -280,28 +241,60 @@ export function classifyStation(text: string): Station | null {
 
 /**
  * Parses a recipe's ordered step texts into the four §6.12b/D-21 timeline
- * fields per step, plus the raw text and step number.
+ * fields per step, `partLabel` (Expansion §2.2, §3.1.2), and the raw text
+ * and global `stepNumber`.
  *
- * `dependsOnSteps` defaults to strictly sequential — step N depends on
- * [N-1], step 1 on []. That's the only dependency a flat instruction list
- * actually states; real parallelism ("while the rice cooks, make the
- * sauce") is exactly what §6.12b's Phase 7 UI is for, and prose alone
- * can't tell us which steps are truly independent without guessing.
+ * Header lines matching `PART_HEADER_RE` (`Sauce:` or `## Pasta & bake`) are
+ * not saved as steps — they set `partLabel` for the steps that follow.
+ *
+ * `dependsOnSteps` defaults to sequential within each part: step N depends on
+ * `[N-1]`, while step 1 and the first step of each new part get `[]` (§2.2, D-40).
  */
 export function parseSteps(stepTexts: string[]): ParsedStep[] {
-  return stepTexts.map((text, i) => {
-    const stepNumber = i + 1
+  const normalizedInputs: string[] = []
+  for (const raw of stepTexts) {
+    if (raw.includes('\n')) {
+      const lines = raw.split(/\r?\n/)
+      if (lines.some((l) => parsePartHeader(l) !== null)) {
+        for (const l of lines) {
+          if (l.trim().length > 0) normalizedInputs.push(l)
+        }
+        continue
+      }
+    }
+    normalizedInputs.push(raw)
+  }
+
+  const results: ParsedStep[] = []
+  let currentPartLabel: string | null = null
+  let isFirstStepOfPart = true
+
+  for (const text of normalizedInputs) {
+    const header = parsePartHeader(text)
+    if (header !== null) {
+      currentPartLabel = header
+      isFirstStepOfPart = true
+      continue
+    }
+
+    const stepNumber = results.length + 1
     const durationMinutes = parseDurationMinutes(text)
-    return {
+    const dependsOnSteps = stepNumber === 1 || isFirstStepOfPart ? [] : [stepNumber - 1]
+    isFirstStepOfPart = false
+
+    results.push({
       stepNumber,
       text,
       durationMinutes,
       isPassive: classifyPassive(text),
-      dependsOnSteps: stepNumber === 1 ? [] : [stepNumber - 1],
+      dependsOnSteps,
       station: classifyStation(text),
+      partLabel: currentPartLabel,
       durationInferred: durationMinutes !== null,
-    }
-  })
+    })
+  }
+
+  return results
 }
 
 /**

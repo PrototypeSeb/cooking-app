@@ -49,14 +49,17 @@ export interface RecipeIngredientView {
 }
 
 export interface RecipeStepView {
+  dependsOnSteps?: number[]
   stepNumber: number
   text: string
   durationMinutes: number | null
   isPassive: boolean
   station: string | null
+  partLabel?: string | null
 }
 
 export interface RecipeComponentView {
+  steps?: RecipeStepView[]
   slug: string
   title: string
   isRequired: boolean
@@ -1246,6 +1249,7 @@ export interface ImportStep {
   isPassive: boolean
   dependsOnSteps: number[]
   station: string | null
+  partLabel?: string | null
   durationInferred: boolean
 }
 

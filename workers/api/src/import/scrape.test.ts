@@ -336,7 +336,7 @@ describe('toDraft — step texts (recipeInstructions)', () => {
     expect(draft.stepTexts).toEqual(['Preheat oven.', 'Mix ingredients.'])
   })
 
-  it('flattens HowToSection nodes, keeping order', () => {
+  it('flattens HowToSection nodes, keeping order and emitting section headers for parseSteps (§3.1.2)', () => {
     const draft = toDraft(
       recipe({
         recipeInstructions: [
@@ -356,7 +356,21 @@ describe('toDraft — step texts (recipeInstructions)', () => {
         ],
       }),
     )
-    expect(draft.stepTexts).toEqual(['Simmer tomatoes.', 'Blend until smooth.', 'Plate and serve.'])
+    expect(draft.stepTexts).toEqual(['## Sauce', 'Simmer tomatoes.', 'Blend until smooth.', '## Assembly', 'Plate and serve.'])
+  })
+
+  it('omits a section header when HowToSection has no name', () => {
+    const draft = toDraft(
+      recipe({
+        recipeInstructions: [
+          {
+            '@type': 'HowToSection',
+            itemListElement: [{ '@type': 'HowToStep', text: 'Simmer tomatoes.' }],
+          },
+        ],
+      }),
+    )
+    expect(draft.stepTexts).toEqual(['Simmer tomatoes.'])
   })
 
   it('is an empty array when absent', () => {

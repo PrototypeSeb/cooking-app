@@ -122,6 +122,7 @@ export interface RecipeCreateStep {
   isPassive?: boolean
   dependsOnSteps?: number[]
   station?: string | null
+  partLabel?: string | null
 }
 
 export interface RecipeCreatePayload {
@@ -213,9 +214,22 @@ function resolveDisplayText(line: RecipeCreateIngredientLine): string | null {
   return null
 }
 
-/** `[stepNumber - 1]` for every step after the first, `[]` for the first — a plain linear chain the client can override. */
-function defaultDependsOnSteps(stepIndex: number): number[] {
-  return stepIndex === 0 ? [] : [stepIndex]
+function normalizePartLabel(partLabel: string | null | undefined): string | null {
+  if (partLabel == null) return null
+  const trimmed = partLabel.trim().slice(0, 40).trim()
+  return trimmed.length > 0 ? trimmed : null
+}
+
+/**
+ * `[stepNumber - 1]` for every step after the first within the same part,
+ * `[]` for step 1 and for the first step of each new part (Expansion §2.2, D-40).
+ */
+function defaultDependsOnSteps(steps: RecipeCreateStep[], stepIndex: number): number[] {
+  if (stepIndex === 0) return []
+  const prevPart = normalizePartLabel(steps[stepIndex - 1]?.partLabel)
+  const currPart = normalizePartLabel(steps[stepIndex]?.partLabel)
+  if (currPart !== prevPart) return []
+  return [stepIndex]
 }
 
 export function buildRecipeCreateStatements(db: D1Database, payload: RecipeCreatePayload): D1PreparedStatement[] {
@@ -305,17 +319,17 @@ export function buildRecipeCreateStatements(db: D1Database, payload: RecipeCreat
   })
 
   // 4. recipe_steps, one per step, recipe_id via the same slug subquery.
-  // All four §6.12b/D-21 timeline fields are written every time — the file
-  // header on migration 0001 calls omitting them the single most expensive
-  // ordering mistake in this project, because retrofitting means
-  // regenerating every recipe a second time.
+  // All four §6.12b/D-21 timeline fields plus `part_label` (Expansion §2.2)
+  // are written every time — the file header on migration 0001 calls omitting
+  // them the single most expensive ordering mistake in this project, because
+  // retrofitting means regenerating every recipe a second time.
   payload.steps.forEach((step, index) => {
     const stepNumber = index + 1
     statements.push(
       db
         .prepare(
-          `INSERT INTO recipe_steps (recipe_id, step_number, text, duration_minutes, is_passive, depends_on_steps, station)
-           VALUES ((SELECT id FROM recipes WHERE slug = ?), ?, ?, ?, ?, ?, ?);`,
+          `INSERT INTO recipe_steps (recipe_id, step_number, text, duration_minutes, is_passive, depends_on_steps, station, part_label)
+           VALUES ((SELECT id FROM recipes WHERE slug = ?), ?, ?, ?, ?, ?, ?, ?);`,
         )
         .bind(
           payload.slug,
@@ -323,8 +337,9 @@ export function buildRecipeCreateStatements(db: D1Database, payload: RecipeCreat
           step.text,
           step.durationMinutes ?? null,
           step.isPassive ? 1 : 0,
-          JSON.stringify(step.dependsOnSteps ?? defaultDependsOnSteps(index)),
+          JSON.stringify(step.dependsOnSteps ?? defaultDependsOnSteps(payload.steps, index)),
           step.station ?? null,
+          normalizePartLabel(step.partLabel),
         ),
     )
   })
@@ -381,12 +396,12 @@ export function buildRecipeCloneStatements(db: D1Database, payload: RecipeCloneP
       )
       .bind(payload.slug, payload.sourceRecipeId),
 
-    // recipe_steps — all four timeline fields copied. Dropping them here
-    // would silently degrade the library one clone at a time.
+    // recipe_steps — all four timeline fields plus part_label copied. Dropping
+    // them here would silently degrade the library one clone at a time.
     db
       .prepare(
-        `INSERT INTO recipe_steps (recipe_id, step_number, text, duration_minutes, is_passive, depends_on_steps, station)
-         SELECT (SELECT id FROM recipes WHERE slug = ?), step_number, text, duration_minutes, is_passive, depends_on_steps, station
+        `INSERT INTO recipe_steps (recipe_id, step_number, text, duration_minutes, is_passive, depends_on_steps, station, part_label)
+         SELECT (SELECT id FROM recipes WHERE slug = ?), step_number, text, duration_minutes, is_passive, depends_on_steps, station, part_label
            FROM recipe_steps WHERE recipe_id = ?;`,
       )
       .bind(payload.slug, payload.sourceRecipeId),
@@ -565,8 +580,8 @@ export interface RecipeReplaceStepsPayload {
  * text without re-parsing would leave `duration_minutes`/`is_passive`/
  * `station` describing a sentence that no longer exists. `parseSteps`
  * (the same heuristic extractor `recipe.create`'s import pipeline already
- * runs — see `./steps.ts`) regenerates all four §6.12b/D-21 fields fresh
- * from the edited text, every time.
+ * runs — see `./steps.ts`) regenerates all four §6.12b/D-21 fields plus
+ * `part_label` (Expansion §2.2, §3.1.2) fresh from the edited text, every time.
  */
 export function buildRecipeReplaceStepsStatements(db: D1Database, payload: RecipeReplaceStepsPayload): D1PreparedStatement[] {
   if (!Number.isFinite(payload.recipeId)) throw new Error('recipeId is required')
@@ -577,8 +592,8 @@ export function buildRecipeReplaceStepsStatements(db: D1Database, payload: Recip
     statements.push(
       db
         .prepare(
-          `INSERT INTO recipe_steps (recipe_id, step_number, text, duration_minutes, is_passive, depends_on_steps, station)
-           VALUES (?, ?, ?, ?, ?, ?, ?);`,
+          `INSERT INTO recipe_steps (recipe_id, step_number, text, duration_minutes, is_passive, depends_on_steps, station, part_label)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?);`,
         )
         .bind(
           payload.recipeId,
@@ -588,6 +603,7 @@ export function buildRecipeReplaceStepsStatements(db: D1Database, payload: Recip
           step.isPassive ? 1 : 0,
           JSON.stringify(step.dependsOnSteps),
           step.station,
+          step.partLabel,
         ),
     )
   }

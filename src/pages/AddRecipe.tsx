@@ -201,6 +201,7 @@ export function AddRecipe({ onUnauthorized }: { onUnauthorized: () => void }) {
         isPassive: s.isPassive,
         dependsOnSteps: s.dependsOnSteps,
         station: s.station,
+        partLabel: s.partLabel,
       })),
     })
 
@@ -408,7 +409,10 @@ function ConfirmStep({
           <h2 className="text-sm font-medium text-neutral-700">Steps</h2>
           <ol className="flex list-decimal flex-col gap-2 pl-5 text-sm text-neutral-700">
             {preview.steps.map((s) => (
-              <li key={s.stepNumber}>{s.text}</li>
+              <li key={s.stepNumber}>
+                {s.partLabel && <span className="mr-1.5 font-medium text-neutral-800">{s.partLabel}:</span>}
+                {s.text}
+              </li>
             ))}
           </ol>
         </section>

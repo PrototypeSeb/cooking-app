@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
+import type { MassDisplaySystem } from '../../shared/convert'
+import { formatScaleFactor } from '../../shared/scale'
 import { fetchRecipeDetail, imageUrl, OfflineError, submitOp, UnauthorizedError, type RecipeDetail as RecipeDetailType, type RecipeIngredientView } from '../lib/api'
 import { canGoBack, Link, navigate } from '../router'
 import { uniqueSlug } from '../lib/slug'
@@ -7,6 +9,7 @@ import { AddToPlanSheet } from '../components/AddToPlanSheet'
 import { PhotoStrip } from '../components/PhotoStrip'
 import { CookMode } from '../components/CookMode'
 import { IngredientDetailModal } from '../components/IngredientDetailModal'
+import { loadStoredMassDisplay, MeasurementsDrawer } from '../components/MeasurementsDrawer'
 import { SkeletonBlock, SkeletonText } from '../components/Skeleton'
 
 /**
@@ -121,6 +124,9 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
   const [cloning, setCloning] = useState(false)
   const [cloneError, setCloneError] = useState<string | null>(null)
   const [cookModeOpen, setCookModeOpen] = useState(false)
+  const [amountsOpen, setAmountsOpen] = useState(false)
+  const [scale, setScale] = useState(1)
+  const [massDisplay, setMassDisplay] = useState<MassDisplaySystem>(() => loadStoredMassDisplay())
   const [ingredientModalId, setIngredientModalId] = useState<number | null>(null)
   const [imageFailed, setImageFailed] = useState(false)
   const [confirmingDelete, setConfirmingDelete] = useState(false)
@@ -182,6 +188,8 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
     setRecipe(undefined)
     setError(false)
     setImageFailed(false)
+    setAmountsOpen(false)
+    setScale(1)
     fetchRecipeDetail(slug)
       .then((r) => {
         setRecipe(r)
@@ -404,7 +412,18 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
         )}
 
         <section className="flex flex-col gap-3">
-          <h2 className="text-sm font-medium text-neutral-700">Grocery items</h2>
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-medium text-neutral-700">Grocery items</h2>
+            {recipe.hasRecipe && recipe.ingredients.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setAmountsOpen(true)}
+                className="min-h-11 rounded-lg border border-neutral-300 px-3 py-2 text-xs font-medium text-neutral-700 tabular-nums hover:border-accent-400 hover:text-accent-700"
+              >
+                {Math.abs(scale - 1) > 0.005 ? `Amounts · ${formatScaleFactor(scale)}` : 'Amounts'}
+              </button>
+            )}
+          </div>
           <GroceryItemsBucket ingredients={recipe.ingredients} onSelect={setIngredientModalId} />
           {!recipe.hasRecipe && <NoRecipeYet />}
         </section>
@@ -420,7 +439,10 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
                       <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-accent-100 text-xs font-medium text-accent-700">
                         {step.stepNumber}
                       </span>
-                      <span className="pt-0.5">{step.text}</span>
+                      <span className="pt-0.5">
+                        {step.partLabel && <span className="mr-1.5 font-medium text-neutral-800">{step.partLabel}:</span>}
+                        {step.text}
+                      </span>
                     </li>
                   ))}
                 </ol>
@@ -489,7 +511,29 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
         </section>
       </div>
 
-      {cookModeOpen && <CookMode title={recipe.title} steps={recipe.steps} onClose={() => setCookModeOpen(false)} />}
+      {cookModeOpen && (
+        <CookMode
+          slug={recipe.slug}
+          title={recipe.title}
+          servings={recipe.servings}
+          ingredients={recipe.ingredients}
+          steps={recipe.steps}
+          components={recipe.components}
+          onClose={() => setCookModeOpen(false)}
+        />
+      )}
+
+      {amountsOpen && (
+        <MeasurementsDrawer
+          ingredients={recipe.ingredients}
+          baseServings={recipe.servings}
+          scale={scale}
+          onScaleChange={setScale}
+          massDisplay={massDisplay}
+          onMassDisplayChange={setMassDisplay}
+          onClose={() => setAmountsOpen(false)}
+        />
+      )}
 
       {ingredientModalId !== null && <IngredientDetailModal ingredientId={ingredientModalId} onClose={() => setIngredientModalId(null)} />}
 

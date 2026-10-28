@@ -581,7 +581,17 @@ interface EditStepLine {
 }
 
 function seedStepLines(steps: RecipeDetailType['steps']): EditStepLine[] {
-  return steps.map((s) => ({ key: nextKey(), text: s.text }))
+  const lines: EditStepLine[] = []
+  let lastPartLabel: string | null = null
+  for (const s of steps) {
+    const partLabel = s.partLabel ?? null
+    if (partLabel !== null && partLabel !== lastPartLabel) {
+      lines.push({ key: nextKey(), text: `${partLabel}:` })
+    }
+    lastPartLabel = partLabel
+    lines.push({ key: nextKey(), text: s.text })
+  }
+  return lines
 }
 
 // ── components ("Requires") ───────────────────────────────────────────
@@ -668,7 +678,7 @@ function ingredientsChanged(recipe: RecipeDetailType, ingredientLines: EditIngre
 }
 
 function stepsChanged(recipe: RecipeDetailType, stepLines: EditStepLine[]): boolean {
-  const originalTexts = recipe.steps.map((s) => s.text)
+  const originalTexts = seedStepLines(recipe.steps).map((s) => s.text)
   const currentTexts = stepLines.map((s) => s.text)
   return JSON.stringify(originalTexts) !== JSON.stringify(currentTexts)
 }
