@@ -5774,7 +5774,7 @@ Third phase of `Project Planning/Cooking-App-Expansion/PRD-EXPANSION.md`
 
 - 1,450 tests green (up from 1,446), 90 test files.
 - `npm run build` (`tsc -b && vite build`) and `npm run lint` (`oxlint`) clean (0 errors); Worker typecheck verified.
-- Deployed to Cloudflare production (`dd695f86-b2a5-44ae-9afd-06daf34d9ed4`).
+- Deployed to Cloudflare production (`1ef9f4b4-b2a5-44ae-9afd-06daf34d9ed4`).
 
 ### What the next session needs to know
 

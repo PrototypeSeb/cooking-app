@@ -6,7 +6,7 @@ building a feature. Do not re-derive decisions already logged there (§13).
 The Cooking App Expansion has been fully promoted into `docs/PRD.md` as the
 single source of truth.
 
-## Current state (2026-10-28, Session 17 — Phase E6 Grocery Streamlining, deployed `dd695f86`)
+## Current state (2026-10-28, Session 17 — Phase E6 Grocery Streamlining, deployed `1ef9f4b4`)
 
 Read the newest `docs/PROGRESS.md` entry ("Phase E6 — Grocery Streamlining (Mise Benchmark)").
 Phase E6 of `docs/PRD.md §10.1` shipped:
