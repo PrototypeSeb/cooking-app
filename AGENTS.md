@@ -6,10 +6,10 @@ building a feature. Do not re-derive decisions already logged there (§13).
 The Cooking App Expansion has been fully promoted into `docs/PRD.md` as the
 single source of truth.
 
-## Current state (2026-12-14, Session 22 — Culinary Synonym Lexicon & Fuzzy Duplicate Detector, verified locally — pending deploy)
+## Current state (2026-12-14, Session 22 — Culinary Synonym Lexicon & Fuzzy Duplicate Detector, deployed `5309646a`)
 
 Read the newest `docs/PROGRESS.md` entry ("Session 22 — Curated Culinary Synonym Lexicon & Bounded Fuzzy Duplicate Detector").
-Session 22 shipped Phase 3 (`D-45`) with zero D1 migrations and zero IndexedDB schema changes (verified locally across all checks, **not deployed yet** pending approval):
+Session 22 shipped Phase 3 (`D-45`) with zero D1 migrations and zero IndexedDB schema changes, and deployed Worker version `5309646a-6190-48d8-8cd0-13dd3f4fcfd7`:
 - **Curated culinary synonym lexicon (`shared/culinary-synonyms.ts`):** Zero-dependency static lexicon (~160+ groups, >400 canonicalized terms) with strict negative precision invariants (`Black Pepper` ≠ `Bell Pepper`, `Red Onion` ≠ `Green Onion`, `White Vinegar` ≠ `Rice Vinegar`, `Chicken Breast` ≠ `Chicken Thigh`, `Heavy Cream` ≠ `Sour Cream`, `Cilantro` ≠ `Culantro`), safe parenthetical resolution, `expandSynonymTerms`, and `matchesIngredientSearchWithSynonyms`.
 - **Bounded fuzzy duplicate detector (`shared/ingredient-fuzzy.ts`):** Optimal String Alignment Damerau-Levenshtein (`isBoundedTypoMatch`, `classifyIngredientPair`, `findSimilarMasterMatch`) guarded by `DIFFERENTIATOR_WORDS`, `DISTINCT_WORD_PAIRS`, and parenthetical checks.
 - **Matching, search, authoring & merge UX:** Wired synonyms into `import/match.ts` (`'synonym'` tier), `plans.ts` & `api.ts` search, `routes/duplicates.ts` (`synonym` + `typo` + `ingredient_duplicate_dismissals`), `IngredientCleanup.tsx` (`"Culinary synonym"` / `"Possible typo"` labels), non-blocking authoring warnings in `AddRecipe.tsx` / `EditRecipe.tsx` / `IngredientEditor.tsx`, and `"Merge into another ingredient"` in `IngredientEditor.tsx` edit mode.

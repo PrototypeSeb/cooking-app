@@ -5796,7 +5796,7 @@ Third phase of `Project Planning/Cooking-App-Expansion/PRD-EXPANSION.md`
 
 ---
 
-### Session 22 — Curated Culinary Synonym Lexicon & Bounded Fuzzy Duplicate Detector (Phase 3, Verified Locally — Pending Deploy)
+### Session 22 — Curated Culinary Synonym Lexicon & Bounded Fuzzy Duplicate Detector (Phase 3, deployed `5309646a`)
 
 **Goal:** Complete Phase 3 of the grocery duplication & ingredient identity overhaul (`D-45`) without bloating the household's `ingredients` table or adding any D1/IndexedDB migrations (`C-1`, `D-26`).
 
@@ -5818,7 +5818,7 @@ Third phase of `Project Planning/Cooking-App-Expansion/PRD-EXPANSION.md`
 - **Real-catalog dry-run calibration (`scripts/audit-duplicate-candidates.ts`, `npm run db:audit-duplicates`):**
   - Read-only `--local` (`468` ingredients, `0` dismissals): `0` active pairs surfaced; `16` raw near-edit-distance false positives blocked.
   - Read-only `--remote` (`491` ingredients, `14` stored dismissals): `3` high-signal synonym pairs surfaced (`#59 Annatto Powder (Bija)` ↔ `#483 Powdered Annatto`, `#284 Black Vinegar` ↔ `#479 Chinkiang`, `#297 Distilled White Vinegar` ↔ `#475 White Vinegar`), `0` false positives, and `16` raw near-edit-distance false positives blocked.
-- **Verification (pending deploy approval):**
+- **Verification & Rollout:**
   - `npm run test`: `97` test files, `1653` tests passed.
   - `npx tsc --noEmit -p workers/api/tsconfig.json`, `npm run typecheck:scripts`, and `npm run build` passed cleanly (`0` errors); `npx oxlint` across all `25` Phase 3 files reported `0` errors (`6` pre-existing `react-hooks/rules-of-hooks` errors remain in untouched `src/pages/Pick.tsx`).
-  - Zero D1 migrations, zero `--remote` writes, and Worker NOT deployed yet awaiting approval.
+  - Zero D1 migrations and zero `--remote` writes; deployed `cooking-app-api` version `5309646a-6190-48d8-8cd0-13dd3f4fcfd7` (`https://cooking.sebastianmoronta.com/health` `200`, `/` `200`, unauthenticated `/api/cleanup/duplicates` `401`).
