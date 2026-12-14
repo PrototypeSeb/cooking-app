@@ -846,6 +846,31 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
     )
   }
 
+  const activeRecommendationSlots = useMemo(() => {
+    if (slots.length === 0) return RECOMMENDATION_SLOTS
+    return RECOMMENDATION_SLOTS.filter((s) => slots.includes(s))
+  }, [slots])
+
+  const recommendationCards = useMemo(() => {
+    return (result?.cards ?? []).filter((c) => activeRecommendationSlots.includes(c.slot))
+  }, [result?.cards, activeRecommendationSlots])
+
+  const requestedRecommendationCount = useMemo(() => {
+    return activeRecommendationSlots.reduce((n, s) => n + requestedCountFor(s), 0)
+  }, [activeRecommendationSlots, slots])
+
+  const recommendationShortfalls = useMemo(() => {
+    return (result?.shortfalls ?? []).filter((s) => activeRecommendationSlots.includes(s.slot))
+  }, [result?.shortfalls, activeRecommendationSlots])
+
+  const batchCards = useMemo(() => {
+    return (result?.cards ?? []).filter((c) => c.slot === 'batch_prep')
+  }, [result?.cards])
+
+  const batchShortfalls = useMemo(() => {
+    return (result?.shortfalls ?? []).filter((s) => s.slot === 'batch_prep')
+  }, [result?.shortfalls])
+
   if (offline) {
     return (
       <div className="mx-auto w-full max-w-3xl px-4 pt-10 pb-28 text-center sm:px-6 lg:max-w-4xl lg:pt-8 lg:pb-10">
@@ -865,35 +890,11 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
    */
   const neededComponents = plan?.requiredComponents ?? []
 
-  const activeRecommendationSlots = useMemo(() => {
-    if (slots.length === 0) return RECOMMENDATION_SLOTS
-    return RECOMMENDATION_SLOTS.filter((s) => slots.includes(s))
-  }, [slots])
-
-  const recommendationCards = useMemo(() => {
-    return (result?.cards ?? []).filter((c) => activeRecommendationSlots.includes(c.slot))
-  }, [result?.cards, activeRecommendationSlots])
-
-  const requestedRecommendationCount = useMemo(() => {
-    return activeRecommendationSlots.reduce((n, s) => n + requestedCountFor(s), 0)
-  }, [activeRecommendationSlots, slots])
-
-  const recommendationShortfalls = useMemo(() => {
-    return (result?.shortfalls ?? []).filter((s) => activeRecommendationSlots.includes(s.slot))
-  }, [result?.shortfalls, activeRecommendationSlots])
-
   const carriesBreakfast = activeRecommendationSlots.includes('breakfast')
   const hasRotation = carriesBreakfast && (result?.breakfasts.length ?? 0) > 0
   const hasNudge = carriesBreakfast && result?.nudge != null && !nudgeDismissed
 
-  const batchCards = useMemo(() => {
-    return (result?.cards ?? []).filter((c) => c.slot === 'batch_prep')
-  }, [result?.cards])
-
   const requestedBatchPrepCount = requestedCountFor('batch_prep')
-  const batchShortfalls = useMemo(() => {
-    return (result?.shortfalls ?? []).filter((s) => s.slot === 'batch_prep')
-  }, [result?.shortfalls])
   const hasNeededComponents = neededComponents.length > 0
 
   function renderSuggestionsSection() {
@@ -975,7 +976,11 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
           </ul>
         )}
 
-        {requestedRecommendationCount > 0 && recommendationCards.length === 0 && !busy && (
+        {result === null && !error && (
+          <p className="px-1.5 py-2 text-[13px] font-semibold text-neutral-600">Finding suggestions…</p>
+        )}
+
+        {result !== null && requestedRecommendationCount > 0 && recommendationCards.length === 0 && !busy && (
           <p className="px-1.5 text-[13px] font-semibold text-neutral-600">
             Nothing matches — loosen a filter, or clear them all above.
           </p>
@@ -1029,7 +1034,7 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
           </ul>
         )}
 
-        {requestedBatchPrepCount > 0 && batchCards.length === 0 && !hasNeededComponents && !busy && (
+        {result !== null && requestedBatchPrepCount > 0 && batchCards.length === 0 && !hasNeededComponents && !busy && (
           <p className="px-1.5 text-[13px] font-semibold text-neutral-600">
             Nothing matches for batch prep — loosen a filter, or clear them all above.
           </p>
@@ -1051,7 +1056,7 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
         </button>
         <div className="min-w-0 flex-1">
           <h1 className="text-[20px] leading-[1.1]">What are we eating?</h1>
-          <p className="text-[11.5px] font-bold tracking-[0.05em] text-neutral-600">search, or reroll any section</p>
+          <p className="text-[11.5px] font-bold tracking-[0.05em] text-neutral-600">Search, or reroll any section</p>
         </div>
       </div>
 

@@ -12,8 +12,9 @@
  */
 import { getCachedGroceryList, getCachedIngredientMaster, getCachedPlan, getCachedRecipe, hasCachedSessionData, pruneRecipeCache, setCachedGroceryList, setCachedIngredientMaster, setCachedPlan, setCachedRecipe } from './offline/cache'
 import { pruneThumbCache, warmThumbCache } from './offline/images'
-import { enqueueOp, setReconciler } from './offline/queue'
+import { enqueueOp, setDemoOpPatcher, setReconciler, setUnauthorizedHandler } from './offline/queue'
 import { fetchWithTimeout, isOnline } from './offline/network-status'
+import { isDemoMode, registerDemoResetHook, setDemoMode } from './demo'
 import { recordTiming } from './timing'
 import { matchesIngredientSearchWithSynonyms } from '../../shared/culinary-synonyms'
 import type { QuantityBucket } from '../../shared/ingredients'
@@ -146,9 +147,14 @@ async function staleWhileRevalidate<T>(getCached: () => Promise<T | undefined>, 
       ok: true,
       at: new Date().toISOString(),
     })
-    refresh().catch((err) => {
-      if (err instanceof UnauthorizedError) notifyUnauthorized()
-    })
+    // In Option B2 Demo Mode, the server Demo D1 is strictly read-only and
+    // local edits live in IndexedDB — skip background revalidation so server
+    // reads never clobber the visitor's local check-offs or meal-pool edits.
+    if (!isDemoMode()) {
+      refresh().catch((err) => {
+        if (err instanceof UnauthorizedError) notifyUnauthorized()
+      })
+    }
     return cached
   }
   return refresh()
@@ -221,7 +227,8 @@ export async function checkSession(): Promise<boolean> {
   try {
     const res = await fetchWithTimeout('/api/session')
     if (!res.ok) return false
-    const body = (await res.json()) as { authenticated: boolean }
+    const body = (await res.json()) as { authenticated: boolean; demoMode?: boolean }
+    setDemoMode(Boolean(body.demoMode))
     return body.authenticated
   } catch {
     return hasCachedSessionData()
@@ -237,17 +244,34 @@ export async function checkSession(): Promise<boolean> {
  * way (issuing a session needs the server), so this is purely about not
  * hanging or crashing, not about an offline fallback.
  */
-export async function submitPasscode(passcode: string): Promise<boolean> {
+export type PasscodeResult = 'ok' | 'invalid' | 'error'
+
+export async function submitPasscodeResult(passcode: string): Promise<PasscodeResult> {
   try {
     const res = await fetchWithTimeout('/api/session', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ passcode }),
     })
-    return res.ok
+    if (res.ok) return 'ok'
+    if (res.status === 401) return 'invalid'
+    return 'error'
   } catch {
-    return false
+    return 'error'
   }
+}
+
+export async function submitPasscode(passcode: string): Promise<boolean> {
+  return (await submitPasscodeResult(passcode)) === 'ok'
+}
+
+export async function logout(): Promise<void> {
+  try {
+    await fetchWithTimeout('/api/session', { method: 'DELETE' })
+  } catch {
+    // Still transition client state to unauthenticated even if offline/errored.
+  }
+  notifyUnauthorized()
 }
 
 // §8.4a follow-up: `fetchRecipes` has no offline cache (see the class
@@ -555,12 +579,20 @@ export interface GroceryList {
   unbuiltMeals?: string[]
 }
 
+let groceryRefreshInFlight: Promise<GroceryList> | null = null
+
 async function refreshGroceryList(): Promise<GroceryList> {
-  const res = await apiFetch('/api/grocery-list')
-  if (!res.ok) throw new Error(`Failed to load grocery list: ${res.status}`)
-  const list: GroceryList = await res.json()
-  void setCachedGroceryList(list)
-  return list
+  if (groceryRefreshInFlight) return groceryRefreshInFlight
+  groceryRefreshInFlight = (async () => {
+    const res = await apiFetch('/api/grocery-list')
+    if (!res.ok) throw new Error(`Failed to load grocery list: ${res.status}`)
+    const list: GroceryList = await res.json()
+    void setCachedGroceryList(list)
+    return list
+  })().finally(() => {
+    groceryRefreshInFlight = null
+  })
+  return groceryRefreshInFlight
 }
 
 /** §8.4a: cache-first, background-revalidated — see `staleWhileRevalidate`'s header. */
@@ -1134,10 +1166,23 @@ export interface Pantry {
   settings: Record<string, string>
 }
 
+let demoPantryCache: Pantry | null = null
+let demoSettingsCache: AppSettings | null = null
+let demoTempEntryId = -100
+
+registerDemoResetHook(() => {
+  demoPantryCache = null
+  demoSettingsCache = null
+  demoTempEntryId = -100
+})
+
 export async function fetchPantry(): Promise<Pantry> {
+  if (isDemoMode() && demoPantryCache) return demoPantryCache
   const res = await apiFetch('/api/pantry', undefined, SLOW_READ_TIMEOUT_MS)
   if (!res.ok) throw new Error('Failed to load the pantry')
-  return res.json()
+  const pantry: Pantry = await res.json()
+  if (isDemoMode()) demoPantryCache = pantry
+  return pantry
 }
 
 export interface RotationEntryView {
@@ -1155,9 +1200,12 @@ export interface AppSettings {
 }
 
 export async function fetchSettings(): Promise<AppSettings> {
+  if (isDemoMode() && demoSettingsCache) return demoSettingsCache
   const res = await apiFetch('/api/settings', undefined, SLOW_READ_TIMEOUT_MS)
   if (!res.ok) throw new Error('Failed to load settings')
-  return res.json()
+  const settings: AppSettings = await res.json()
+  if (isDemoMode()) demoSettingsCache = settings
+  return settings
 }
 
 // ── Phase 8: in-app ingredient cleanup (docs/PROGRESS.md's "Held for
@@ -1305,6 +1353,129 @@ export async function fetchRecipeGaps(): Promise<RecipeGapQueue> {
 // the acceptance test's "signal restored" moment.
 setReconciler(async () => {
   await Promise.allSettled([refreshPlan(), refreshGroceryList()])
+})
+setUnauthorizedHandler(notifyUnauthorized)
+setDemoOpPatcher(async (op) => {
+  // Keep Pantry, Settings, and plan.add_entry / plan.start_new interactive in
+  // the browser-local Option B2 demo sandbox without writing to Demo D1.
+  if (op.type === 'pantry.set_status' && demoPantryCache) {
+    const { ingredientId, status, manualOverride } = op.payload as {
+      ingredientId: number
+      status: PantryStatus
+      manualOverride?: boolean
+    }
+    demoPantryCache = {
+      ...demoPantryCache,
+      categories: demoPantryCache.categories.map((cat) => {
+        const items = cat.items.map((item) =>
+          item.ingredientId === ingredientId
+            ? { ...item, status, manualOverride: manualOverride ?? item.manualOverride }
+            : item,
+        )
+        return {
+          ...cat,
+          items,
+          inStock: items.filter((i) => i.status === 'in_stock').length,
+          low: items.filter((i) => i.status === 'low').length,
+          outOfStock: items.filter((i) => i.status === 'out_of_stock').length,
+        }
+      }),
+    }
+  } else if (op.type === 'pantry.bulk_set_status' && demoPantryCache) {
+    const { ingredientIds, status } = op.payload as { ingredientIds: number[]; status: PantryStatus }
+    const idSet = new Set(ingredientIds)
+    demoPantryCache = {
+      ...demoPantryCache,
+      categories: demoPantryCache.categories.map((cat) => {
+        const items = cat.items.map((item) => (idSet.has(item.ingredientId) ? { ...item, status } : item))
+        return {
+          ...cat,
+          items,
+          inStock: items.filter((i) => i.status === 'in_stock').length,
+          low: items.filter((i) => i.status === 'low').length,
+          outOfStock: items.filter((i) => i.status === 'out_of_stock').length,
+        }
+      }),
+    }
+  } else if (op.type === 'component.set_stock') {
+    const { recipeId, inStock } = op.payload as { recipeId: number; inStock: boolean }
+    if (demoPantryCache) {
+      demoPantryCache = {
+        ...demoPantryCache,
+        components: demoPantryCache.components.map((c) =>
+          c.recipeId === recipeId ? { ...c, inStock, expired: false, madeAt: inStock ? op.clientTs : null } : c,
+        ),
+      }
+    }
+    const plan = await getCachedPlan()
+    if (plan) {
+      const comp = demoPantryCache?.components.find((c) => c.recipeId === recipeId)
+      const nextFreezer = inStock
+        ? plan.freezer.some((f) => f.recipeId === recipeId)
+          ? plan.freezer
+          : comp
+            ? [...plan.freezer, { recipeId, slug: comp.slug, title: comp.title, expiresAt: comp.expiresAt, heroImageKey: null }]
+            : plan.freezer
+        : plan.freezer.filter((f) => f.recipeId !== recipeId)
+      await setCachedPlan({ ...plan, freezer: nextFreezer })
+    }
+  } else if (op.type === 'plan.add_entry') {
+    const { recipeId, slot } = op.payload as { recipeId: number; slot: Slot }
+    const plan = await getCachedPlan()
+    if (plan) {
+      const catalog = lastRecipesBody ?? (await fetchRecipes().catch(() => []))
+      const r = catalog.find((item) => item.id === recipeId)
+      if (r) {
+        const entry: PlanEntry = {
+          id: --demoTempEntryId,
+          recipeId: r.id,
+          recipeSlug: r.slug,
+          recipeTitle: r.title,
+          heroImageKey: r.heroImageKey,
+          mealType: r.mealType,
+          cuisine: r.cuisine,
+          cookTimeMinutes: r.cookTimeMinutes,
+          isComponent: r.isComponent,
+          assignedDate: null,
+          slot,
+          status: 'planned',
+          autoAdded: Boolean(op.payload.autoAdded),
+          warnings: [],
+        }
+        await setCachedPlan({ ...plan, entries: [...plan.entries, entry] })
+      }
+    }
+  } else if (op.type === 'plan.start_new') {
+    const plan = await getCachedPlan()
+    if (plan) {
+      await setCachedPlan({ ...plan, entries: [], requiredComponents: [] })
+    }
+  } else if (op.type === 'settings.set' && demoSettingsCache) {
+    const { key, value } = op.payload as { key: string; value: string }
+    demoSettingsCache = {
+      ...demoSettingsCache,
+      settings: { ...demoSettingsCache.settings, [key]: value },
+    }
+  } else if (op.type === 'rotation.remove' && demoSettingsCache) {
+    const { recipeId } = op.payload as { recipeId: number }
+    demoSettingsCache = {
+      ...demoSettingsCache,
+      rotation: demoSettingsCache.rotation.filter((r) => r.recipeId !== recipeId),
+    }
+  } else if (op.type === 'rotation.add' && demoSettingsCache) {
+    const { recipeId } = op.payload as { recipeId: number }
+    const catalog = lastRecipesBody ?? []
+    const r = catalog.find((item) => item.id === recipeId)
+    if (r && !demoSettingsCache.rotation.some((e) => e.recipeId === recipeId)) {
+      demoSettingsCache = {
+        ...demoSettingsCache,
+        rotation: [
+          ...demoSettingsCache.rotation,
+          { recipeId: r.id, position: demoSettingsCache.rotation.length, title: r.title, slug: r.slug, autoJoined: false },
+        ],
+      }
+    }
+  }
 })
 
 // ── Phase 4: recipe import (§6.8) ───────────────────────────────────────

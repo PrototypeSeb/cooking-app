@@ -130,6 +130,18 @@ describe('Pick — the suggestions build themselves on arrival', () => {
     expect(request.maxCookTime).toBeNull()
   })
 
+  it('does not flash "Nothing matches" before the initial pick response resolves', async () => {
+    vi.spyOn(api, 'fetchPickOptions').mockResolvedValue(makeOptions())
+    vi.spyOn(api, 'requestPick').mockImplementation(() => new Promise(() => {}))
+    vi.spyOn(api, 'fetchPlan').mockResolvedValue(makePlan())
+    vi.spyOn(api, 'fetchRecipes').mockResolvedValue([])
+
+    render(<Pick onUnauthorized={vi.fn()} />)
+
+    expect(await screen.findByText('Finding suggestions…')).toBeInTheDocument()
+    expect(screen.queryByText(/Nothing matches/)).not.toBeInTheDocument()
+  })
+
   it('says so within the section when nothing matches, not by blanking the whole page', async () => {
     await renderBoard([cardA])
     const requestPick = vi.mocked(api.requestPick)

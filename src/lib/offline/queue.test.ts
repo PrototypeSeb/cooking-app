@@ -230,3 +230,59 @@ describe('opsFlushTimeoutMs', () => {
     expect(opsFlushTimeoutMs(100_000)).toBe(20_000)
   })
 })
+
+describe('queue hardening — 401, 4xx poison pill, and offline manual check-off folding', () => {
+  it('invokes unauthorized handler on 401 instead of looping silently', async () => {
+    const { queue } = await setup()
+    const onUnauth = vi.fn()
+    queue.setUnauthorizedHandler(onUnauth)
+    vi.stubGlobal('fetch', offlineFetch())
+    await queue.enqueueOp('grocery.set_status', { itemId: 1, status: 'bought' })
+
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({ ok: false, status: 401 } as Response)))
+    await queue.flushQueue()
+
+    expect(onUnauth).toHaveBeenCalledTimes(1)
+    expect((await queue.getQueueStatus()).pendingCount).toBe(1)
+  })
+
+  it('marks ops failed on terminal 400 response so they do not retry forever', async () => {
+    const { queue } = await setup()
+    vi.stubGlobal('fetch', offlineFetch())
+    await queue.enqueueOp('grocery.set_status', { itemId: 1, status: 'bought' })
+
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({ ok: false, status: 400 } as Response)))
+    await queue.flushQueue()
+
+    const status = await queue.getQueueStatus()
+    expect(status.pendingCount).toBe(0)
+    expect(status.failed).toHaveLength(1)
+    expect(status.failed[0].lastError).toMatch(/400/)
+  })
+
+  it('folds an offline check-off on a temp-id manual item into the pending grocery.add_manual op', async () => {
+    const { idb, cache, queue } = await setup()
+    await cache.setCachedGroceryList({
+      listId: 1,
+      planId: 1,
+      completedAt: null,
+      items: [],
+      staples: [],
+    })
+    vi.stubGlobal('fetch', offlineFetch())
+
+    await queue.enqueueOp('grocery.add_manual', { ingredientId: null, displayName: 'Paper Towels' })
+    const listAfterAdd = await cache.getCachedGroceryList()
+    const addedTempId = listAfterAdd!.items[0].id
+    expect(addedTempId).toBeLessThan(0)
+
+    const ok = await queue.enqueueOp('grocery.set_status', { itemId: addedTempId, status: 'bought' })
+    expect(ok).toBe(true)
+
+    const all = await idb.idbGetAll<{ opId: string; type: string; payload: Record<string, unknown> }>(idb.STORE_OUTBOX)
+    expect(all).toHaveLength(1)
+    expect(all[0].type).toBe('grocery.add_manual')
+    expect(all[0].payload.status).toBe('bought')
+    expect((await cache.getCachedGroceryList())!.items[0].status).toBe('bought')
+  })
+})

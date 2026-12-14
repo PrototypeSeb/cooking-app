@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import type { MassDisplaySystem } from '../../shared/convert'
 import { detectTimerSpans, formatTimerChipLabel, type TimerSpan } from '../../shared/durations'
 import { formatScaledIngredient, formatScaleFactor, SCALE_PRESETS } from '../../shared/scale'
@@ -841,7 +842,7 @@ export function CookMode({
   const visibleDockTimers = dockExpanded ? activeDockTimers : activeDockTimers.slice(0, 3)
   const hiddenDockCount = Math.max(0, activeDockTimers.length - visibleDockTimers.length)
 
-  return (
+  const content = (
     <div
       className="fixed inset-0 z-50 flex flex-col bg-neutral-0"
       role="dialog"
@@ -1568,4 +1569,6 @@ export function CookMode({
       )}
     </div>
   )
+
+  return typeof document !== 'undefined' ? createPortal(content, document.body) : content
 }

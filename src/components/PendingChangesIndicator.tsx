@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
+import type { OpType } from '../lib/api'
 import { discardFailedOp, getQueueStatus, subscribeQueueStatus, type OutboxOp, type QueueStatus } from '../lib/offline/queue'
 
-const OP_LABELS: Record<string, string> = {
+const OP_LABELS: Record<OpType, string> = {
   'plan.add_entry': 'Add to plan',
   'plan.move_entry': 'Move meal',
   'plan.remove_entry': 'Remove meal',
@@ -14,8 +15,6 @@ const OP_LABELS: Record<string, string> = {
   'grocery.complete_trip': 'Complete trip',
   'pantry.set_status': 'Pantry update',
   'pantry.bulk_set_status': 'Pantry sweep',
-  'pantry.set_override': 'Pantry list override',
-  'pantry.set_sourcing': 'Pantry restock setting',
   'component.set_stock': 'Freezer stock update',
   'breakfast.resolve_suggestion': 'Breakfast suggestion',
   'rotation.add': 'Add to breakfast rotation',
@@ -23,23 +22,28 @@ const OP_LABELS: Record<string, string> = {
   'rotation.reorder': 'Reorder breakfast rotation',
   'settings.set': 'Settings change',
   'recipe.create': 'Save new recipe',
+  'recipe.clone': 'Clone recipe',
   'recipe.update': 'Update recipe details',
   'recipe.replace_ingredients': 'Update recipe ingredients',
   'recipe.replace_steps': 'Update recipe steps',
   'recipe.replace_components': 'Update recipe components',
-  'recipe.delete': 'Delete recipe',
-  'recipe.set_verified': 'Confirm recipe quantities',
   'recipe.set_hero_image': 'Set recipe cover photo',
-  'recipe.delete_image': 'Delete recipe photo',
+  'recipe.delete': 'Delete recipe',
+  'ingredient.link_text': 'Link ingredient text',
+  'ingredient.unlink_text': 'Unlink ingredient text',
+  'text.set_never_purchase': 'Never-buy text rule',
+  'ingredient.set_never_purchase': 'Never-buy ingredient rule',
   'ingredient.create': 'Add ingredient',
+  'ingredient.create_from_text': 'Create ingredient from text',
+  'ingredient.split_text': 'Split ingredient text',
   'ingredient.update': 'Update ingredient',
-  'ingredient.delete': 'Delete ingredient',
   'ingredient.merge': 'Combine duplicate ingredients',
-  'ingredient.set_substitutes': 'Update ingredient substitutes',
   'ingredient.set_nutrition': 'Update ingredient nutrition',
   'ingredient.clear_nutrition': 'Clear ingredient nutrition',
   'ingredient.set_unit_weight': 'Save unit weight',
-  'ingredient.delete_unit_weight': 'Remove unit weight',
+  'ingredient.clear_unit_weight': 'Remove unit weight',
+  'ingredient.dismiss_duplicate': 'Dismiss duplicate suggestion',
+  'ingredient.undismiss_duplicate': 'Restore duplicate suggestion',
 }
 
 function FailedOpRow({ op, onDiscarded }: { op: OutboxOp; onDiscarded: () => void }) {
@@ -82,7 +86,7 @@ export function PendingChangesIndicator() {
   const [open, setOpen] = useState(false)
 
   useEffect(() => {
-    getQueueStatus().then(setStatus)
+    getQueueStatus().then(setStatus).catch(() => {})
     return subscribeQueueStatus(setStatus)
   }, [])
 

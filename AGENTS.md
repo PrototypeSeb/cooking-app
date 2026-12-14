@@ -608,14 +608,8 @@ anything safe-area/viewport. The load-bearing parts:
 ## Earlier state (2026-08-19, Blend draft 3)
 
 **The Blend redesign shipped, then was corrected to draft 3** — the whole
-app relaid out from `Redesign C - Blend.dc.html` (Claude Design project
-`7bd2c005-3847-4423-9677-23bd0a5ce532`). Read the two newest entries in
-docs/PROGRESS.md before touching any screen.
-
-> **The zip in `docs/` is a snapshot, not the source.** The first pass was
-> built from it and shipped several iterations behind. Always fetch the
-> design file through `DesignSync get_file` from the project, even when a
-> local copy is sitting right there.
+app relaid out from the Blend draft 3 design direction. Read the two newest
+entries in docs/PROGRESS.md before touching any screen.
 
 Draft 3 specifics that are easy to undo by accident:
 

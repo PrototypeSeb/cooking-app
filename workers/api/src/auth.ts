@@ -58,7 +58,7 @@ export async function verifyPasscode(provided: string, expected: string): Promis
 }
 
 export async function verifySessionCookie(cookieHeader: string | null, passcode: string): Promise<boolean> {
-  if (!cookieHeader) return false
+  if (!cookieHeader || !passcode) return false
   const token = parseCookie(cookieHeader, COOKIE_NAME)
   if (!token) return false
   const expected = await issueSessionToken(passcode)
@@ -76,6 +76,12 @@ export function parseCookie(cookieHeader: string, name: string): string | null {
 
 export function buildSessionCookie(token: string, isHttps: boolean): string {
   const attrs = [`${COOKIE_NAME}=${token}`, 'Path=/', 'HttpOnly', 'SameSite=Lax', `Max-Age=${ONE_YEAR_SECONDS}`]
+  if (isHttps) attrs.push('Secure')
+  return attrs.join('; ')
+}
+
+export function buildClearSessionCookie(isHttps: boolean): string {
+  const attrs = [`${COOKIE_NAME}=`, 'Path=/', 'HttpOnly', 'SameSite=Lax', 'Max-Age=0']
   if (isHttps) attrs.push('Secure')
   return attrs.join('; ')
 }

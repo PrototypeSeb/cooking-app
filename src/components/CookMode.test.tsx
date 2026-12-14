@@ -43,14 +43,17 @@ describe('CookMode', () => {
     expect(screen.getByText('Weeknight Chili')).toBeInTheDocument()
   })
 
-  it('keeps single-part DOM identical to Phase E1 (no part switcher, no Overview button)', () => {
+  it('keeps single-part DOM identical to Phase E1 (no part switcher, no Overview button) and portals to body', () => {
     localStorage.setItem('cook-knuckle-hint-shown', '1')
-    const { container } = render(<CookMode title="Weeknight Chili" steps={steps} onClose={vi.fn()} />)
+    const { container, baseElement } = render(<CookMode title="Weeknight Chili" steps={steps} onClose={vi.fn()} />)
 
+    const dialog = screen.getByRole('dialog', { name: 'Cook Mode — Weeknight Chili' })
+    expect(dialog.parentElement).toBe(document.body)
+    expect(container.querySelector('[role="dialog"]')).toBeNull()
     expect(screen.queryByRole('navigation', { name: 'Recipe parts' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Overview' })).not.toBeInTheDocument()
-    expect(container.querySelectorAll('header > *')).toHaveLength(2)
-    expect(container.querySelector('header > button[aria-label="Close Cook Mode"]')).not.toBeNull()
+    expect(baseElement.querySelectorAll('header > *')).toHaveLength(2)
+    expect(baseElement.querySelector('header > button[aria-label="Close Cook Mode"]')).not.toBeNull()
   })
 
   it('moves forward and backward between steps, clamping at both ends', () => {

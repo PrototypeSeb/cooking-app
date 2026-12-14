@@ -216,4 +216,93 @@ describe('getDuplicateIngredients — end-to-end dismissals & counts', () => {
     expect(body.pairs[0].a.name).toBe('Green Onion')
     expect(body.pairs[0].b.name).toBe('Scallion')
   })
+
+  it('matches brute-force classifyPair identically and stays fast on 500+ ingredients', async () => {
+    const curated = [
+      'Scallions',
+      'Scallion',
+      'Olive Oil',
+      'Extra Virgin Olive Oil',
+      'Green Onion',
+      'Spring Onion',
+      'Greek Yogurt',
+      'Greek Yoghurt',
+      'Monterey Jack',
+      'Monterrey Jack',
+      'Avocado',
+      'Avacado',
+      'Bread Crumbs',
+      'Breadcrumbs',
+      'Annatto Powder (Bija)',
+      'Powdered Annatto',
+      'Black Vinegar',
+      'Chinkiang',
+      'Distilled White Vinegar',
+      'White Vinegar',
+      'Rice Vinegar',
+      'Cilantro',
+      'Culantro (Recao)',
+      'Tomato (Big)',
+      'Tomato (Roma)',
+      'Tomato (Cherry)',
+      'Chicken Breast',
+      'Chicken Thigh',
+      'Black Pepper',
+      'Bell Pepper',
+      'Flour',
+      'All Purpose Flour',
+    ]
+    const rows = curated.map((name, idx) => ing(idx + 1, name, idx % 5))
+    // Pad out to 520 realistic distinct ingredient names to mirror production scale
+    const adjectives = ['Smoked', 'Organic', 'Roasted', 'Diced', 'Whole', 'Dried', 'Sweet', 'Spicy', 'Wild', 'Aged']
+    const bases = ['Artichoke', 'Asparagus', 'Barley', 'Buckwheat', 'Cardamom', 'Cashew', 'Chestnut', 'Endive', 'Fennel', 'Hazelnut', 'Jackfruit', 'Kohlrabi', 'Kumquat', 'Leek', 'Lentil', 'Lychee', 'Marjoram', 'Millet', 'Nectarine', 'Okra', 'Papaya', 'Parsnip', 'Persimmon', 'Pistachio', 'Pomegranate', 'Quince', 'Radicchio', 'Rhubarb', 'Saffron', 'Salsify', 'Sorghum', 'Tamarind', 'Tarragon', 'Tomatillo', 'Turnip', 'Watercress', 'Yam', 'Zest', 'Bulgur', 'Couscous', 'Edamame', 'Farro', 'Freekeh', 'Jicama', 'Kefir', 'Kimchi', 'Miso', 'Nori', 'Polenta']
+    let nextId = rows.length + 1
+    for (let i = 0; rows.length < 520; i++) {
+      const name = `${adjectives[i % adjectives.length]} ${bases[Math.floor(i / adjectives.length) % bases.length]} ${Math.floor(i / (adjectives.length * bases.length)) || ''}`.trim()
+      rows.push(ing(nextId++, name, i % 7))
+    }
+
+    // Compare indexed output against brute-force classifyPair over the curated subset
+    const expectedKeys = new Set<string>()
+    for (let i = 0; i < curated.length; i++) {
+      for (let j = i + 1; j < curated.length; j++) {
+        const k = classifyPair(curated[i], curated[j])
+        if (k) expectedKeys.add(`${i + 1}:${j + 1}:${k}`)
+      }
+    }
+
+    const dbCurated = {
+      prepare: (sql: string) => ({
+        all: async () => ({
+          results: sql.includes('ingredient_duplicate_dismissals') ? [] : rows.slice(0, curated.length),
+        }),
+      }),
+    } as unknown as D1Database
+    const resCurated = await getDuplicateIngredients(dbCurated)
+    const bodyCurated = (await resCurated.json()) as {
+      pairs: Array<{ kind: string; a: { ingredientId: number }; b: { ingredientId: number } }>
+    }
+    const actualKeys = new Set(
+      bodyCurated.pairs.map((p) => {
+        const lo = Math.min(p.a.ingredientId, p.b.ingredientId)
+        const hi = Math.max(p.a.ingredientId, p.b.ingredientId)
+        return `${lo}:${hi}:${p.kind}`
+      }),
+    )
+    expect(actualKeys).toEqual(expectedKeys)
+
+    // Performance check on 520 rows
+    const db520 = {
+      prepare: (sql: string) => ({
+        all: async () => ({
+          results: sql.includes('ingredient_duplicate_dismissals') ? [] : rows,
+        }),
+      }),
+    } as unknown as D1Database
+    const t0 = performance.now()
+    const res520 = await getDuplicateIngredients(db520)
+    const elapsedMs = performance.now() - t0
+    expect(res520.status).toBe(200)
+    expect(elapsedMs).toBeLessThan(100)
+  })
 })

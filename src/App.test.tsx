@@ -27,7 +27,7 @@ describe('App', () => {
 
   it('reveals the library once the correct passcode is submitted', async () => {
     vi.spyOn(api, 'checkSession').mockResolvedValue(false)
-    vi.spyOn(api, 'submitPasscode').mockResolvedValue(true)
+    vi.spyOn(api, 'submitPasscodeResult').mockResolvedValue('ok')
     vi.spyOn(api, 'fetchRecipes').mockResolvedValue([])
 
     render(<App />)
@@ -36,6 +36,28 @@ describe('App', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Enter' }))
 
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Recipes' })).toBeInTheDocument())
+  })
+
+  it('distinguishes a wrong passcode from a server/network error', async () => {
+    vi.spyOn(api, 'checkSession').mockResolvedValue(false)
+    const submitSpy = vi.spyOn(api, 'submitPasscodeResult').mockResolvedValueOnce('invalid').mockResolvedValueOnce('error')
+
+    render(<App />)
+    const input = await screen.findByLabelText('Household passcode')
+    fireEvent.change(input, { target: { value: '0000' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Enter' }))
+
+    expect(await screen.findByText("That passcode didn't work — try again.")).toBeInTheDocument()
+    expect(input).toHaveValue('')
+
+    fireEvent.change(input, { target: { value: '1234' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Enter' }))
+
+    expect(
+      await screen.findByText("Couldn't reach the server — check your connection and try again."),
+    ).toBeInTheDocument()
+    expect(input).toHaveValue('1234')
+    expect(submitSpy).toHaveBeenCalledTimes(2)
   })
 
   it('renders both the phone tab bar and the desktop rail — CSS (lg:hidden / hidden lg:flex) switches between them, which jsdom does not evaluate, so both are expected in the DOM at once', async () => {

@@ -81,29 +81,51 @@ export class ImportFetchError extends Error {
  * because it's the one piece of "fetching" logic worth unit-testing on its
  * own; everything else in `fetchRecipeHtml` needs a real `fetch`.
  */
+function isPrivateIpv4(a: number, b: number): boolean {
+  if (a === 0) return true // 0.0.0.0/8 unspecified
+  if (a === 10) return true // 10.0.0.0/8
+  if (a === 100 && b >= 64 && b <= 127) return true // 100.64.0.0/10 CGNAT
+  if (a === 127) return true // 127.0.0.0/8 loopback
+  if (a === 169 && b === 254) return true // 169.254.0.0/16 link-local / cloud metadata
+  if (a === 172 && b >= 16 && b <= 31) return true // 172.16.0.0/12
+  if (a === 192 && b === 168) return true // 192.168.0.0/16
+  if (a === 198 && (b === 18 || b === 19)) return true // 198.18.0.0/15 benchmark
+  if (a >= 224) return true // multicast / reserved
+  return false
+}
+
 export function isBlockedHost(hostname: string): boolean {
-  const host = hostname.toLowerCase()
+  const host = hostname.toLowerCase().replace(/\.+$/, '')
   // URL#hostname returns IPv6 literals bracketed, e.g. "[::1]".
   const stripped = host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host
 
   if (stripped === 'localhost' || stripped.endsWith('.localhost')) return true
   if (stripped.endsWith('.local')) return true
+  if (stripped === 'metadata.google.internal' || stripped === 'metadata.goog') return true
   if (stripped === '0.0.0.0') return true
 
   // IPv6 loopback / unspecified / link-local / unique-local.
   if (stripped === '::1' || stripped === '::') return true
-  if (stripped.startsWith('fe80:')) return true
+  if (stripped.startsWith('fe80:') || /^fe[89ab][0-9a-f]:/.test(stripped)) return true
   if (/^f[cd][0-9a-f]{2}:/.test(stripped)) return true
+
+  // IPv4-mapped IPv6 literals — both dotted (`::ffff:127.0.0.1`) and URL-normalized
+  // hex form (`::ffff:7f00:1`).
+  if (stripped.startsWith('::ffff:')) {
+    const tail = stripped.slice(7)
+    const dotted = tail.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
+    if (dotted) return isPrivateIpv4(Number(dotted[1]), Number(dotted[2]))
+    const hex = tail.match(/^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/)
+    if (hex) {
+      const hi = parseInt(hex[1], 16)
+      return isPrivateIpv4((hi >> 8) & 0xff, hi & 0xff)
+    }
+    return true
+  }
 
   const ipv4 = stripped.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
   if (ipv4) {
-    const a = Number(ipv4[1])
-    const b = Number(ipv4[2])
-    if (a === 127) return true // 127.0.0.0/8 loopback
-    if (a === 10) return true // 10.0.0.0/8
-    if (a === 169 && b === 254) return true // 169.254.0.0/16 link-local
-    if (a === 172 && b >= 16 && b <= 31) return true // 172.16.0.0/12
-    if (a === 192 && b === 168) return true // 192.168.0.0/16
+    return isPrivateIpv4(Number(ipv4[1]), Number(ipv4[2]))
   }
 
   return false
@@ -133,9 +155,9 @@ export function assertPublicHttpUrl(raw: string): URL {
  * cut-off HTML document is likely to have broken/partial JSON-LD anyway, so
  * there's nothing honest to parse from it.
  */
-async function readBodyCapped(response: Response, controller: AbortController): Promise<string> {
+async function readBytesCapped(response: Response, controller: AbortController, maxBytes: number): Promise<Uint8Array> {
   const body = response.body
-  if (!body) return ''
+  if (!body) return new Uint8Array(0)
 
   const reader = body.getReader()
   const chunks: Uint8Array[] = []
@@ -148,9 +170,9 @@ async function readBodyCapped(response: Response, controller: AbortController): 
       if (!value || value.byteLength === 0) continue
 
       total += value.byteLength
-      if (total > MAX_RESPONSE_BYTES) {
+      if (total > maxBytes) {
         await reader.cancel().catch(() => {})
-        throw new ImportFetchError('too_large', `Response exceeded the ${MAX_RESPONSE_BYTES} byte import cap`)
+        throw new ImportFetchError('too_large', `Response exceeded the ${maxBytes} byte import cap`)
       }
       chunks.push(value)
     }
@@ -172,21 +194,32 @@ async function readBodyCapped(response: Response, controller: AbortController): 
     merged.set(chunk, offset)
     offset += chunk.byteLength
   }
-  return new TextDecoder('utf-8').decode(merged)
+  return merged
+}
+
+export interface FetchPublicBytesOptions {
+  accept: string
+  userAgent?: string
+  maxBytes: number
+  timeoutMs?: number
+  maxRedirects?: number
 }
 
 /**
- * Fetches a recipe page's raw HTML. Bounded in every dimension described in
- * the file header: scheme + host validated (and re-validated on every
- * redirect hop), one shared `AbortController` timeout across the whole
- * call, redirects capped and followed manually (so each hop's target gets
- * the same host check as the original URL), body size actively capped
- * while streaming.
+ * Reusable SSRF-hardened, timeout-bounded, streaming-size-capped fetcher used
+ * by both HTML recipe scraping and remote cover-photo imports (`routes/photos.ts`).
+ * Validates the initial URL and every manual redirect hop through
+ * `assertPublicHttpUrl`, and never buffers unbounded response bodies.
  */
-export async function fetchRecipeHtml(url: string): Promise<string> {
+export async function fetchPublicBytesCapped(
+  url: string,
+  options: FetchPublicBytesOptions,
+): Promise<{ bytes: Uint8Array; contentType: string | null; finalUrl: string }> {
   let current = assertPublicHttpUrl(url)
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS)
+  const timeoutMs = options.timeoutMs ?? FETCH_TIMEOUT_MS
+  const maxRedirects = options.maxRedirects ?? MAX_REDIRECTS
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
 
   try {
     for (let redirects = 0; ; redirects++) {
@@ -196,8 +229,8 @@ export async function fetchRecipeHtml(url: string): Promise<string> {
           signal: controller.signal,
           redirect: 'manual',
           headers: {
-            'user-agent': USER_AGENT,
-            accept: 'text/html,application/xhtml+xml',
+            'user-agent': options.userAgent ?? USER_AGENT,
+            accept: options.accept,
           },
         })
       } catch (err) {
@@ -212,11 +245,9 @@ export async function fetchRecipeHtml(url: string): Promise<string> {
         if (!location) {
           throw new ImportFetchError('http_error', `Redirect with no Location header from ${current.toString()}`, response.status)
         }
-        if (redirects >= MAX_REDIRECTS) {
-          throw new ImportFetchError('too_many_redirects', `Exceeded ${MAX_REDIRECTS} redirects fetching ${url}`)
+        if (redirects >= maxRedirects) {
+          throw new ImportFetchError('too_many_redirects', `Exceeded ${maxRedirects} redirects fetching ${url}`)
         }
-        // Re-run the full public-URL check on the redirect target — it can
-        // point anywhere, including a host the original URL didn't.
         current = assertPublicHttpUrl(new URL(location, current).toString())
         continue
       }
@@ -225,11 +256,35 @@ export async function fetchRecipeHtml(url: string): Promise<string> {
         throw new ImportFetchError('http_error', `${current.toString()} responded ${response.status}`, response.status)
       }
 
-      return await readBodyCapped(response, controller)
+      const bytes = await readBytesCapped(response, controller, options.maxBytes)
+      return {
+        bytes,
+        contentType: response.headers.get('content-type'),
+        finalUrl: current.toString(),
+      }
     }
   } finally {
     clearTimeout(timer)
   }
+}
+
+/**
+ * Fetches a recipe page's raw HTML. Bounded in every dimension described in
+ * the file header: scheme + host validated (and re-validated on every
+ * redirect hop), one shared `AbortController` timeout across the whole
+ * call, redirects capped and followed manually (so each hop's target gets
+ * the same host check as the original URL), body size actively capped
+ * while streaming.
+ */
+export async function fetchRecipeHtml(url: string): Promise<string> {
+  const { bytes } = await fetchPublicBytesCapped(url, {
+    accept: 'text/html,application/xhtml+xml',
+    userAgent: USER_AGENT,
+    maxBytes: MAX_RESPONSE_BYTES,
+    timeoutMs: FETCH_TIMEOUT_MS,
+    maxRedirects: MAX_REDIRECTS,
+  })
+  return new TextDecoder('utf-8').decode(bytes)
 }
 
 // ---------------------------------------------------------------------------

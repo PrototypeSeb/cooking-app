@@ -12,6 +12,7 @@ import {
   type SkipReason,
 } from '../lib/api'
 import { formatAmount } from '../lib/format'
+import { formatStoreName } from '../lib/demo'
 import { groceryLocationLabel, groupByAisle, groupByStoreAndAisle, locationTint, STORE_ORDER } from '../lib/grocery-groups'
 import { getCachedGroceryList, subscribeCacheChanged } from '../lib/offline/cache'
 import { isMassUnit } from '../../shared/convert'
@@ -484,7 +485,7 @@ function ItemRow({
             )}
             {showStore && (
               <span className="text-[12px] font-semibold text-neutral-500">
-                · usually {groceryLocationLabel(item.store)}
+                · usually {formatStoreName(groceryLocationLabel(item.store))}
               </span>
             )}
           </div>
@@ -956,7 +957,7 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
               }
               className={`inline-flex min-h-11 items-center rounded-full px-3.5 text-[12.5px] font-bold ${on ? 'bg-sage-700 text-white hover:bg-sage-800' : 'bg-neutral-100 text-neutral-700 hover:bg-neutral-200'}`}
             >
-              {store}
+              {formatStoreName(store)}
             </button>
           )
         })}
@@ -1041,12 +1042,12 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
                 type="button"
                 onClick={() => toggleCollapsed(setCollapsedStores, storeGroup.store)}
                 aria-expanded={!collapsed}
-                aria-label={`${collapsed ? 'Expand' : 'Collapse'} ${storeGroup.store}${collapsed ? `, ${storeGroup.items.length} needed` : ''}`}
+                aria-label={`${collapsed ? 'Expand' : 'Collapse'} ${formatStoreName(storeGroup.store)}${collapsed ? `, ${storeGroup.items.length} needed` : ''}`}
                 className="flex min-h-11 items-center justify-between gap-2 rounded-2xl px-1 text-left hover:bg-neutral-50"
               >
                 <h2 className="flex items-center gap-2.5 text-[19px]">
                   <span aria-hidden className="h-[13px] w-[13px] shrink-0 rounded-full" style={{ background: locationTint(storeGroup.store) }} />
-                  {storeGroup.store}
+                  {formatStoreName(storeGroup.store)}
                   {(storeGroup.store === 'GMart' || storeGroup.store === 'Compare Foods') && (
                     <span className="rounded-full bg-accent-100 px-2 py-0.5 text-[10px] font-bold text-accent-800">Specialty trip</span>
                   )}

@@ -134,7 +134,7 @@ export function PoolBucketList({
         </ul>
       ) : (
         <p className="px-1.5 pt-2 pb-2.5 text-[13px] font-semibold text-neutral-600">
-          Nothing in this bucket yet — plan a meal from the + button below.
+          Nothing in this bucket yet — plan a meal using the + button.
         </p>
       )}
 

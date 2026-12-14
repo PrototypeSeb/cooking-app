@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { formatStoreName } from '../lib/demo'
 import { searchIngredients, submitOp, type IngredientSearchResult } from '../lib/api'
 import { useVisualViewport } from '../lib/useVisualViewport'
 import { IconClose, IconPlus } from './BlendIcons'
@@ -143,7 +144,7 @@ export function QuickAddSearch({
 
   const typed = query.trim().length
   const metaFor = (i: IngredientSearchResult) =>
-    outMode ? 'MARK OUT · ADD TO NEXT LIST' : [i.defaultStore, i.groceryLocation[0]].filter(Boolean).join(' · ').toUpperCase()
+    outMode ? 'MARK OUT · ADD TO NEXT LIST' : [i.defaultStore ? formatStoreName(i.defaultStore) : null, i.groceryLocation[0]].filter(Boolean).join(' · ').toUpperCase()
 
   return (
     <>

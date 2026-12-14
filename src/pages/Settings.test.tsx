@@ -93,4 +93,69 @@ describe('Settings — Hub Cards and Refresh', () => {
       expect(fetchPantry).toHaveBeenCalledTimes(2)
     })
   })
+
+  it('uses singular grammar for count of 1 and wires Sign out to logout()', async () => {
+    vi.spyOn(api, 'fetchRecipes').mockResolvedValue([])
+    vi.spyOn(api, 'fetchSettings').mockResolvedValue({ rotation: [], settings: {} })
+    vi.spyOn(api, 'fetchCleanupQueue').mockResolvedValue({
+      totals: { groups: 1, lines: 1, suggested: 1, undecided: 0 },
+      groups: [],
+    })
+    vi.spyOn(api, 'fetchDuplicateIngredients').mockResolvedValue({
+      totals: { pairs: 0, identical: 0, vague: 0 },
+      truncated: false,
+      pairs: [],
+    })
+    vi.spyOn(api, 'fetchRecipeGaps').mockResolvedValue({
+      totals: { photo: 1, steps: 0, source: 0, mealType: 0, cuisine: 0, cookTime: 0, ingredients: 0 },
+      recipes: [
+        {
+          recipeId: 1,
+          title: 'Recipe A',
+          slug: 'recipe-a',
+          isComponent: false,
+          gaps: { photo: true, steps: false, source: false, mealType: false, cuisine: false, cookTime: false, ingredients: false },
+        },
+      ],
+    })
+    vi.spyOn(api, 'fetchPantry').mockResolvedValue({
+      categories: [
+        {
+          name: 'Spices',
+          inStock: 0,
+          low: 0,
+          outOfStock: 1,
+          probablyOut: 0,
+          items: [
+            {
+              ingredientId: 1,
+              name: 'Pepper',
+              status: 'out_of_stock',
+              lastPurchasedAt: null,
+              lastAuditedAt: null,
+              manualOverride: false,
+              sourcingType: 'Auto-Trigger',
+              usageFrequency: null,
+              defaultStore: null,
+              preferredBrand: null,
+              probablyOut: false,
+            },
+          ],
+        },
+      ],
+      overdue: [],
+      components: [],
+      settings: {},
+    })
+    const logoutSpy = vi.spyOn(api, 'logout').mockResolvedValue(undefined)
+
+    render(<Settings onUnauthorized={vi.fn()} />)
+
+    expect(await screen.findByText("1 recipe line isn't linked to an ingredient yet")).toBeInTheDocument()
+    expect(screen.getByText('1 recipe needs something')).toBeInTheDocument()
+    expect(screen.getByText('1 staple is marked out of stock')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }))
+    await waitFor(() => expect(logoutSpy).toHaveBeenCalledTimes(1))
+  })
 })

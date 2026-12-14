@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { imageUrl, submitOp, type RecipeSummary } from '../lib/api'
 import { inferSlot, SLOT_SECTION_LABELS } from '../lib/slots'
 import { Link } from '../router'
-import { IconPlus, getCuisineFlag } from './BlendIcons'
+import { IconCheck, IconPlus, getCuisineFlag } from './BlendIcons'
 import { recipeAccent, RecipeTile } from './RecipePlaceholderArt'
 
 /**
@@ -29,30 +29,47 @@ import { recipeAccent, RecipeTile } from './RecipePlaceholderArt'
  * discovered later on the pool screen.
  */
 
+function formatCookTimeMeta(minutes: number | null): string | null {
+  if (minutes === null) return 'Time unknown'
+  if (minutes <= 0) return null
+  return `${minutes} min`
+}
+
 /** Shared by both layouts: fires `plan.add_entry` and reports what
  * happened in the caller's own words. Returns the section name so the
  * caller's toast can say "Added to Dinners" rather than a bare "Added". */
-function useAddToPool(recipe: RecipeSummary, onAdded: (message: string) => void) {
+function useAddToPool(recipe: RecipeSummary, onAdded: (message: string, recipeId?: number) => void) {
   const [adding, setAdding] = useState(false)
+  const [justAdded, setJustAdded] = useState(false)
 
   async function add() {
     setAdding(true)
     const slot = inferSlot(recipe.mealType, recipe.isComponent)
     const ok = await submitOp('plan.add_entry', { recipeId: recipe.id, slot, assignedDate: null })
     setAdding(false)
-    if (ok) onAdded(`Added ${recipe.title} to ${SLOT_SECTION_LABELS[slot]}`)
+    if (ok) {
+      setJustAdded(true)
+      onAdded(`Added ${recipe.title} to ${SLOT_SECTION_LABELS[slot]}`, recipe.id)
+    }
   }
 
-  return { adding, add }
+  return { adding, justAdded, add }
 }
 
-export function RecipeCard({ recipe, onAdded }: { recipe: RecipeSummary; onAdded: (message: string) => void }) {
+export function RecipeCard({
+  recipe,
+  inPlan = false,
+  onAdded,
+}: {
+  recipe: RecipeSummary
+  inPlan?: boolean
+  onAdded: (message: string, recipeId?: number) => void
+}) {
   const [imageFailed, setImageFailed] = useState(false)
-  const { adding, add } = useAddToPool(recipe, onAdded)
+  const { adding, justAdded, add } = useAddToPool(recipe, onAdded)
+  const planned = inPlan || justAdded
 
-  const meta = [recipe.mealType, recipe.cookTimeMinutes !== null ? `${recipe.cookTimeMinutes} min` : 'Time unknown']
-    .filter(Boolean)
-    .join(' · ')
+  const meta = [recipe.mealType, formatCookTimeMeta(recipe.cookTimeMinutes)].filter(Boolean).join(' · ')
 
   return (
     <div className="flex flex-col overflow-hidden rounded-[28px] bg-neutral-0 shadow-sm shadow-neutral-900/8 transition-shadow hover:shadow-md hover:shadow-neutral-900/12 motion-reduce:transition-none">
@@ -109,11 +126,22 @@ export function RecipeCard({ recipe, onAdded }: { recipe: RecipeSummary; onAdded
         <button
           type="button"
           onClick={add}
-          disabled={adding}
-          className="flex min-h-11 items-center gap-1.5 text-[12px] font-bold text-accent-800 disabled:opacity-50"
+          disabled={adding || planned}
+          className={`flex min-h-11 items-center gap-1.5 text-[12px] font-bold ${
+            planned ? 'text-sage-800' : 'text-accent-800 disabled:opacity-50'
+          }`}
         >
-          <IconPlus size={13} strokeWidth={3.4} />
-          {adding ? 'Adding…' : 'Add to plan'}
+          {planned ? (
+            <>
+              <IconCheck size={13} strokeWidth={3.4} />
+              In plan
+            </>
+          ) : (
+            <>
+              <IconPlus size={13} strokeWidth={3.4} />
+              {adding ? 'Adding…' : 'Add to plan'}
+            </>
+          )}
         </button>
       </div>
     </div>
@@ -128,12 +156,19 @@ export function RecipeCard({ recipe, onAdded }: { recipe: RecipeSummary; onAdded
  * unlike the card it's never clamped — and as of 2026-09-10 it gets the
  * width the letter blob used to take.
  */
-export function RecipeListRow({ recipe, onAdded }: { recipe: RecipeSummary; onAdded: (message: string) => void }) {
-  const { adding, add } = useAddToPool(recipe, onAdded)
+export function RecipeListRow({
+  recipe,
+  inPlan = false,
+  onAdded,
+}: {
+  recipe: RecipeSummary
+  inPlan?: boolean
+  onAdded: (message: string, recipeId?: number) => void
+}) {
+  const { adding, justAdded, add } = useAddToPool(recipe, onAdded)
+  const planned = inPlan || justAdded
 
-  const meta = [recipe.mealType, recipe.cookTimeMinutes !== null ? `${recipe.cookTimeMinutes} min` : 'Time unknown', recipe.cuisine]
-    .filter(Boolean)
-    .join(' · ')
+  const meta = [recipe.mealType, formatCookTimeMeta(recipe.cookTimeMinutes), recipe.cuisine].filter(Boolean).join(' · ')
 
   return (
     /* The 44px letter blob that used to lead this row is gone (2026-09-10).
@@ -168,11 +203,13 @@ export function RecipeListRow({ recipe, onAdded }: { recipe: RecipeSummary; onAd
       <button
         type="button"
         onClick={add}
-        disabled={adding}
-        aria-label={`Add ${recipe.title} to plan`}
-        className="m-1 flex h-11 w-11 shrink-0 items-center justify-center self-center rounded-full bg-neutral-50 text-accent-800 disabled:opacity-50"
+        disabled={adding || planned}
+        aria-label={planned ? `${recipe.title} is in the plan` : `Add ${recipe.title} to plan`}
+        className={`m-1 flex h-11 w-11 shrink-0 items-center justify-center self-center rounded-full ${
+          planned ? 'bg-sage-100 text-sage-800' : 'bg-neutral-50 text-accent-800 disabled:opacity-50'
+        }`}
       >
-        <IconPlus size={18} strokeWidth={3.2} />
+        {planned ? <IconCheck size={16} strokeWidth={3.2} /> : <IconPlus size={18} strokeWidth={3.2} />}
       </button>
     </li>
   )

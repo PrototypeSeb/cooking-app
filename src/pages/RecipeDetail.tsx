@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { MassDisplaySystem } from '../../shared/convert'
 import { formatScaleFactor } from '../../shared/scale'
+import { isSafeHttpUrl } from '../../shared/url'
 import { fetchRecipeDetail, imageUrl, OfflineError, submitOp, UnauthorizedError, type RecipeDetail as RecipeDetailType, type RecipeIngredientView } from '../lib/api'
+import { clearCachedRecipe } from '../lib/offline/cache'
 import { canGoBack, Link, navigate } from '../router'
 import { uniqueSlug } from '../lib/slug'
 import { RecipePlaceholderArt } from '../components/RecipePlaceholderArt'
@@ -151,8 +153,12 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
     setDeleteError(null)
     const ok = await submitOp('recipe.delete', { recipeId: recipe.id })
     setDeleting(false)
-    if (ok) navigate('/recipes')
-    else setDeleteError("Couldn't delete that recipe.")
+    if (ok) {
+      await clearCachedRecipe(slug).catch(() => {})
+      navigate('/recipes')
+    } else {
+      setDeleteError("Couldn't delete that recipe.")
+    }
   }
 
   /**
@@ -309,7 +315,7 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
                 <span>{recipe.cuisine}</span>
               </span>
             )}
-            {recipe.cookTimeMinutes !== null && (
+            {recipe.cookTimeMinutes !== null && recipe.cookTimeMinutes > 0 && (
               <>
                 <span aria-hidden>·</span>
                 <span>{recipe.cookTimeMinutes} min</span>
@@ -326,12 +332,12 @@ export function RecipeDetail({ slug, onUnauthorized }: { slug: string; onUnautho
           {(recipe.sourceCitation || recipe.sourceUrl) && (
             <p className="text-sm text-neutral-600">
               Source:{' '}
-              {recipe.sourceUrl ? (
-                <a href={recipe.sourceUrl} target="_blank" rel="noreferrer" className="text-accent-800 hover:underline">
+              {recipe.sourceUrl && isSafeHttpUrl(recipe.sourceUrl) ? (
+                <a href={recipe.sourceUrl} target="_blank" rel="noopener noreferrer" className="text-accent-800 hover:underline">
                   {recipe.sourceUrl}
                 </a>
               ) : (
-                recipe.sourceCitation
+                (recipe.sourceCitation ?? recipe.sourceUrl)
               )}
             </p>
           )}

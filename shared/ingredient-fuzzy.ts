@@ -15,7 +15,7 @@
  *   `DISTINCT_WORD_PAIRS`, and differing parentheticals.
  */
 import { canonicalIngredientKey, normalizeIngredientText, singularizeWord } from './ingredients.ts'
-import { areCulinarySynonyms } from './culinary-synonyms.ts'
+import { areCulinarySynonyms, getSynonymGroupId } from './culinary-synonyms.ts'
 
 export type DuplicateKind = 'identical' | 'contained' | 'synonym' | 'typo'
 
@@ -356,4 +356,287 @@ export function findSimilarMasterMatch<T extends { id?: number; name: string; al
   }
 
   return null
+}
+
+/**
+ * Fast character-multiset lower bound for Damerau-Levenshtein distance.
+ * Every insert/delete/substitute shifts excess counts by at most 1 and a
+ * transposition shifts counts by 0, so `max(excessA, excessB) <= dist(a, b)`
+ * always holds without ever rejecting a true match.
+ */
+function charMultisetExceedsBound(a: string, b: string, maxDist: number): boolean {
+  const counts = new Map<number, number>()
+  for (let i = 0; i < a.length; i++) {
+    const code = a.charCodeAt(i)
+    counts.set(code, (counts.get(code) ?? 0) + 1)
+  }
+  for (let i = 0; i < b.length; i++) {
+    const code = b.charCodeAt(i)
+    counts.set(code, (counts.get(code) ?? 0) - 1)
+  }
+  let pos = 0
+  let neg = 0
+  for (const v of counts.values()) {
+    if (v > 0) pos += v
+    else if (v < 0) neg -= v
+    if (pos > maxDist || neg > maxDist) return true
+  }
+  return false
+}
+
+export interface IndexedDuplicateMatch {
+  indexA: number
+  indexB: number
+  kind: DuplicateKind
+}
+
+const KIND_RANK: Record<DuplicateKind, number> = {
+  identical: 0,
+  contained: 1,
+  synonym: 2,
+  typo: 3,
+}
+
+/**
+ * Indexed batch duplicate detector mathematically equivalent to running
+ * `classifyIngredientPair` on every `(i, j)` pair, but running in near-O(n)
+ * time so Cloudflare Workers' 10 ms free-tier CPU limit is never exceeded on
+ * 500+ row catalogs.
+ *
+ * Precomputes normalized tokens, canonical keys, parentheticals, and synonym
+ * group IDs once per item, then generates candidate pairs strictly through
+ * lossless buckets:
+ * - `identical`: exact `identityKey` bucket
+ * - `contained`: shared `headNoun` bucket
+ * - `synonym`: shared curated `synGroupId` bucket
+ * - `typo`: exact joined-string bucket (concatenation matches), leave-one-out
+ *   token-slot buckets (multi-word), and length-bounded single-word comparison
+ *   guarded by a lossless multiset lower bound before Damerau-Levenshtein.
+ */
+export function findDuplicatePairs<T extends { name: string }>(
+  items: readonly T[],
+  shouldSkip?: (a: T, b: T) => boolean,
+): IndexedDuplicateMatch[] {
+  const n = items.length
+  if (n < 2) return []
+
+  interface Precomputed {
+    idx: number
+    sigWords: string[]
+    sigSet: Set<string>
+    idKey: string
+    headNoun: string | null
+    synGroupId: number | null
+    canon: string
+    tokens: string[]
+    joined: string
+    paren: string | null
+  }
+
+  const pre: Precomputed[] = new Array(n)
+  const byIdKey = new Map<string, number[]>()
+  const byHeadNoun = new Map<string, number[]>()
+  const bySynGroup = new Map<number, number[]>()
+  const byJoined = new Map<string, number[]>()
+  const byMultiWordSlot = new Map<string, number[]>()
+  const singleWordsByLen = new Map<number, number[]>()
+
+  const pushBucket = <K>(map: Map<K, number[]>, key: K, idx: number) => {
+    const arr = map.get(key)
+    if (arr) arr.push(idx)
+    else map.set(key, [idx])
+  }
+
+  for (let i = 0; i < n; i++) {
+    const name = items[i].name
+    const sigWords = significantWords(name)
+    const idKey = sigWords.join(' ')
+    const headNoun = sigWords.length > 0 ? sigWords[sigWords.length - 1] : null
+    const synGroupId = getSynonymGroupId(name)
+    const canon = canonicalIngredientKey(name)
+    const tokens = canon ? canon.split(' ').filter(Boolean) : []
+    const joined = tokens.join('')
+    const paren = extractParenthetical(name)
+
+    pre[i] = {
+      idx: i,
+      sigWords,
+      sigSet: new Set(sigWords),
+      idKey,
+      headNoun,
+      synGroupId,
+      canon,
+      tokens,
+      joined,
+      paren,
+    }
+
+    if (sigWords.length > 0) {
+      pushBucket(byIdKey, idKey, i)
+      if (headNoun !== null) pushBucket(byHeadNoun, headNoun, i)
+    }
+    if (synGroupId !== null) {
+      pushBucket(bySynGroup, synGroupId, i)
+    }
+    if (canon) {
+      if (joined.length >= 6) pushBucket(byJoined, joined, i)
+      if (tokens.length === 1 && tokens[0].length >= 5) {
+        pushBucket(singleWordsByLen, tokens[0].length, i)
+      } else if (tokens.length >= 2) {
+        const k = tokens.length
+        for (let pos = 0; pos < k; pos++) {
+          const left = pos === 0 ? '' : tokens.slice(0, pos).join(' ')
+          const right = pos === k - 1 ? '' : tokens.slice(pos + 1).join(' ')
+          pushBucket(byMultiWordSlot, `${k}|${pos}|${left}|${right}`, i)
+        }
+      }
+    }
+  }
+
+  const bestKindByPair = new Map<number, DuplicateKind>()
+  const record = (i: number, j: number, kind: DuplicateKind) => {
+    const a = i < j ? i : j
+    const b = i < j ? j : i
+    if (shouldSkip?.(items[a], items[b])) return
+    const key = a * n + b
+    const existing = bestKindByPair.get(key)
+    if (existing === undefined || KIND_RANK[kind] < KIND_RANK[existing]) {
+      bestKindByPair.set(key, kind)
+    }
+  }
+
+  // 1. identical
+  for (const bucket of byIdKey.values()) {
+    if (bucket.length < 2) continue
+    for (let x = 0; x < bucket.length; x++) {
+      for (let y = x + 1; y < bucket.length; y++) {
+        record(bucket[x], bucket[y], 'identical')
+      }
+    }
+  }
+
+  // 2. contained (same head noun, all extra words are QUALIFIERS)
+  for (const bucket of byHeadNoun.values()) {
+    if (bucket.length < 2) continue
+    for (let x = 0; x < bucket.length; x++) {
+      for (let y = x + 1; y < bucket.length; y++) {
+        const pi = pre[bucket[x]]
+        const pj = pre[bucket[y]]
+        if (pi.idKey === pj.idKey) continue
+        const [shortSide, longSide] = pi.sigWords.length <= pj.sigWords.length ? [pi, pj] : [pj, pi]
+        if (shortSide.sigWords.length === longSide.sigWords.length) continue
+        if (!shortSide.sigWords.every((w) => longSide.sigSet.has(w))) continue
+        let allQualifiers = true
+        let extraCount = 0
+        for (const w of longSide.sigWords) {
+          if (!shortSide.sigSet.has(w)) {
+            extraCount++
+            if (!QUALIFIERS.has(w)) {
+              allQualifiers = false
+              break
+            }
+          }
+        }
+        if (extraCount > 0 && allQualifiers) {
+          record(pi.idx, pj.idx, 'contained')
+        }
+      }
+    }
+  }
+
+  // 3. synonym (same curated synonym group)
+  for (const bucket of bySynGroup.values()) {
+    if (bucket.length < 2) continue
+    for (let x = 0; x < bucket.length; x++) {
+      for (let y = x + 1; y < bucket.length; y++) {
+        const pi = pre[bucket[x]]
+        const pj = pre[bucket[y]]
+        if (pi.sigWords.length === 0 || pj.sigWords.length === 0) continue
+        record(pi.idx, pj.idx, 'synonym')
+      }
+    }
+  }
+
+  const checkWordTypo = (pi: Precomputed, pj: Precomputed, wa: string, wb: string) => {
+    if (pi.sigWords.length === 0 || pj.sigWords.length === 0) return
+    if (pi.canon === pj.canon) return
+    if (pi.paren !== null && pj.paren !== null && pi.paren !== pj.paren) return
+    if (wa === wb) return
+    const minLen = Math.min(wa.length, wb.length)
+    if (minLen < 5) return
+    const maxDist = minLen >= 9 ? 2 : 1
+    if (Math.abs(wa.length - wb.length) > maxDist) return
+    if (DISTINCT_WORD_PAIRS.has(pairKey(wa, wb))) return
+    if (DIFFERENTIATOR_WORDS.has(wa) && DIFFERENTIATOR_WORDS.has(wb)) return
+    if ((DIFFERENTIATOR_WORDS.has(wa) && wa.length <= 4) || (DIFFERENTIATOR_WORDS.has(wb) && wb.length <= 4)) return
+    if (charMultisetExceedsBound(wa, wb, maxDist)) return
+    const dist = damerauLevenshtein(wa, wb)
+    if (dist <= maxDist) {
+      record(pi.idx, pj.idx, 'typo')
+    }
+  }
+
+  // 4a. typo — concatenation matches (`Bread Crumbs` vs `Breadcrumbs`)
+  for (const bucket of byJoined.values()) {
+    if (bucket.length < 2) continue
+    for (let x = 0; x < bucket.length; x++) {
+      for (let y = x + 1; y < bucket.length; y++) {
+        const pi = pre[bucket[x]]
+        const pj = pre[bucket[y]]
+        if (pi.sigWords.length === 0 || pj.sigWords.length === 0) continue
+        if (pi.canon === pj.canon) continue
+        if (pi.tokens.length === pj.tokens.length) continue
+        if (pi.paren !== null && pj.paren !== null && pi.paren !== pj.paren) continue
+        record(pi.idx, pj.idx, 'typo')
+      }
+    }
+  }
+
+  // 4b. typo — multi-word names differing in exactly 1 token
+  for (const [slotKey, bucket] of byMultiWordSlot.entries()) {
+    if (bucket.length < 2) continue
+    const pos = Number(slotKey.split('|', 2)[1])
+    for (let x = 0; x < bucket.length; x++) {
+      for (let y = x + 1; y < bucket.length; y++) {
+        const pi = pre[bucket[x]]
+        const pj = pre[bucket[y]]
+        checkWordTypo(pi, pj, pi.tokens[pos], pj.tokens[pos])
+      }
+    }
+  }
+
+  // 4c. typo — single-word names (length >= 5), length-bucketed
+  const lengths = [...singleWordsByLen.keys()].sort((a, b) => a - b)
+  for (const len of lengths) {
+    const bucketA = singleWordsByLen.get(len)!
+    // Same length
+    for (let x = 0; x < bucketA.length; x++) {
+      for (let y = x + 1; y < bucketA.length; y++) {
+        const pi = pre[bucketA[x]]
+        const pj = pre[bucketA[y]]
+        checkWordTypo(pi, pj, pi.tokens[0], pj.tokens[0])
+      }
+    }
+    // Length + 1 (always valid for minLen >= 5), and Length + 2 (only valid when minLen >= 9)
+    const maxDelta = len >= 9 ? 2 : 1
+    for (let delta = 1; delta <= maxDelta; delta++) {
+      const bucketB = singleWordsByLen.get(len + delta)
+      if (!bucketB) continue
+      for (const idxA of bucketA) {
+        const pi = pre[idxA]
+        for (const idxB of bucketB) {
+          const pj = pre[idxB]
+          checkWordTypo(pi, pj, pi.tokens[0], pj.tokens[0])
+        }
+      }
+    }
+  }
+
+  const out: IndexedDuplicateMatch[] = []
+  for (const [key, kind] of bestKindByPair.entries()) {
+    const indexA = Math.floor(key / n)
+    const indexB = key % n
+    out.push({ indexA, indexB, kind })
+  }
+  return out
 }

@@ -62,6 +62,7 @@ import {
   type IngredientUpdatePayload,
 } from '../lib/api'
 import { findSimilarMasterMatch } from '../../shared/ingredient-fuzzy'
+import { formatStoreName } from '../lib/demo'
 import { STORES as STORE_OPTIONS } from '../lib/stores'
 import { navigate } from '../router'
 
@@ -530,7 +531,7 @@ export function IngredientEditor({
           <option value="">No usual store</option>
           {STORE_OPTIONS.map((store) => (
             <option key={store} value={store}>
-              {store}
+              {formatStoreName(store)}
             </option>
           ))}
         </select>

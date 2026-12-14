@@ -39,5 +39,12 @@ Thumbs.db
 # Archived source scans — large, non-code assets
 archive/cookbook-scans/
 
+# One-shot nutrition review scratch files (approved.json stays tracked)
+data/nutrition/candidates.json
+data/nutrition/review.html
+
+# Local harness config
+.claude/launch.json
+
 # Local D1 SQL exports
 /backup-*.sql

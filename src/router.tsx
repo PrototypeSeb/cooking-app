@@ -50,14 +50,30 @@ export type Route =
   | { name: 'ingredientNew' }
   | { name: 'ingredientEdit'; id: number }
 
+function safeDecodeSlug(raw: string): string | null {
+  try {
+    return decodeURIComponent(raw)
+  } catch {
+    return null
+  }
+}
+
 export function parsePath(pathname: string): Route {
   // Matched before the plain detail route below — otherwise `/edit` would
   // just fall into detailMatch's `[^/]+` and get swallowed as part of the
   // slug, or (once that failed) fall through to the bare library route.
   const editMatch = pathname.match(/^\/recipes\/([^/]+)\/edit\/?$/)
-  if (editMatch) return { name: 'edit', slug: decodeURIComponent(editMatch[1]) }
+  if (editMatch) {
+    const slug = safeDecodeSlug(editMatch[1])
+    if (slug !== null) return { name: 'edit', slug }
+    return { name: 'library' }
+  }
   const detailMatch = pathname.match(/^\/recipes\/([^/]+)\/?$/)
-  if (detailMatch) return { name: 'detail', slug: decodeURIComponent(detailMatch[1]) }
+  if (detailMatch) {
+    const slug = safeDecodeSlug(detailMatch[1])
+    if (slug !== null) return { name: 'detail', slug }
+    return { name: 'library' }
+  }
   if (pathname.startsWith('/recipes')) return { name: 'library' }
   if (pathname.startsWith('/plan')) return { name: 'plan' }
   if (pathname.startsWith('/grocery')) return { name: 'grocery' }

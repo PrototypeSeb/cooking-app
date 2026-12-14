@@ -326,13 +326,25 @@ const grocerySetStatus: Handler = async (db, payload, clientTs) => {
 }
 
 const groceryAddManual: Handler = async (db, payload, clientTs) => {
-  const { ingredientId = null, displayName = null, amountTotal = null, unit: rawUnit = null } = payload as {
+  const {
+    ingredientId = null,
+    displayName = null,
+    amountTotal = null,
+    unit: rawUnit = null,
+    status: rawStatus = 'needed',
+    skipReason = null,
+  } = payload as {
     listId?: number | null
     ingredientId?: number | null
     displayName?: string | null
     amountTotal?: number | null
     unit?: string | null
+    status?: string
+    skipReason?: string | null
   }
+  const initialStatus = rawStatus === 'bought' || rawStatus === 'skipped' ? rawStatus : 'needed'
+  const resolvedAt = initialStatus === 'needed' ? null : clientTs
+  const effectiveSkipReason = initialStatus === 'skipped' ? skipReason : null
   const unit = canonicalizeUnit(rawUnit)
   // Omitted listId resolves to the current week's active list — mirrors
   // planAddEntry's planId resolution, for the same reason (§6.9's quick
@@ -394,14 +406,47 @@ const groceryAddManual: Handler = async (db, payload, clientTs) => {
   const quantitiesJson =
     amountTotal !== null || unit !== null ? JSON.stringify([{ amount: amountTotal, unit }]) : null
 
-  return [
-    db
-      .prepare(
-        `INSERT INTO grocery_items (list_id, ingredient_id, display_name, amount_total, unit, quantities_json, source, store, aisle, status, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, 'manual', ?, ?, 'needed', ?);`,
-      )
-      .bind(listId, ingredientId, trimmedDisplay, amountTotal, unit, quantitiesJson, store ?? 'Other', aisle ?? 'Other', clientTs),
+  const statements: D1PreparedStatement[] = [
+    initialStatus === 'needed'
+      ? db
+          .prepare(
+            `INSERT INTO grocery_items (list_id, ingredient_id, display_name, amount_total, unit, quantities_json, source, store, aisle, status, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, 'manual', ?, ?, 'needed', ?);`,
+          )
+          .bind(listId, ingredientId, trimmedDisplay, amountTotal, unit, quantitiesJson, store ?? 'Other', aisle ?? 'Other', clientTs)
+      : db
+          .prepare(
+            `INSERT INTO grocery_items (list_id, ingredient_id, display_name, amount_total, unit, quantities_json, source, store, aisle, status, skip_reason, resolved_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, 'manual', ?, ?, ?, ?, ?, ?);`,
+          )
+          .bind(
+            listId,
+            ingredientId,
+            trimmedDisplay,
+            amountTotal,
+            unit,
+            quantitiesJson,
+            store ?? 'Other',
+            aisle ?? 'Other',
+            initialStatus,
+            effectiveSkipReason,
+            resolvedAt,
+            clientTs,
+          ),
   ]
+
+  if (ingredientId !== null && (initialStatus === 'bought' || (initialStatus === 'skipped' && effectiveSkipReason === 'have_it'))) {
+    statements.push(
+      db
+        .prepare(
+          `UPDATE pantry_state SET status = 'in_stock', last_purchased_at = ?, updated_at = ?
+            WHERE ingredient_id = ? AND updated_at <= ?;`,
+        )
+        .bind(clientTs, clientTs, ingredientId, clientTs),
+    )
+  }
+
+  return statements
 }
 
 const grocerySetAmount: Handler = async (db, payload, clientTs) => {
@@ -458,18 +503,29 @@ const pantrySetStatus: Handler = async (db, payload, clientTs) => {
  * the whole point is that auditing a category is ONE action, so it is one
  * op with one `op_id`, not N queued writes that can partially land.
  */
+const BULK_PANTRY_CHUNK_SIZE = 80
+
 const pantryBulkSetStatus: Handler = async (db, payload, clientTs) => {
   const { ingredientIds, status } = payload as { ingredientIds: number[]; status: string }
   if (!Array.isArray(ingredientIds) || ingredientIds.length === 0) return []
-  const placeholders = ingredientIds.map(() => '?').join(', ')
-  return [
-    db
-      .prepare(
-        `UPDATE pantry_state SET status = ?, last_audited_at = ?, updated_at = ?
-          WHERE ingredient_id IN (${placeholders}) AND updated_at <= ?;`,
-      )
-      .bind(status, clientTs, clientTs, ...ingredientIds, clientTs),
-  ]
+  const validIds = ingredientIds.filter((id): id is number => typeof id === 'number' && Number.isInteger(id) && id > 0)
+  if (validIds.length === 0) return []
+
+  // Chunk against D1's 100-bind-parameter limit (4 fixed params + <=80 ids).
+  const statements: D1PreparedStatement[] = []
+  for (let i = 0; i < validIds.length; i += BULK_PANTRY_CHUNK_SIZE) {
+    const slice = validIds.slice(i, i + BULK_PANTRY_CHUNK_SIZE)
+    const placeholders = slice.map(() => '?').join(', ')
+    statements.push(
+      db
+        .prepare(
+          `UPDATE pantry_state SET status = ?, last_audited_at = ?, updated_at = ?
+            WHERE ingredient_id IN (${placeholders}) AND updated_at <= ?;`,
+        )
+        .bind(status, clientTs, clientTs, ...slice, clientTs),
+    )
+  }
+  return statements
 }
 
 // ── component.* (Session 9 — Fridge & Freezer authoring) ───────────────
@@ -1168,36 +1224,90 @@ interface OpResult {
   error?: string
 }
 
-export async function applyOps(db: D1Database, ops: OpRequest[]): Promise<Response> {
+const MAX_FUTURE_SKEW_MS = 5 * 60 * 1000
+
+/**
+ * Clamp `clientTs` so a broken or adversarial future clock cannot permanently
+ * lock LWW (`WHERE updated_at <= ?clientTs`) rows against future real updates.
+ */
+function normalizeClientTs(raw: unknown, nowMs: number): string {
+  if (typeof raw !== 'string' || raw.trim().length === 0) {
+    throw new Error('clientTs must be a valid ISO-8601 timestamp')
+  }
+  const parsed = Date.parse(raw)
+  if (!Number.isFinite(parsed)) {
+    throw new Error('clientTs must be a valid ISO-8601 timestamp')
+  }
+  if (parsed > nowMs + MAX_FUTURE_SKEW_MS) {
+    return new Date(nowMs + MAX_FUTURE_SKEW_MS).toISOString()
+  }
+  return raw
+}
+
+function sanitizeOpError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err)
+  if (/D1_ERROR|SQLITE_|no such table|no such column|syntax error/i.test(raw)) {
+    return 'Database write failed'
+  }
+  return raw
+}
+
+export async function applyOps(db: D1Database, ops: OpRequest[], now = new Date()): Promise<Response> {
   const results: OpResult[] = []
+  const nowMs = now.getTime()
 
   for (const op of ops) {
+    if (!op || typeof op !== 'object') {
+      results.push({ opId: '', applied: false, error: 'Malformed op entry' })
+      continue
+    }
+    const opId = typeof op.opId === 'string' ? op.opId.trim() : ''
+    if (!opId || opId.length > 128) {
+      results.push({ opId, applied: false, error: 'opId is required' })
+      continue
+    }
+    if (typeof op.type !== 'string' || !op.type) {
+      results.push({ opId, applied: false, error: 'Op type is required' })
+      continue
+    }
     const handler = HANDLERS[op.type]
     if (!handler) {
-      results.push({ opId: op.opId, applied: false, error: `Unknown op type: ${op.type}` })
+      results.push({ opId, applied: false, error: `Unknown op type: ${op.type}` })
+      continue
+    }
+    if (!op.payload || typeof op.payload !== 'object' || Array.isArray(op.payload)) {
+      results.push({ opId, applied: false, error: 'Op payload must be an object' })
       continue
     }
 
-    const already = await db.prepare(`SELECT 1 FROM sync_ops WHERE op_id = ?;`).bind(op.opId).first()
+    let safeClientTs: string
+    try {
+      safeClientTs = normalizeClientTs(op.clientTs, nowMs)
+    } catch (err) {
+      results.push({ opId, applied: false, error: sanitizeOpError(err) })
+      continue
+    }
+
+    const already = await db.prepare(`SELECT 1 FROM sync_ops WHERE op_id = ?;`).bind(opId).first()
     if (already) {
-      results.push({ opId: op.opId, applied: true })
+      results.push({ opId, applied: true })
       continue
     }
 
     try {
-      const effectStatements = await handler(db, op.payload, op.clientTs)
+      const effectStatements = await handler(db, op.payload, safeClientTs)
       const sentinel = db
         .prepare(`INSERT INTO sync_ops (op_id, type, applied_at) VALUES (?, ?, ?);`)
-        .bind(op.opId, op.type, new Date().toISOString())
+        .bind(opId, op.type, new Date(nowMs).toISOString())
       await db.batch([sentinel, ...effectStatements])
-      results.push({ opId: op.opId, applied: true })
+      results.push({ opId, applied: true })
     } catch (err) {
       if (isDuplicateOpError(err)) {
         // Lost the race against a concurrent delivery of the same op —
         // this IS the idempotency guarantee, not a failure.
-        results.push({ opId: op.opId, applied: true })
+        results.push({ opId, applied: true })
       } else {
-        results.push({ opId: op.opId, applied: false, error: err instanceof Error ? err.message : String(err) })
+        results.push({ opId, applied: false, error: sanitizeOpError(err) })
       }
     }
   }

@@ -52,13 +52,15 @@
  * browsers decode by the response header, not the URL).
  */
 
-import { assertPublicHttpUrl } from '../import/scrape'
+import { ImportFetchError, fetchPublicBytesCapped } from '../import/scrape'
 
 const VARIANTS = ['thumb', 'card', 'full'] as const
 type Variant = (typeof VARIANTS)[number]
 
 /** R11/§8.4: offline thumbs are capped at 40 KB. Also enforced client-side. */
 const MAX_THUMB_BYTES = 40 * 1024
+/** Reasonable cap for 480–640px card images. */
+const MAX_CARD_BYTES = 512 * 1024
 /** A 1280px image well over this is not a photo, it's a mistake or an attack. */
 const MAX_FULL_BYTES = 2 * 1024 * 1024
 
@@ -92,44 +94,39 @@ export async function addRecipePhoto(db: D1Database, bucket: R2Bucket, slug: str
   const prefix = `recipes/user-${crypto.randomUUID()}`
 
   if (typeof body.imageUrl === 'string' && body.imageUrl.trim().length > 0) {
-    let parsedUrl: URL
+    let fetched: { bytes: Uint8Array; contentType: string | null }
     try {
-      parsedUrl = assertPublicHttpUrl(body.imageUrl.trim())
-    } catch (err) {
-      return Response.json({ error: (err as Error).message }, { status: 400 })
-    }
-
-    let imgRes: Response
-    try {
-      imgRes = await fetch(parsedUrl.toString(), {
-        headers: {
-          'user-agent': 'cooking-app-photo-importer/1.0 (+household PWA)',
-          accept: 'image/webp,image/jpeg,image/png,image/*;q=0.8',
-        },
+      fetched = await fetchPublicBytesCapped(body.imageUrl.trim(), {
+        userAgent: 'cooking-app-photo-importer/1.0 (+household PWA)',
+        accept: 'image/webp,image/jpeg,image/png,image/*;q=0.8',
+        maxBytes: MAX_FULL_BYTES,
       })
     } catch (err) {
-      return Response.json({ error: `Failed to download image from source URL: ${(err as Error).message}` }, { status: 422 })
+      if (err instanceof ImportFetchError) {
+        if (err.reason === 'invalid_url' || err.reason === 'blocked_host') {
+          return Response.json({ error: err.message }, { status: 400 })
+        }
+        if (err.reason === 'too_large') {
+          return Response.json({ error: 'That photo is too large.' }, { status: 413 })
+        }
+        if (err.reason === 'http_error') {
+          return Response.json({ error: `Source image download failed${err.status ? ` (${err.status})` : ''}.` }, { status: 422 })
+        }
+        return Response.json({ error: 'Failed to download image from source URL.' }, { status: 422 })
+      }
+      return Response.json({ error: 'Failed to download image from source URL.' }, { status: 422 })
     }
 
-    if (!imgRes.ok) {
-      return Response.json({ error: `Source image download failed (${imgRes.status}).` }, { status: 422 })
-    }
-
-    const rawContentType = imgRes.headers.get('content-type') || 'image/jpeg'
+    const rawContentType = fetched.contentType || 'image/jpeg'
     const contentType = rawContentType.split(';')[0].trim().toLowerCase()
     const allowed = new Set(['image/jpeg', 'image/jpg', 'image/webp', 'image/png'])
     if (!allowed.has(contentType)) {
       return Response.json({ error: `Unsupported image type "${contentType}".` }, { status: 422 })
     }
 
-    const imageBytes = new Uint8Array(await imgRes.arrayBuffer())
-    if (imageBytes.byteLength > MAX_FULL_BYTES) {
-      return Response.json({ error: 'That photo is too large.' }, { status: 413 })
-    }
-
     const finalContentType = contentType === 'image/jpg' ? 'image/jpeg' : contentType
     await Promise.all(
-      VARIANTS.map((v) => bucket.put(`${prefix}/${v}.webp`, imageBytes, { httpMetadata: { contentType: finalContentType } })),
+      VARIANTS.map((v) => bucket.put(`${prefix}/${v}.webp`, fetched.bytes, { httpMetadata: { contentType: finalContentType } })),
     )
   } else {
     const decoded: Record<Variant, Decoded> = {} as Record<Variant, Decoded>
@@ -148,6 +145,12 @@ export async function addRecipePhoto(db: D1Database, bucket: R2Bucket, slug: str
     if (decoded.thumb.bytes.byteLength > MAX_THUMB_BYTES) {
       return Response.json(
         { error: `Thumbnail too large (${Math.round(decoded.thumb.bytes.byteLength / 1024)} KB). Offline shopping caps these at 40 KB.` },
+        { status: 413 },
+      )
+    }
+    if (decoded.card.bytes.byteLength > MAX_CARD_BYTES) {
+      return Response.json(
+        { error: `Card image too large (${Math.round(decoded.card.bytes.byteLength / 1024)} KB).` },
         { status: 413 },
       )
     }

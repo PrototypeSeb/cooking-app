@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { fetchRecipes, OfflineError, UnauthorizedError, type RecipeSummary } from '../lib/api'
+import { fetchPlan, fetchRecipes, OfflineError, UnauthorizedError, type RecipeSummary } from '../lib/api'
+import { getCachedPlan, subscribeCacheChanged } from '../lib/offline/cache'
 import { useHideOnScroll } from '../lib/useHideOnScroll'
 import { navigate } from '../router'
 import {
@@ -15,6 +16,7 @@ import {
 } from '../lib/recipe-filters'
 import {
   IconClock,
+  IconClose,
   IconCutlery,
   IconFilter,
   IconFlag,
@@ -71,7 +73,7 @@ const UNKNOWN_TIME_BUCKET = 'Time unknown'
 const MEAL_TYPE_ORDER = ['Breakfast', 'Lunch', 'Dinner', 'Side', 'Batch prep', 'Component']
 
 function timeBucket(minutes: number | null): string {
-  if (minutes === null) return UNKNOWN_TIME_BUCKET
+  if (minutes === null || minutes <= 0) return UNKNOWN_TIME_BUCKET
   if (minutes <= 20) return TIME_BUCKETS[0]
   if (minutes <= 45) return TIME_BUCKETS[1]
   if (minutes <= 90) return TIME_BUCKETS[2]
@@ -115,18 +117,20 @@ const FOCUS_RING = 'focus-visible:outline-none focus-visible:ring-2 focus-visibl
  * nobody notices until it looks broken. */
 function RecipeResults({
   recipes,
+  plannedIds,
   viewMode,
   onAdded,
 }: {
   recipes: RecipeSummary[]
+  plannedIds: ReadonlySet<number>
   viewMode: ViewMode
-  onAdded: (message: string) => void
+  onAdded: (message: string, recipeId?: number) => void
 }) {
   if (viewMode === 'list') {
     return (
       <ul className="flex flex-col gap-2">
         {recipes.map((recipe) => (
-          <RecipeListRow key={recipe.id} recipe={recipe} onAdded={onAdded} />
+          <RecipeListRow key={recipe.id} recipe={recipe} inPlan={plannedIds.has(recipe.id)} onAdded={onAdded} />
         ))}
       </ul>
     )
@@ -149,7 +153,7 @@ function RecipeResults({
   return (
     <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-3 xl:grid-cols-4">
       {recipes.map((recipe) => (
-        <RecipeCard key={recipe.id} recipe={recipe} onAdded={onAdded} />
+        <RecipeCard key={recipe.id} recipe={recipe} inPlan={plannedIds.has(recipe.id)} onAdded={onAdded} />
       ))}
     </div>
   )
@@ -211,7 +215,20 @@ export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }
   const [groupBy, setGroupBy] = useState<GroupMode | null>(loadStoredGroup)
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({})
   const [menuOpen, setMenuOpen] = useState(false)
+  const [plannedIds, setPlannedIds] = useState<Set<number>>(() => new Set())
   const { message, flash } = useToast()
+
+  function handleRecipeAdded(msg: string, recipeId?: number) {
+    if (recipeId !== undefined) {
+      setPlannedIds((prev) => {
+        if (prev.has(recipeId)) return prev
+        const next = new Set(prev)
+        next.add(recipeId)
+        return next
+      })
+    }
+    flash(msg)
+  }
 
   function loadRecipes() {
     setError(false)
@@ -228,6 +245,29 @@ export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }
   }
 
   useEffect(loadRecipes, [onUnauthorized])
+
+  useEffect(() => {
+    let cancelled = false
+    fetchPlan()
+      .then((plan) => {
+        if (cancelled) return
+        setPlannedIds(new Set((plan.entries ?? []).filter((e) => e.status === 'planned').map((e) => e.recipeId)))
+      })
+      .catch(() => {
+        // Best-effort badge state — never blocks browsing the library.
+      })
+    const unsub = subscribeCacheChanged(async (key) => {
+      if (key !== 'plan' || cancelled) return
+      const cached = await getCachedPlan()
+      if (cached && !cancelled) {
+        setPlannedIds(new Set((cached.entries ?? []).filter((e) => e.status === 'planned').map((e) => e.recipeId)))
+      }
+    })
+    return () => {
+      cancelled = true
+      unsub()
+    }
+  }, [])
 
   useEffect(() => {
     try {
@@ -414,6 +454,16 @@ export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }
               // a focused input's font-size is under 16px.
               className="min-w-0 flex-1 bg-transparent py-1.5 text-base font-semibold outline-none placeholder:text-neutral-600"
             />
+            {filters.query.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setFilters({ ...filters, query: '' })}
+                aria-label="Clear search"
+                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-neutral-600 hover:bg-neutral-100 hover:text-neutral-800 ${FOCUS_RING}`}
+              >
+                <IconClose size={15} />
+              </button>
+            )}
           </div>
 
 
@@ -516,7 +566,9 @@ export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }
         </div>
       )}
 
-      {results.length > 0 && groupBy === null && <RecipeResults recipes={results} viewMode={viewMode} onAdded={flash} />}
+      {results.length > 0 && groupBy === null && (
+        <RecipeResults recipes={results} plannedIds={plannedIds} viewMode={viewMode} onAdded={handleRecipeAdded} />
+      )}
 
       {results.length > 0 &&
         groupBy !== null &&
@@ -545,7 +597,7 @@ export function RecipeLibrary({ onUnauthorized }: { onUnauthorized: () => void }
               </button>
               {open && (
                 <div className="px-3 pb-3.5">
-                  <RecipeResults recipes={group.items} viewMode={viewMode} onAdded={flash} />
+                  <RecipeResults recipes={group.items} plannedIds={plannedIds} viewMode={viewMode} onAdded={handleRecipeAdded} />
                 </div>
               )}
             </section>

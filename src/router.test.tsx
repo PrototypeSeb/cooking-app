@@ -59,6 +59,11 @@ describe('parsePath', () => {
   it('parses an ingredient edit path with a trailing slash', () => {
     expect(parsePath('/ingredients/42/edit/')).toEqual({ name: 'ingredientEdit', id: 42 })
   })
+
+  it('does not throw on malformed percent-encoded recipe slugs', () => {
+    expect(parsePath('/recipes/%E0%A4%A')).toEqual({ name: 'library' })
+    expect(parsePath('/recipes/%E0%A4%A/edit')).toEqual({ name: 'library' })
+  })
 })
 
 /**

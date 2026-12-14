@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { isDemoMode } from '../lib/demo'
 import { canPromptInstall, isIOS, isStandalone, promptInstall, subscribeInstallPrompt } from '../lib/offline/install-prompt'
 
 /**
@@ -18,7 +19,11 @@ import { canPromptInstall, isIOS, isStandalone, promptInstall, subscribeInstallP
 const DISMISS_KEY = 'cooking-app:install-banner-dismissed'
 
 function isDismissedToday(): boolean {
-  return localStorage.getItem(DISMISS_KEY) === new Date().toDateString()
+  try {
+    return localStorage.getItem(DISMISS_KEY) === new Date().toDateString()
+  } catch {
+    return false
+  }
 }
 
 export function InstallBanner() {
@@ -41,10 +46,14 @@ export function InstallBanner() {
     [],
   )
 
-  if (standalone || dismissed || justInstalled) return null
+  if (isDemoMode() || standalone || dismissed || justInstalled) return null
 
   function dismiss() {
-    localStorage.setItem(DISMISS_KEY, new Date().toDateString())
+    try {
+      localStorage.setItem(DISMISS_KEY, new Date().toDateString())
+    } catch {
+      // Storage unavailable (private mode / strict browser settings) — still dismiss for this mount.
+    }
     setDismissed(true)
   }
 
@@ -54,10 +63,10 @@ export function InstallBanner() {
   }
 
   return (
-    <div className="border-b border-accent-200 bg-accent-50 px-4 py-2 text-sm text-accent-900">
+    <div className="border-b border-accent-200 bg-accent-50 px-4 py-2 text-sm text-accent-900 lg:hidden">
       <div className="mx-auto flex max-w-3xl items-center gap-3">
         <span className="flex-1">
-          Install this app for offline shopping — the grocery list won't stay reliable in a browser tab.
+          Install this app to your home screen for full offline grocery shopping.
         </span>
         {canInstall ? (
           <button type="button" onClick={handleInstallClick} className="inline-flex min-h-11 shrink-0 items-center rounded-full bg-accent-700 px-4 text-xs font-bold text-white">

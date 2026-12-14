@@ -1,5 +1,6 @@
 import {
   classifyIngredientPair,
+  findDuplicatePairs,
   identityKey,
   type DuplicateKind,
 } from '../../../../shared/ingredient-fuzzy.ts'
@@ -214,28 +215,41 @@ export { buildVagueGroups as buildVagueGroupsForTest }
 
 function buildVagueGroups(all: IngredientRow[], isDismissed?: (a: number, b: number) => boolean): VagueGroup[] {
   const byVague = new Map<number, VagueGroup>()
+  const byHead = new Map<string, Array<{ row: IngredientRow; words: string[]; wordSet: Set<string> }>>()
 
-  for (let i = 0; i < all.length; i++) {
-    for (let j = i + 1; j < all.length; j++) {
-      if (isDismissed?.(all[i].id, all[j].id)) continue
-      const wa = significantWordsRaw(all[i].name)
-      const wb = significantWordsRaw(all[j].name)
-      if (wa.length === 0 || wb.length === 0 || wa.length === wb.length) continue
-      if (wa[wa.length - 1] !== wb[wb.length - 1]) continue // head nouns must match
+  for (const row of all) {
+    const words = significantWordsRaw(row.name)
+    if (words.length === 0) continue
+    const head = words[words.length - 1]
+    const entry = { row, words, wordSet: new Set(words) }
+    const bucket = byHead.get(head)
+    if (bucket) bucket.push(entry)
+    else byHead.set(head, [entry])
+  }
 
-      const shortFirst = wa.length < wb.length
-      const shortWords = shortFirst ? wa : wb
-      const longWords = shortFirst ? wb : wa
-      const vague = shortFirst ? all[i] : all[j]
-      const specific = shortFirst ? all[j] : all[i]
+  for (const bucket of byHead.values()) {
+    if (bucket.length < 2) continue
+    for (let i = 0; i < bucket.length; i++) {
+      for (let j = i + 1; j < bucket.length; j++) {
+        const a = bucket[i]
+        const b = bucket[j]
+        if (a.words.length === b.words.length) continue
+        if (isDismissed?.(a.row.id, b.row.id)) continue
 
-      if (!shortWords.every((w) => longWords.includes(w))) continue
-      const extra = longWords.filter((w) => !shortWords.includes(w))
-      if (extra.length === 0 || extra.length > MAX_EXTRA_WORDS) continue
-      if (vague.usage_count > specific.usage_count) continue
+        const shortFirst = a.words.length < b.words.length
+        const shortEntry = shortFirst ? a : b
+        const longEntry = shortFirst ? b : a
+        const vague = shortEntry.row
+        const specific = longEntry.row
 
-      if (!byVague.has(vague.id)) byVague.set(vague.id, { ingredient: toView(vague), candidates: [] })
-      byVague.get(vague.id)!.candidates.push({ ...toView(specific), adds: extra.join(' ') })
+        if (vague.usage_count > specific.usage_count) continue
+        if (!shortEntry.words.every((w) => longEntry.wordSet.has(w))) continue
+        const extra = longEntry.words.filter((w) => !shortEntry.wordSet.has(w))
+        if (extra.length === 0 || extra.length > MAX_EXTRA_WORDS) continue
+
+        if (!byVague.has(vague.id)) byVague.set(vague.id, { ingredient: toView(vague), candidates: [] })
+        byVague.get(vague.id)!.candidates.push({ ...toView(specific), adds: extra.join(' ') })
+      }
     }
   }
 
@@ -287,17 +301,15 @@ export async function getDuplicateIngredients(db: D1Database): Promise<Response>
   }> = []
   const reportedPairs = new Set<string>()
 
-  for (let i = 0; i < all.length; i++) {
-    for (let j = i + 1; j < all.length; j++) {
-      if (isDismissed(all[i].id, all[j].id)) continue
-      const kind = classifyPair(all[i].name, all[j].name)
-      if (kind === null) continue
-      reportedPairs.add(`${Math.min(all[i].id, all[j].id)}:${Math.max(all[i].id, all[j].id)}`)
-      // The more-used row is listed first — it is the one a merge should
-      // keep, so the screen can offer the safe direction as the default.
-      const [a, b] = all[i].usage_count >= all[j].usage_count ? [all[i], all[j]] : [all[j], all[i]]
-      pairs.push({ kind, a: toView(a), b: toView(b) })
-    }
+  const matches = findDuplicatePairs(all, (a, b) => isDismissed(a.id, b.id))
+  for (const { indexA, indexB, kind } of matches) {
+    const rowA = all[indexA]
+    const rowB = all[indexB]
+    reportedPairs.add(`${Math.min(rowA.id, rowB.id)}:${Math.max(rowA.id, rowB.id)}`)
+    // The more-used row is listed first — it is the one a merge should
+    // keep, so the screen can offer the safe direction as the default.
+    const [a, b] = rowA.usage_count >= rowB.usage_count ? [rowA, rowB] : [rowB, rowA]
+    pairs.push({ kind, a: toView(a), b: toView(b) })
   }
 
   pairs.sort((x, y) => order[x.kind] - order[y.kind] || x.a.name.localeCompare(y.a.name))

@@ -1,7 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  // Explicit names everywhere — this account also hosts an unrelated D&D
-  // project (naveer / naveer-dm). Never accept a Cloudflare default name.
+  // Explicit resource names everywhere — never accept a Cloudflare default name.
   "name": "cooking-app-api",
   "main": "src/index.ts",
   "compatibility_date": "2026-08-06",
@@ -72,5 +71,42 @@
   // 3–4am Eastern, off-hours for a household that shops on Saturdays.
   "triggers": {
     "crons": ["0 8 * * *"]
+  },
+
+  // Public portfolio demo environment (Option B2):
+  // Passcode-free, read-only curated D1 (`cooking-app-demo-db`), client-side
+  // local sandbox, read-only access to curated recipe photography in R2, no
+  // Workers AI spend, and no backup cron. Completely isolated from household D1.
+  "env": {
+    "demo": {
+      "name": "cooking-app-demo",
+      "routes": [
+        {
+          "pattern": "cooking-demo.sebastianmoronta.com",
+          "custom_domain": true
+        }
+      ],
+      "vars": {
+        "DEMO_MODE": "true",
+        "APP_PASSCODE": "demo-passcode-unused"
+      },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "cooking-app-demo-db",
+          "database_id": "10125c08-2f83-46f9-9756-781c96bdb4de",
+          "migrations_dir": "migrations"
+        }
+      ],
+      "r2_buckets": [
+        {
+          "binding": "IMAGES",
+          "bucket_name": "cooking-app-images"
+        }
+      ],
+      "triggers": {
+        "crons": []
+      }
+    }
   }
 }

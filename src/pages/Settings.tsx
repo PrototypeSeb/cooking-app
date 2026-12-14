@@ -6,12 +6,14 @@ import {
   fetchRecipeGaps,
   fetchRecipes,
   fetchSettings,
+  logout,
   OfflineError,
   submitOp,
   UnauthorizedError,
   type AppSettings,
   type RecipeSummary,
 } from '../lib/api'
+import { isDemoMode } from '../lib/demo'
 import { isStandalone } from '../lib/offline/install-prompt'
 import { getTimings, subscribeTimings, type TimingEntry } from '../lib/timing'
 import { Link } from '../router'
@@ -352,7 +354,9 @@ export function Settings({ onUnauthorized }: { onUnauthorized: () => void }) {
               ? 'Link recipe ingredients so the grocery list sorts itself'
               : cleanupGroups === 0
                 ? 'Everything is linked'
-                : `${cleanupGroups} recipe lines aren't linked to an ingredient yet`
+                : cleanupGroups === 1
+                  ? "1 recipe line isn't linked to an ingredient yet"
+                  : `${cleanupGroups} recipe lines aren't linked to an ingredient yet`
           }
           badge={
             duplicatePairs === null || duplicatePairs === 0
@@ -371,7 +375,9 @@ export function Settings({ onUnauthorized }: { onUnauthorized: () => void }) {
               ? 'Photos, steps, sources and meal types'
               : recipeGaps === 0
                 ? 'Nothing missing'
-                : `${recipeGaps} recipes need something`
+                : recipeGaps === 1
+                  ? '1 recipe needs something'
+                  : `${recipeGaps} recipes need something`
           }
           badge={null}
           onRefresh={refreshGaps}
@@ -386,7 +392,9 @@ export function Settings({ onUnauthorized }: { onUnauthorized: () => void }) {
               ? 'Work through the staples that keep appearing on the list'
               : stapleBacklog === 0
                 ? 'Every staple has been looked at'
-                : `${stapleBacklog} staples are marked out of stock`
+                : stapleBacklog === 1
+                  ? '1 staple is marked out of stock'
+                  : `${stapleBacklog} staples are marked out of stock`
           }
           badge={null}
           onRefresh={refreshStaples}
@@ -509,7 +517,22 @@ export function Settings({ onUnauthorized }: { onUnauthorized: () => void }) {
       </section>
 
       <ConnectionTimings />
-      <InstallDiagnostics />
+      {!isDemoMode() && <InstallDiagnostics />}
+      {!isDemoMode() && (
+        <section className="flex items-center justify-between rounded-xl border border-neutral-200 bg-neutral-0 p-4">
+          <div>
+            <h2 className="text-sm font-medium text-neutral-800">Household session</h2>
+            <p className="text-xs text-neutral-600">Lock this browser and require the household passcode again.</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void logout()}
+            className="min-h-11 shrink-0 rounded-full border border-neutral-300 bg-neutral-50 px-4 text-xs font-bold text-neutral-800 hover:bg-neutral-100"
+          >
+            Sign out
+          </button>
+        </section>
+      )}
     </div>
   )
 }
@@ -562,9 +585,9 @@ function InstallDiagnostics() {
   ]
 
   return (
-    <section className="flex flex-col gap-3 rounded-xl border border-neutral-200 bg-neutral-0 p-4">
-      <h2 className="text-sm font-medium text-neutral-800">Install</h2>
-      <dl className="flex flex-col gap-1.5">
+    <details className="flex flex-col gap-3 rounded-xl border border-neutral-200 bg-neutral-0 p-4">
+      <summary className="cursor-pointer text-sm font-medium text-neutral-800">Install</summary>
+      <dl className="mt-3 flex flex-col gap-1.5">
         {rows.map((row) => (
           <div key={row.label} className="flex items-baseline justify-between gap-3 text-xs">
             <dt className="shrink-0 text-neutral-700">{row.label}</dt>
@@ -573,13 +596,13 @@ function InstallDiagnostics() {
         ))}
       </dl>
       {(!standalone || !onCanonicalOrigin) && (
-        <p className="text-xs text-neutral-800">
+        <p className="mt-2 text-xs text-neutral-800">
           For offline shopping to survive, this needs to run as an installed app from{' '}
           <span className="font-bold">cooking.sebastianmoronta.com</span>. If a home-screen icon is showing browser bars,
           delete it and re-add it from that address — an icon added from a different address stays a different app, and
           that can't be repaired in place.
         </p>
       )}
-    </section>
+    </details>
   )
 }

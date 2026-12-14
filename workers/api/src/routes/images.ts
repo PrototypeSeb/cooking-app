@@ -11,10 +11,14 @@
  * placeholder card (§9.5 point 3) rather than treating this as an error.
  */
 const VALID_VARIANTS = new Set(['thumb', 'card', 'full'])
+const VALID_PAGE_ID = /^[a-zA-Z0-9_-]{1,128}$/
 
 export async function getImage(bucket: R2Bucket, pageId: string, variant: string): Promise<Response> {
   if (!VALID_VARIANTS.has(variant)) {
     return new Response('Invalid variant', { status: 400 })
+  }
+  if (!VALID_PAGE_ID.test(pageId)) {
+    return new Response('Invalid image id', { status: 400 })
   }
 
   const object = await bucket.get(`recipes/${pageId}/${variant}.webp`)
@@ -28,6 +32,7 @@ export async function getImage(bucket: R2Bucket, pageId: string, variant: string
       // time and served honestly here rather than assumed from the `.webp`
       // filename, which browsers ignore in favour of this header anyway.
       'Content-Type': object.httpMetadata?.contentType ?? 'image/webp',
+      'X-Content-Type-Options': 'nosniff',
       // Images are content-addressed by page id + variant and never
       // change in place — a re-photograph (§9.5) creates a new page id
       // relationship via a fresh `images` row, it doesn't overwrite this

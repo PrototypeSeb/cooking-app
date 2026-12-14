@@ -90,17 +90,19 @@ export function PlusMenu({
   ]
 
   return (
-    <div className="fixed inset-0 z-40 flex flex-col justify-end bg-neutral-900/40" role="dialog" aria-modal="true" aria-label="New">
+    <div
+      className="fixed inset-0 z-40 flex flex-col justify-end bg-neutral-900/40 lg:items-center lg:justify-center lg:p-6"
+      role="dialog"
+      aria-modal="true"
+      aria-label="New"
+    >
       {/* The backdrop is a real button, not a click handler on a div, so
           it's reachable by keyboard and announced by VoiceOver. Its label
           says "Dismiss" rather than "Close" so it doesn't collide with the
           header's × — two controls with the same accessible name in one
           dialog is ambiguous to anyone navigating by name. */}
-      <button type="button" onClick={onClose} aria-label="Dismiss" className="flex-1" />
-      <div
-        className="blend-rise flex flex-col gap-2 rounded-t-[34px] bg-neutral-50 px-3 pt-4"
-        style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 30px)' }}
-      >
+      <button type="button" onClick={onClose} aria-label="Dismiss" className="absolute inset-0" />
+      <div className="blend-rise relative z-10 flex w-full flex-col gap-2 rounded-t-[34px] bg-neutral-50 px-3 pt-4 pb-[calc(env(safe-area-inset-bottom)+30px)] lg:max-w-md lg:rounded-[30px] lg:p-4 lg:shadow-xl">
         <div className="flex items-center justify-between gap-2.5 px-1.5 pb-1">
           <h2 className="text-[22px]">New…</h2>
           <button

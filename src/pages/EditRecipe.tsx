@@ -64,6 +64,8 @@ import {
   type RepeatedUseFinding,
 } from '../lib/duplicateIngredients'
 import { parseAmountInput } from '../lib/format'
+import { MEAL_TYPES } from '../lib/mealTypes'
+import { clearCachedRecipe } from '../lib/offline/cache'
 import { findSimilarMasterMatch } from '../../shared/ingredient-fuzzy'
 import { CANONICAL_UNITS, canonicalizeUnit, titleCaseIngredientName } from '../../shared/ingredients'
 import { navigate } from '../router'
@@ -75,18 +77,6 @@ export { parseAmountInput }
 // enough (D6 process, not user data) that duplicating it here beats adding
 // a network round trip just to render nine checkboxes.
 const ALLERGENS = ['peanuts', 'tree_nuts', 'milk', 'eggs', 'fish', 'shellfish', 'soy', 'wheat', 'sesame'] as const
-
-// The 10-value taxonomy PRD §4.6 describes ("10 options, all 10 in use.
-// Clean. Port as-is") — confirmed against production D1 2026-08-25: these
-// exact 10 strings, nothing else, plus 3 recipes with `meal_type IS NULL`
-// (Chicken Tikka Masala among them — the recipe that surfaced this gap:
-// this screen had no control for the field at all, so a null meal type
-// could never be fixed from the app). No endpoint returns this list either,
-// same reasoning as ALLERGENS above. The `<select>` below also injects the
-// recipe's OWN current value as an extra option first if it's ever
-// something outside this list — never silently blank out a real value the
-// taxonomy has since moved on from.
-const MEAL_TYPES = ['Breakfast', 'Sandwich/Wrap', 'Pasta/Noodle', 'Soup', 'Salad', 'Bowl', 'Pizza', 'Main', 'Side', 'Dessert'] as const
 
 let keySeq = 0
 function nextKey(): string {
@@ -974,8 +964,12 @@ export function EditRecipe({ slug, onUnauthorized }: { slug: string; onUnauthori
     }
 
     setBusy(false)
-    if (ok) navigate(`/recipes/${slug}`)
-    else setSaveError("Couldn't save everything — check your connection and try again.")
+    if (ok) {
+      await clearCachedRecipe(slug).catch(() => {})
+      navigate(`/recipes/${slug}`)
+    } else {
+      setSaveError("Couldn't save everything — check your connection and try again.")
+    }
   }
 
   return (

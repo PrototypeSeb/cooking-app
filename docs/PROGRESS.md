@@ -172,7 +172,7 @@ theoretical — it was actually broken on purpose and actually recovered.
 ## Phase 1 — Read-only recipe library (2026-08-06)
 
 **Exit criterion met:** both phones can browse all 193 recipes — the app is
-live at `https://cooking-app-api.smorontablanco.workers.dev`, passcode-gated,
+live at `https://cooking-app-api.<account>.workers.dev`, passcode-gated,
 verified end-to-end against real remote data (not just local).
 
 ### Shipped
@@ -2923,9 +2923,7 @@ the highest-value next action.**
 
 ## Blend redesign — the whole app relaid out (2026-08-18)
 
-Implemented `Redesign C - Blend.dc.html` from the Claude Design project
-`7bd2c005-3847-4423-9677-23bd0a5ce532` (the same files are checked in at
-`docs/App interface redesign proposals.zip`). This is a full visual and
+Implemented the **Blend** design direction. This is a full visual and
 structural pass over all six primary screens, not a paint job — read "what
 was deliberately removed" before assuming anything below is an oversight.
 
@@ -3886,7 +3884,7 @@ check.
 Both features committed (two branches — `recipe-editing`, then
 `ingredient-dedup-and-redesign` — each merged into `main` with `--no-ff`
 and pushed) and deployed: `npm run deploy` succeeded and IS live at
-<https://cooking-app-api.smorontablanco.workers.dev>.
+<https://cooking-app-api.<account>.workers.dev>.
 
 **Correction to the "no remote D1 credentials" note above**: `wrangler`
 itself turned out to already be authenticated on this machine (separate
@@ -4126,7 +4124,7 @@ result.
 
 Merged into `main` with `--no-ff` (`bac6ca6`), pushed, and deployed —
 `npm run deploy`, version `513cf8a0-ff27-4ae6-8038-339ca55f262b`, live at
-<https://cooking-app-api.smorontablanco.workers.dev>.
+<https://cooking-app-api.<account>.workers.dev>.
 
 Deploy verified rather than assumed: production's `index.html` references
 the same `index-CZ2eVQGy.js` the local build produced, the live main bundle
@@ -4287,7 +4285,7 @@ the reason it exists).
 Committed directly to `main` (`f93c558`, both fixes together — Recipes
 layout and meal type editing were developed and reviewed as one pass),
 pushed, and deployed: version `99e10526-949d-4bed-bac3-0e7a8434ec41`, live
-at <https://cooking-app-api.smorontablanco.workers.dev>.
+at <https://cooking-app-api.<account>.workers.dev>.
 
 Deploy verified rather than assumed, same standard as the prior ship note:
 production's bundle hash matches the local build, the live main chunk
@@ -4364,7 +4362,7 @@ still shows the unchanged honest empty-state message.
 
 Committed directly to `main` (`ead7d1e`), pushed, and deployed: version
 `fceb4da9-7254-43ba-af3b-6361669eac31`, live at
-<https://cooking-app-api.smorontablanco.workers.dev>.
+<https://cooking-app-api.<account>.workers.dev>.
 
 Deploy verified rather than assumed: the live `index.html` names the same
 main chunk hash the local build produced (`index-pb_D09lj.js`), a
@@ -4401,7 +4399,7 @@ report, on both phones, with no deploy on either side of it — the last
 commit predated it by two weeks.
 
 The cause was an origin split. The Worker is bound to **two** hostnames:
-`cooking-app-api.smorontablanco.workers.dev` and a custom domain,
+`cooking-app-api.<account>.workers.dev` and a custom domain,
 `cooking.sebastianmoronta.com`, added through the Cloudflare dashboard and
 therefore invisible in this repo. Verified live: identical ETags, same
 Worker. `public/manifest.json` had **no `id` field**, so iOS derives web

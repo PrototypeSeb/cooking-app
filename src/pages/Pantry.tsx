@@ -10,6 +10,7 @@ import {
   type PantryItem,
 } from '../lib/api'
 import { shortDateLabel } from '../lib/format'
+import { formatStoreName } from '../lib/demo'
 import { locationTint } from '../lib/grocery-groups'
 import { Link } from '../router'
 import { getCategoryIcon, IconArrowRight, IconCheck, IconCircle, IconSearch } from '../components/BlendIcons'
@@ -172,7 +173,9 @@ function ItemRow({ item, onChanged }: { item: PantryItem; onChanged: () => void 
                 aria-label={`${STATUS_LABELS[status]} — ${item.name}`}
                 className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[15px] ${FOCUS_RING} ${
                   active
-                    ? 'blend-pop bg-sage-600 font-bold text-white hover:bg-sage-700'
+                    ? status === 'out_of_stock'
+                      ? 'blend-pop bg-accent-700 font-bold text-white hover:bg-accent-800'
+                      : 'blend-pop bg-sage-600 font-bold text-white hover:bg-sage-700'
                     : 'border-[1.5px] border-neutral-400 bg-neutral-0 text-neutral-700 hover:bg-neutral-50'
                 }`}
               >
@@ -191,7 +194,7 @@ function ItemRow({ item, onChanged }: { item: PantryItem; onChanged: () => void 
               389-ingredient library where that's exactly how near-duplicates
               are told apart. */}
           <p className="font-bold text-neutral-900">{item.name}</p>
-          {item.defaultStore && <p>Usually from {item.defaultStore}</p>}
+          {item.defaultStore && <p>Usually from {formatStoreName(item.defaultStore)}</p>}
           {/* Session 9's `ingredients.preferred_brand`. It reaches the
               shopper on the grocery row, where it decides which box comes
               off the shelf; here it is context on the ingredient itself. */}
@@ -265,7 +268,9 @@ function ComponentStockButton({ component, onChanged }: { component: PantryCompo
             aria-label={`${inStock ? 'In stock' : 'Used up'} — ${component.title}`}
             className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[15px] ${FOCUS_RING} ${
               active
-                ? 'blend-pop bg-sage-600 font-bold text-white hover:bg-sage-700'
+                ? inStock
+                  ? 'blend-pop bg-sage-600 font-bold text-white hover:bg-sage-700'
+                  : 'blend-pop bg-accent-700 font-bold text-white hover:bg-accent-800'
                 : 'border-[1.5px] border-neutral-400 bg-neutral-0 text-neutral-700 hover:bg-neutral-50'
             }`}
           >
@@ -440,12 +445,18 @@ function CategoryPanel({ category, onChanged, onSwept }: { category: PantryCateg
               </button>
             </div>
           )}
-          <StatusColumnHeaders />
-          {/* Two columns at `lg:` — a dense 389-ingredient library reads as
-              a single very wide, mostly-empty row otherwise once the page
-              widens past a phone. `StatusColumnHeaders` stays a single row
-              above both columns since it's a once-per-category legend, not
-              per-row content. */}
+          <div className="lg:grid lg:grid-cols-2 lg:gap-2">
+            <StatusColumnHeaders />
+            {category.items.length > 1 && (
+              <div className="hidden lg:block" aria-hidden>
+                <StatusColumnHeaders />
+              </div>
+            )}
+          </div>
+          {/* Two columns at `lg:` — a dense ingredient library reads as a single
+              very wide, mostly-empty row otherwise once the page widens past a
+              phone. Each column gets its own status legend on desktop so the
+              left column's buttons stay clearly labelled. */}
           <ul className="flex flex-col gap-2 lg:grid lg:grid-cols-2 lg:gap-2">
             {category.items.map((item) => (
               <ItemRow key={item.ingredientId} item={item} onChanged={onChanged} />
@@ -591,7 +602,7 @@ export function Pantry({ onUnauthorized }: { onUnauthorized: () => void }) {
           Sticky, swipeable horizontal category pill bar replacing the legacy
           2-up tile grid. Categories are one swipe/tap away, and content renders
           immediately below without vertical scroll jumping. */}
-      <div className="sticky top-[calc(env(safe-area-inset-top)+56px)] z-20 -mx-3.5 flex gap-2 overflow-x-auto no-scrollbar border-b border-neutral-200 bg-neutral-0/95 px-4 py-2.5 backdrop-blur-sm sm:-mx-6 sm:px-6">
+      <div className="sticky top-[calc(env(safe-area-inset-top)+56px)] z-20 -mx-3.5 flex gap-2 overflow-x-auto no-scrollbar border-b border-neutral-200 bg-neutral-0/95 px-4 py-2.5 backdrop-blur-sm sm:-mx-6 sm:px-6 lg:static lg:mx-0 lg:flex-wrap lg:overflow-visible lg:rounded-[24px] lg:border lg:border-neutral-200 lg:bg-neutral-0 lg:px-3 lg:py-3 lg:backdrop-blur-none">
         {pantry.categories.map((category) => (
           <CategoryPill
             key={category.name}
@@ -605,7 +616,7 @@ export function Pantry({ onUnauthorized }: { onUnauthorized: () => void }) {
       {openCategoryData ? (
         <CategoryPanel category={openCategoryData} onChanged={load} onSwept={flash} />
       ) : (
-        <div className="rounded-[24px] border border-dashed border-neutral-200 p-8 text-center text-sm font-semibold text-neutral-500">
+        <div className="rounded-[24px] border border-dashed border-neutral-200 p-8 text-center text-sm font-semibold text-neutral-600">
           Select a category above to view and sweep items.
         </div>
       )}

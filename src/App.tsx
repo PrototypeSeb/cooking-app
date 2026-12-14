@@ -3,6 +3,7 @@ import { checkSession, subscribeUnauthorized } from './lib/api'
 import { PasscodeGate } from './components/PasscodeGate'
 import { TabBar } from './components/TabBar'
 import { DesktopNav } from './components/DesktopNav'
+import { DemoBanner } from './components/DemoBanner'
 import { InstallBanner } from './components/InstallBanner'
 import { PendingChangesIndicator } from './components/PendingChangesIndicator'
 import { ErrorBoundary } from './components/ErrorBoundary'
@@ -262,7 +263,6 @@ function AppShell({ onUnauthorized }: { onUnauthorized: () => void }) {
         : route.name
   return (
     <>
-      <InstallBanner />
       {/* `lg:pl-60` offsets content for DesktopNav's fixed 240px (`w-60`)
           rail — the rail doesn't reserve its own layout space since it's
           `fixed`. Overlays/chrome below (PendingChangesIndicator, the
@@ -270,6 +270,8 @@ function AppShell({ onUnauthorized }: { onUnauthorized: () => void }) {
           wrapper — they already position themselves relative to the full
           viewport, not the content column. */}
       <div className="lg:pl-60">
+        <InstallBanner />
+        <DemoBanner />
         <ErrorBoundary key={routeKey}>
           {/* A lazy chunk that fails to load (offline mid-navigation, a stale
               deploy reference) throws during render, same as any other render
@@ -324,7 +326,9 @@ function App() {
   const [authState, setAuthState] = useState<AuthState>('checking')
 
   useEffect(() => {
-    checkSession().then((ok) => setAuthState(ok ? 'authenticated' : 'unauthenticated'))
+    checkSession()
+      .then((ok) => setAuthState(ok ? 'authenticated' : 'unauthenticated'))
+      .catch(() => setAuthState('unauthenticated'))
   }, [])
 
   const handleUnauthorized = useCallback(() => setAuthState('unauthenticated'), [])
@@ -344,11 +348,13 @@ function App() {
   }
 
   return (
-    <div className="min-h-svh bg-neutral-50">
-      <RouterProvider>
-        <AppShell onUnauthorized={handleUnauthorized} />
-      </RouterProvider>
-    </div>
+    <ErrorBoundary>
+      <div className="min-h-svh bg-neutral-50">
+        <RouterProvider>
+          <AppShell onUnauthorized={handleUnauthorized} />
+        </RouterProvider>
+      </div>
+    </ErrorBoundary>
   )
 }
 

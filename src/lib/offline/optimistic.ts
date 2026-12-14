@@ -29,7 +29,7 @@ export interface QueuedOpLike {
 }
 
 /** Deterministic, small, negative — just needs to not collide with real (positive) server ids for the lifetime of one offline session. */
-function tempId(opId: string): number {
+export function tempId(opId: string): number {
   let hash = 0
   for (let i = 0; i < opId.length; i++) hash = (hash * 31 + opId.charCodeAt(i)) | 0
   return -Math.abs(hash) - 1

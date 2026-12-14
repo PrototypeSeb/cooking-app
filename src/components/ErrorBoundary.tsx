@@ -32,9 +32,16 @@ export class ErrorBoundary extends Component<Props, State> {
   render() {
     if (this.state.error) {
       return (
-        <div className="flex min-h-[50svh] flex-col items-center justify-center gap-2 p-6 text-center">
+        <div className="flex min-h-[50svh] flex-col items-center justify-center gap-3 p-6 text-center">
           <p className="text-sm font-medium text-neutral-600">Something went wrong loading this screen.</p>
           <p className="text-sm text-neutral-700">Try another tab, or reload if it keeps happening.</p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="mt-1 inline-flex min-h-11 items-center rounded-full bg-accent-700 px-5 text-sm font-semibold text-white hover:bg-accent-800"
+          >
+            Reload page
+          </button>
         </div>
       )
     }

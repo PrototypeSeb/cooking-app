@@ -230,4 +230,55 @@ describe('addRecipePhoto', () => {
     expect(json.error).toMatch(/That photo is too large/)
     expect(puts).toHaveLength(0)
   })
+
+  it('blocks SSRF redirects from a public URL to a private IP', async () => {
+    const { db } = fakeDb()
+    const { bucket, puts } = fakeBucket()
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(null, {
+        status: 302,
+        headers: { location: 'http://127.0.0.1/internal-secret' },
+      }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const res = await addRecipePhoto(db, bucket, 'test-slug', {
+      imageUrl: 'https://example.com/redirect-to-local',
+      isHero: true,
+    })
+
+    expect(res.status).toBe(400)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(puts).toHaveLength(0)
+  })
+
+  it('blocks IPv4-mapped IPv6 private hosts', async () => {
+    const { db } = fakeDb()
+    const { bucket, puts } = fakeBucket()
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+
+    const res = await addRecipePhoto(db, bucket, 'test-slug', {
+      imageUrl: 'http://[::ffff:127.0.0.1]/private.jpg',
+      isHero: true,
+    })
+
+    expect(res.status).toBe(400)
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(puts).toHaveLength(0)
+  })
+
+  it('rejects an oversized base64 card image with status 413', async () => {
+    const { db } = fakeDb()
+    const { bucket, puts } = fakeBucket()
+    // 512 KB cap on card; ~600 KB decoded base64 exceeds it
+    const bigCardB64 = 'A'.repeat(820_000)
+    const res = await addRecipePhoto(db, bucket, 'test-slug', {
+      thumb: `data:image/webp;base64,${TINY_B64}`,
+      card: `data:image/webp;base64,${bigCardB64}`,
+      full: `data:image/webp;base64,${TINY_B64}`,
+    })
+    expect(res.status).toBe(413)
+    expect(puts).toHaveLength(0)
+  })
 })

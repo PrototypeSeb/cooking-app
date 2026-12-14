@@ -985,17 +985,17 @@ Three ways to keep it honest:
 
 ## 14. Appendix — source references
 
-**Notion databases (migration sources)**
+**Notion databases (migration sources — IDs configured via `.env`)**
 
-| Database | Database ID | Data source |
+| Database | Env Var | Data source |
 |---|---|---|
-| 🍱 Meals | `d048522f-bc25-43a6-b316-7bb757d9d924` | `collection://a857e5aa-bff7-4007-be3e-91f7ae5eb85f` |
-| 🥩 Meal Components | `4e776d53-4265-82b1-96a4-0120f0e13060` | `collection://8fb76d53-4265-83fb-b884-070dc7a90732` |
-| 🛒 Add to List | `3f2f52be-ecb3-4678-a95b-d355b2243609` | `collection://d7423ed0-c052-412c-9643-ecbb6f994d5e` |
-| 🕰️ Meal Plan | `7eb4d481-ee06-4d5f-981a-37c7bf12c14a` | `collection://378416b4-d3c3-4e07-852f-70d618ae27ee` |
+| 🍱 Meals | `NOTION_DB_MEALS` | `<redacted>` |
+| 🥩 Meal Components | `NOTION_DB_COMPONENTS` | `<redacted>` |
+| 🛒 Add to List | `NOTION_DB_INGREDIENTS` | `<redacted>` |
+| 🕰️ Meal Plan | `NOTION_DB_MEALPLAN` | `<redacted>` |
 
-- 🍴 Cooking hub page: `5ef6daa6-0f77-492e-b1c2-07ddeb9e0a93`
-- 📄 Meal Planning ritual surface: `36b76d53-4265-80f6-ba53-f07238113f20`
+- 🍴 Cooking hub page: `<redacted>`
+- 📄 Meal Planning ritual surface: `<redacted>`
 
 **Prior documents**
 

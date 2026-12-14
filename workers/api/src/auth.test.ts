@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  buildClearSessionCookie,
   buildSessionCookie,
   issueSessionToken,
   parseCookie,
@@ -86,5 +87,17 @@ describe('buildSessionCookie', () => {
     const header = buildSessionCookie('abc123', false)
     expect(header).not.toContain('Secure')
     expect(header).toContain('HttpOnly')
+  })
+
+  it('rejects empty server passcode cleanly in verifySessionCookie', async () => {
+    expect(await verifySessionCookie('ca_session=abc123', '')).toBe(false)
+  })
+
+  it('buildClearSessionCookie expires the cookie immediately', () => {
+    const header = buildClearSessionCookie(true)
+    expect(header).toContain('ca_session=')
+    expect(header).toContain('Max-Age=0')
+    expect(header).toContain('HttpOnly')
+    expect(header).toContain('Secure')
   })
 })

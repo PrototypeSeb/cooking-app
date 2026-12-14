@@ -152,7 +152,7 @@ The core automation is: **Meal Plan (This Week) → rolls up the Ingredients of 
 
 **Outstanding issues, roughly in priority order:**
 
-1. **Orphaned "Pantry Ingredients" relation → a merged-away database.** Both Meals and Meal Components carry a `Pantry Ingredients` relation pointing at `collection://58141c74…`, which now **404s**. **10 meals still hold live values** in it. **Confirmed:** this was the *predecessor* ingredient database, since **merged into Add to List** — so the data already lives in the current source of truth and **nothing needs migrating**. Deletion of the relation from both databases is **approved**; it's pure schema cleanup, to run when the tasking/rebuild work resumes (Sebastian is prioritizing the system reviews first). See §7.2-C.
+1. **Orphaned "Pantry Ingredients" relation → a merged-away database.** Both Meals and Meal Components carry a `Pantry Ingredients` relation pointing at `<redacted>`, which now **404s**. **10 meals still hold live values** in it. **Confirmed:** this was the *predecessor* ingredient database, since **merged into Add to List** — so the data already lives in the current source of truth and **nothing needs migrating**. Deletion of the relation from both databases is **approved**; it's pure schema cleanup, to run when the tasking/rebuild work resumes (Sebastian is prioritizing the system reviews first). See §7.2-C.
 
 2. **Meal Type taxonomy is overloaded and overlapping** — the session-1 "fix the taxonomy" item was **flagged but not executed**. The single `Meal Type` select is trying to express three different axes at once: *format* (Sandwich/Wrap, Pasta/Noodle, Soup, Salad, Bowl, Pizza), *weight* (Heavy Meal, Light Meal), and even *cuisine* (Mexican — which **also** exists as a Cuisine value). Overlaps: Salad / Bowl / Salad-Bowl; Meat & Veg / Main Protein / Heavy Meal. Several options are **unused** (Bowl, Snack, Heavy Meal = 0). This muddies the Quick-Pick browse and any future filtering.
 
@@ -241,29 +241,29 @@ The core automation is: **Meal Plan (This Week) → rolls up the Ingredients of 
 
 ---
 
-## 9. Reference IDs (for future chats)
+## 9. Reference IDs (redacted for public repo)
 
 **Cooking core**
-- 🍴 Cooking (hub page): `5ef6daa6-0f77-492e-b1c2-07ddeb9e0a93`
-- 📄 Meal Planning (ritual surface): `36b76d53-4265-80f6-ba53-f07238113f20`
-- 🍱 Meals: db `d048522f-bc25-43a6-b316-7bb757d9d924` · source `collection://a857e5aa-bff7-4007-be3e-91f7ae5eb85f`
-- 🥩 Meal Components: db `4e776d53-4265-82b1-96a4-0120f0e13060` · source `collection://8fb76d53-4265-83fb-b884-070dc7a90732`
-- 🛒 Add to List: db `3f2f52be-ecb3-4678-a95b-d355b2243609` · source `collection://d7423ed0-c052-412c-9643-ecbb6f994d5e`
-- 🕰️ Meal Plan: db `7eb4d481-ee06-4d5f-981a-37c7bf12c14a` · source `collection://378416b4-d3c3-4e07-852f-70d618ae27ee`
+- 🍴 Cooking (hub page): `<redacted>`
+- 📄 Meal Planning (ritual surface): `<redacted>`
+- 🍱 Meals: db `<redacted>` · source `<redacted>`
+- 🥩 Meal Components: db `<redacted>` · source `<redacted>`
+- 🛒 Add to List: db `<redacted>` · source `<redacted>`
+- 🕰️ Meal Plan: db `<redacted>` · source `<redacted>`
 
 **Meal Planning page — inline linked-view block IDs**
-- Freezer snapshot: `6a7243ba-0f05-48a9-af9b-9bcbbf5cfaaaf`
-- This week's plan: `58ac12cc-089c-44b5-acb4-96cb059be382`
-- Quick pick (Meals browse): `36e76d53-4265-809a-8388-c545d2bf55eb`
-- Pantry review: `36b76d53-4265-80a6-8811-dee302130fb2`
-- Grocery list: `6be5c389-8694-477e-88bd-1264499e476b`
+- Freezer snapshot: `<redacted>`
+- This week's plan: `<redacted>`
+- Quick pick (Meals browse): `<redacted>`
+- Pantry review: `<redacted>`
+- Grocery list: `<redacted>`
 
 **Legacy / cleanup targets**
-- Ghost "Pantry Ingredients" data source (404s; relation on Meals + Meal Components; 10 live references): `collection://58141c74-fe58-42f1-8428-7e4e2718edf3`
+- Ghost "Pantry Ingredients" data source (404s; relation on Meals + Meal Components; 10 live references): `<redacted>`
 
 **Hub & people** (shared across systems)
-- 🏡 Homebase: `b6a553c7-b9b1-44e8-9bdd-ce8348b1b1aa`
-- Sebastian: `734968e2-3737-41e2-a154-4e125f21d3d2`
-- Maizah: `2f55fc11-b8ef-4365-a25b-9973a35da5de`
+- 🏡 Homebase: `<redacted>`
+- Sebastian: `<redacted>`
+- Maizah: `<redacted>`
 
 > **Tooling note:** unlike the Tasking review, the Notion **SQL** query endpoint worked reliably this session (used for all counts/distributions above). View-mode queries remain the safe fallback if SQL starts rate-limiting. Formula values still return as opaque `formulaResult://…` references — inferred from inputs, not read directly. The ghost data source can't be fetched at all (404), so its former schema is unknown.

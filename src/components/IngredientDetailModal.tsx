@@ -8,6 +8,7 @@ import {
   type IngredientSearchResult,
 } from '../lib/api'
 import { getCachedIngredientMaster } from '../lib/offline/cache'
+import { formatStoreName } from '../lib/demo'
 import { STORES } from '../lib/stores'
 import { useVisualViewport } from '../lib/useVisualViewport'
 import { Link } from '../router'
@@ -466,7 +467,7 @@ export function IngredientDetailModal({ ingredientId, onClose }: { ingredientId:
 
               {status === 'offline' && partial && (
                 <>
-                  {partial.defaultStore && <p className="text-sm text-neutral-700">Usually from {partial.defaultStore}</p>}
+                  {partial.defaultStore && <p className="text-sm text-neutral-700">Usually from {formatStoreName(partial.defaultStore)}</p>}
                   {partial.groceryLocation.length > 0 && <p className="text-sm text-neutral-700">Aisle: {partial.groceryLocation.join(', ')}</p>}
                   {partial.substituteNames.length > 0 && (
                     <p className="text-sm text-neutral-700">Can swap for: {partial.substituteNames.join(' · ')}</p>
@@ -482,7 +483,7 @@ export function IngredientDetailModal({ ingredientId, onClose }: { ingredientId:
                     {detail.isSpecialtyStore && <Chip>Specialty trip</Chip>}
                   </div>
 
-                  {detail.defaultStore && <p className="text-sm text-neutral-700">Usually from {detail.defaultStore}</p>}
+                  {detail.defaultStore && <p className="text-sm text-neutral-700">Usually from {formatStoreName(detail.defaultStore)}</p>}
                   {detail.groceryLocation.length > 0 && <p className="text-sm text-neutral-700">Aisle: {detail.groceryLocation.join(', ')}</p>}
 
                   {(detail.pantry.status || detail.pantry.lastPurchasedAt) && (

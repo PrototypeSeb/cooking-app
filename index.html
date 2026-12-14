@@ -2,63 +2,28 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <!-- `maximum-scale=1, user-scalable=no`: nothing in this app is worth
-         zooming into, and pinch-zoom cuts off buttons and warps the layout
-         (real-device report). `viewport-fit=cover` MUST stay — it's what
-         makes `env(safe-area-inset-*)` non-zero at all, and the safe-area
-         work in src/index.css depends on it. -->
+    <!-- `viewport-fit=cover` keeps `env(safe-area-inset-*)` active for iOS PWA safe-area layout. -->
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
-    <!-- Blend's ground color, so the installed PWA's chrome matches the app
-         instead of the near-black this carried from Phase 0. -->
     <meta name="theme-color" content="#f3f2f2" />
+    <meta name="description" content="Offline-first meal planning, recipe scaling, pantry tracking, and smart grocery lists." />
+    <meta property="og:title" content="Cooking App — Meal Planning & Grocery Lists" />
+    <meta property="og:description" content="Offline-first meal planning, recipe scaling, pantry tracking, and smart grocery lists." />
+    <meta property="og:type" content="website" />
+    <meta property="og:image" content="/icons/icon-512.png" />
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="Cooking App — Meal Planning & Grocery Lists" />
+    <meta name="twitter:description" content="Offline-first meal planning, recipe scaling, pantry tracking, and smart grocery lists." />
+    <meta name="twitter:image" content="/icons/icon-512.png" />
     <link rel="manifest" href="/manifest.json" />
-    <!--
-      Blend's two faces are self-hosted from /fonts — the @font-face rules
-      live in src/index.css, which explains why (short version: §8.4 makes
-      offline P0, and a cross-origin font is the one asset the precache
-      manifest can't see).
-
-      Two preloads, for the two files certain to be needed on every screen:
-      Figtree's `latin` subset (the interface face) and Author 600 (every
-      recipe title, item name and section heading). Preloading them skips a
-      round trip — without it the browser can't discover a font until it
-      has downloaded and parsed the CSS that references it.
-
-      Deliberately NOT preloaded: Figtree's `latin-ext` (most loads never
-      need it, thanks to `unicode-range`) and Author 700, which only the
-      page title on each screen uses — one heading arriving a beat late is
-      a much smaller cost than a third blocking request. Preloading an
-      unused font is a wasted request plus a console warning.
-
-      `crossorigin` is required even for same-origin font preloads — fonts
-      are always fetched in CORS mode, and a preload whose mode doesn't
-      match the real request is simply downloaded twice.
-    -->
     <link rel="preload" as="font" type="font/woff2" href="/fonts/figtree-latin.woff2" crossorigin />
     <link rel="preload" as="font" type="font/woff2" href="/fonts/author-600.woff2" crossorigin />
-    <!--
-      PNG favicons rather than an SVG. The `favicon.svg` this replaces was a
-      purple lightning bolt left over from a project template — it had
-      nothing to do with this app and was the icon every browser tab showed,
-      because an SVG favicon wins over PNGs wherever it is supported.
-      All of these are generated from `assets/app-icon-1024.png` by
-      `npm run icons:build`; don't edit them by hand.
-    -->
     <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png" />
     <link rel="icon" type="image/png" sizes="16x16" href="/icons/favicon-16.png" />
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
-    <!--
-      Both spellings, deliberately. `apple-mobile-web-app-capable` is the
-      deprecated tag iOS has honored since 2011; `mobile-web-app-capable` is
-      the standardized name recent iOS prefers. Keeping only the Apple-
-      prefixed one leaves standalone mode resting on a deprecated signal
-      plus the manifest — and the manifest is a network fetch, so it is the
-      link in the chain most likely to be missing at install time.
-    -->
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <title>Cooking App</title>
+    <title>Cooking App — Meal Planning &amp; Grocery Lists</title>
   </head>
   <body>
     <div id="root"></div>

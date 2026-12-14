@@ -91,7 +91,7 @@ export function scoreCandidate(
   inputs: PickInputs,
   rules: DietaryRule[],
   now: Date,
-  seed: number,
+  _seed: number,
 ): ScoredCandidate {
   const breakdown: Record<string, number> = {}
 

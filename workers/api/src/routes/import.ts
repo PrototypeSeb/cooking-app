@@ -49,6 +49,7 @@ import {
 import { matchIngredientLines, type MasterIngredient, type MatchedLine } from '../import/match'
 import { needsTimelineEnrichment, parseSteps, type ParsedStep } from '../import/steps'
 import { containsPeanuts, detectAllergens } from '../import/allergens'
+import { sanitizeHttpUrl } from '../../../../shared/url'
 import { normalizeForMatch } from '../shared/units'
 import { parseJsonArray } from './recipe-mappers'
 
@@ -324,7 +325,7 @@ export async function previewPastedText(db: D1Database, body: Record<string, unk
 
   const draft: ScrapedDraft = {
     title: title.length > 0 ? title : null,
-    sourceUrl: typeof body.sourceUrl === 'string' ? body.sourceUrl : null,
+    sourceUrl: typeof body.sourceUrl === 'string' ? sanitizeHttpUrl(body.sourceUrl) : null,
     servings: typeof body.servings === 'number' ? body.servings : null,
     cookTimeMinutes: typeof body.cookTimeMinutes === 'number' ? body.cookTimeMinutes : null,
     prepTimeMinutes: typeof body.prepTimeMinutes === 'number' ? body.prepTimeMinutes : null,
@@ -516,9 +517,9 @@ export async function previewOcr(db: D1Database, ai: Ai | undefined, body: Recor
       image: Array.from(bytes),
       max_tokens: 2048,
     })) as { response?: string }
-  } catch (err) {
+  } catch {
     return Response.json(
-      { error: `OCR extraction failed: ${(err as Error).message || 'Vision model error'}`, reason: 'ocr_failed' },
+      { error: 'OCR extraction failed. Try a clearer photo or enter the recipe manually.', reason: 'ocr_failed' },
       { status: 502 },
     )
   }
@@ -565,10 +566,18 @@ export async function previewOcr(db: D1Database, ai: Ai | undefined, body: Recor
  * POST /api/import/extract-text — Social media caption/transcript extraction via Workers AI LLM.
  * Falls back to heuristic extraction if AI is unavailable.
  */
+const MAX_SOCIAL_TEXT_CHARS = 16_000
+
 export async function previewSocialText(db: D1Database, ai: Ai | undefined, body: Record<string, unknown>): Promise<Response> {
   const text = typeof body.text === 'string' ? body.text.trim() : ''
   if (!text) {
     return Response.json({ error: 'Paste a caption or transcript first.', reason: 'empty_text' }, { status: 400 })
+  }
+  if (text.length > MAX_SOCIAL_TEXT_CHARS) {
+    return Response.json(
+      { error: `Text is too long (max ${MAX_SOCIAL_TEXT_CHARS.toLocaleString()} characters). Trim extra commentary and try again.`, reason: 'too_large' },
+      { status: 413 },
+    )
   }
 
   let parsed: Record<string, unknown> | null = null
@@ -605,7 +614,7 @@ export async function previewSocialText(db: D1Database, ai: Ai | undefined, body
 
   const draft: ScrapedDraft = {
     title: typeof parsed.title === 'string' && parsed.title.trim().length > 0 ? parsed.title.trim() : null,
-    sourceUrl: typeof body.sourceUrl === 'string' && body.sourceUrl.trim().length > 0 ? body.sourceUrl.trim() : null,
+    sourceUrl: typeof body.sourceUrl === 'string' ? sanitizeHttpUrl(body.sourceUrl) : null,
     servings: typeof parsed.servings === 'number' && Number.isFinite(parsed.servings) ? parsed.servings : null,
     cookTimeMinutes: typeof parsed.cookTimeMinutes === 'number' && Number.isFinite(parsed.cookTimeMinutes) ? parsed.cookTimeMinutes : null,
     prepTimeMinutes: typeof parsed.prepTimeMinutes === 'number' && Number.isFinite(parsed.prepTimeMinutes) ? parsed.prepTimeMinutes : null,
@@ -617,4 +626,95 @@ export async function previewSocialText(db: D1Database, ai: Ai | undefined, body
 
   const { master, allergensById, textRules } = await loadMaster(db)
   return Response.json(buildPreview(draft, master, allergensById, 'manual', textRules))
+}
+
+/**
+ * Canned sample preview returned in `DEMO_MODE` for URL, OCR, and social-text
+ * imports so portfolio visitors can experience the full parse-and-confirm UX
+ * (ingredient matching, multi-part section badges, allergen warnings) with
+ * zero Workers AI spend and zero external server-side fetches.
+ */
+export async function demoImportPreview(
+  db: D1Database,
+  source: 'url' | 'ocr' | 'social',
+): Promise<Response> {
+  const drafts: Record<'url' | 'ocr' | 'social', ScrapedDraft> = {
+    url: {
+      title: 'Honey-Garlic Glazed Salmon Bowls',
+      sourceUrl: 'https://example.com/recipes/honey-garlic-salmon-bowls',
+      servings: 2,
+      cookTimeMinutes: 25,
+      prepTimeMinutes: 10,
+      ingredientLines: [
+        '1 lb salmon fillets',
+        '3 cloves garlic, minced',
+        '2 tbsp soy sauce',
+        '2 tbsp honey',
+        '1 tbsp rice vinegar',
+        '1 cup jasmine rice',
+        '2 green onions, thinly sliced',
+        '1 tbsp toasted sesame oil',
+      ],
+      stepTexts: [
+        '## Glaze',
+        'Whisk 2 tbsp soy sauce, 2 tbsp honey, 1 tbsp rice vinegar, and 3 minced garlic cloves in a small bowl.',
+        '## Salmon & Rice',
+        'Rinse 1 cup jasmine rice and simmer covered for 15 minutes until tender.',
+        'Pat salmon dry, sear skin-side down in toasted sesame oil for 4 minutes, flip, pour in glaze, and simmer 3 minutes until glossy.',
+        'Serve glazed salmon over warm jasmine rice topped with sliced green onions.',
+      ],
+      imageUrl: null,
+      notes: 'Sample imported draft shown in Live Demo mode (external scraping is disabled in the public sandbox).',
+    },
+    ocr: {
+      title: 'Weeknight Crispy Smashed Potatoes',
+      sourceUrl: null,
+      servings: 4,
+      cookTimeMinutes: 40,
+      prepTimeMinutes: 10,
+      ingredientLines: [
+        '1.5 lb Yukon gold potatoes',
+        '3 tbsp extra virgin olive oil',
+        '1 tsp kosher salt',
+        '1/2 tsp black pepper',
+        '2 cloves garlic, finely grated',
+        '2 tbsp fresh parsley, chopped',
+      ],
+      stepTexts: [
+        'Boil potatoes in salted water for 15 minutes until fork-tender, then drain and steam dry for 3 minutes.',
+        'Heat oven to 425°F. Smash each potato flat on a greased sheet pan, brush with olive oil, salt, and pepper, and roast for 22 minutes until deeply golden and crisp.',
+        'Toss warm potatoes with grated garlic and chopped parsley before serving.',
+      ],
+      imageUrl: null,
+      notes: 'Sample cookbook OCR draft shown in Live Demo mode (Workers AI vision calls are mocked in the public sandbox).',
+    },
+    social: {
+      title: '15-Minute Chili Crisp Peanut-Free Noodles',
+      sourceUrl: null,
+      servings: 2,
+      cookTimeMinutes: 15,
+      prepTimeMinutes: 5,
+      ingredientLines: [
+        '8 oz udon noodles',
+        '2 tbsp soy sauce',
+        '1 tbsp black vinegar',
+        '1 tbsp chili crisp',
+        '1 tsp toasted sesame oil',
+        '3 green onions, sliced',
+        '2 cloves garlic, minced',
+      ],
+      stepTexts: [
+        '## Sauce',
+        'Combine soy sauce, black vinegar, chili crisp, toasted sesame oil, and minced garlic in a serving bowl.',
+        '## Noodles',
+        'Boil udon noodles for 3 minutes until chewy, reserving 1/4 cup cooking water.',
+        'Toss hot noodles into the sauce with a splash of cooking water and finish with sliced green onions.',
+      ],
+      imageUrl: null,
+      notes: 'Sample social caption extraction shown in Live Demo mode (Workers AI LLM calls are mocked in the public sandbox).',
+    },
+  }
+
+  const { master, allergensById, textRules } = await loadMaster(db)
+  return Response.json(buildPreview(drafts[source], master, allergensById, source === 'url' ? 'web' : 'manual', textRules))
 }

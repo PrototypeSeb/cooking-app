@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { fetchGroceryList, fetchPlan, UnauthorizedError, type FreezerItem, type Plan } from '../lib/api'
 import { getCachedGroceryList, getCachedPlan, subscribeCacheChanged } from '../lib/offline/cache'
 import { shortDateLabel } from '../lib/format'
+import { isDemoMode } from '../lib/demo'
 import { locationTint } from '../lib/grocery-groups'
 import { readPickSession } from '../lib/pickSession'
 import { Link, navigate } from '../router'
@@ -58,6 +59,11 @@ const FOCUS_RING =
  */
 function greeting(now: Date): string {
   const hour = now.getHours()
+  if (isDemoMode()) {
+    if (hour < 12) return 'Good morning'
+    if (hour < 17) return 'Good afternoon'
+    return 'Good evening'
+  }
   if (hour < 12) return 'Morning, you two'
   if (hour < 17) return 'Afternoon, you two'
   return 'Evening, you two'
@@ -205,7 +211,7 @@ export function Home({ onUnauthorized }: { onUnauthorized: () => void }) {
         <Link
           to="/settings"
           aria-label="Settings"
-          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-neutral-200 text-neutral-700 hover:bg-neutral-300 ${FOCUS_RING}`}
+          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-neutral-200 text-neutral-700 hover:bg-neutral-300 lg:hidden ${FOCUS_RING}`}
         >
           <IconSettings />
         </Link>

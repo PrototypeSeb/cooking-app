@@ -24,8 +24,9 @@
  * here). Instead api.ts registers a reconciler via `setReconciler` once, at
  * module load. See `reconcileAfterFlush`.
  */
+import { isDemoMode } from '../demo'
 import { idbDelete, idbGetAll, idbPut, STORE_OUTBOX } from './idb'
-import { applyGroceryOpOptimistically, applyPlanOpOptimistically, type QueuedOpLike } from './optimistic'
+import { applyGroceryOpOptimistically, applyPlanOpOptimistically, tempId, type QueuedOpLike } from './optimistic'
 import { getCachedGroceryList, getCachedIngredientMaster, getCachedPlan, setCachedGroceryList, setCachedPlan } from './cache'
 import { fetchWithTimeout, isOnline, NETWORK_TIMEOUT_MS, subscribeOnline } from './network-status'
 import type { OpType } from '../api'
@@ -37,30 +38,25 @@ export interface OutboxOp extends QueuedOpLike {
   createdAt: string
 }
 
-/**
- * Empty as of Phase 3, and deliberately so.
- *
- * This held `pantry.set_status` for one reason only: `pantry_state` had no
- * `updated_at` column, so a queued edit would replay with no LWW protection
- * and could silently lose an update. Migration 0004 adds that column and
- * routes/ops.ts now guards every pantry write with it, which removes the
- * reason rather than working around it — so the special case goes away and
- * pantry ops queue like everything else.
- *
- * Note this is about WRITE durability, not about the pantry screen being
- * usable offline. That screen reads through `fetchPantry`, which has no
- * offline cache (§8.4 doesn't call for one — the pantry is a kitchen-
- * counter surface, not a store surface), so in practice these ops rarely
- * queue. The value is the edge case: a write already in flight when
- * connectivity drops now survives instead of being lost.
- */
-const ONLINE_ONLY_OPS = new Set<OpType>([])
-
 type Reconciler = () => Promise<void>
 let reconciler: Reconciler | null = null
 /** Registered once by api.ts (which already imports enqueueOp from here) — avoids a module cycle. */
 export function setReconciler(fn: Reconciler): void {
   reconciler = fn
+}
+
+type UnauthorizedHandler = () => void
+let unauthorizedHandler: UnauthorizedHandler | null = null
+/** Registered once by api.ts so a 401 during background flush triggers re-auth instead of retrying forever. */
+export function setUnauthorizedHandler(fn: UnauthorizedHandler): void {
+  unauthorizedHandler = fn
+}
+
+type DemoOpPatcher = (op: QueuedOpLike) => Promise<void> | void
+let demoOpPatcher: DemoOpPatcher | null = null
+/** Registered once by api.ts so non-grocery/plan ops (pantry, settings, plan.add_entry) update local sandbox state in DEMO_MODE. */
+export function setDemoOpPatcher(fn: DemoOpPatcher): void {
+  demoOpPatcher = fn
 }
 
 export interface QueueStatus {
@@ -105,32 +101,55 @@ async function patchCacheOptimistically(op: QueuedOpLike): Promise<void> {
   }
 }
 
-/** `pantry.set_status`'s bypass path — direct, online-only, not durable. */
-async function postOpsDirect(ops: QueuedOpLike[]): Promise<boolean> {
-  try {
-    const res = await fetchWithTimeout('/api/ops', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ops }),
-    })
-    if (!res.ok) return false
-    const body = (await res.json()) as { results: Array<{ opId: string; applied: boolean }> }
-    return body.results.every((r) => r.applied)
-  } catch {
-    return false
+/**
+ * If an offline shopper checks off or edits the amount of a manual item they
+ * just added while offline, that row carries a negative client-generated
+ * `tempId(opId)`. Sending `WHERE id = -12345` to the server would match 0 rows
+ * and silently lose the check-off on reconcile. Fold the mutation onto the
+ * matching pending `grocery.add_manual` outbox op instead.
+ */
+async function tryFoldIntoPendingManualAdd(op: QueuedOpLike): Promise<'folded' | 'unmatched_temp' | 'not_temp'> {
+  if (op.type !== 'grocery.set_status' && op.type !== 'grocery.set_amount') return 'not_temp'
+  const itemId = op.payload.itemId
+  if (typeof itemId !== 'number' || itemId >= 0) return 'not_temp'
+
+  const pending = await idbGetAll<OutboxOp>(STORE_OUTBOX, 'status', 'pending')
+  const parent = pending.find((o) => o.type === 'grocery.add_manual' && tempId(o.opId) === itemId)
+  if (!parent) return 'unmatched_temp'
+
+  const nextPayload: Record<string, unknown> = { ...parent.payload }
+  if (op.type === 'grocery.set_status') {
+    nextPayload.status = op.payload.status
+    nextPayload.skipReason = op.payload.skipReason ?? null
+  } else {
+    nextPayload.amountTotal = op.payload.amountTotal ?? null
+    nextPayload.unit = op.payload.unit ?? null
   }
+  await idbPut(STORE_OUTBOX, { ...parent, payload: nextPayload, clientTs: op.clientTs } satisfies OutboxOp)
+  return 'folded'
 }
 
 export async function enqueueOp(type: OpType, payload: Record<string, unknown>): Promise<boolean> {
   const op: QueuedOpLike = { opId: newOpId(), type, payload, clientTs: new Date().toISOString() }
 
-  if (ONLINE_ONLY_OPS.has(type)) {
-    if (!isOnline()) return false
-    return postOpsDirect([op])
+  // Option B2 public demo sandbox: apply changes purely locally in the browser
+  // (IndexedDB + in-memory sandbox caches) without queuing outbox writes or
+  // triggering a server reconcile that would overwrite local demo edits.
+  if (isDemoMode()) {
+    await patchCacheOptimistically(op)
+    await demoOpPatcher?.(op)
+    return true
   }
 
-  const record: OutboxOp = { ...op, status: 'pending', attempts: 0, createdAt: op.clientTs }
-  await idbPut(STORE_OUTBOX, record)
+  const foldResult = await tryFoldIntoPendingManualAdd(op)
+  if (foldResult === 'unmatched_temp') {
+    return false
+  }
+  if (foldResult === 'not_temp') {
+    const record: OutboxOp = { ...op, status: 'pending', attempts: 0, createdAt: op.clientTs }
+    await idbPut(STORE_OUTBOX, record)
+  }
+
   await patchCacheOptimistically(op)
   await emitStatus()
   scheduleFlush()
@@ -184,61 +203,89 @@ export function opsFlushTimeoutMs(pendingCount: number): number {
   return Math.min(20_000, NETWORK_TIMEOUT_MS + pendingCount * 500)
 }
 
+const MAX_FLUSH_LOOPS = 5
+
 async function doFlush(): Promise<void> {
-  const all = await idbGetAll<OutboxOp>(STORE_OUTBOX, 'status', 'pending')
-  const pending = all.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-  if (pending.length === 0) {
-    stopBackstopTimer()
-    return
-  }
-
-  let res: Response
-  try {
-    res = await fetchWithTimeout(
-      '/api/ops',
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ops: pending.map(({ opId, type, payload, clientTs }) => ({ opId, type, payload, clientTs })) }),
-      },
-      opsFlushTimeoutMs(pending.length),
-    )
-  } catch {
-    // No network, a genuine connection failure, or the bounded timeout
-    // aborting a hung request (see network-status.ts's header — this is
-    // what actually bounds the offline case, not `navigator.onLine`,
-    // which real-device testing found unreliable) — everything stays
-    // pending, retried on the next `online` event or backstop tick. This
-    // is the common case during the actual airplane-mode window.
-    return
-  }
-
-  if (!res.ok) return // Not a per-op decision from the server — treat like a network failure, retry later.
-
-  const body = (await res.json()) as { results: Array<{ opId: string; applied: boolean; error?: string }> }
-  const resultsByOp = new Map(body.results.map((r) => [r.opId, r]))
-
-  for (const op of pending) {
-    const result = resultsByOp.get(op.opId)
-    if (!result) continue // Shouldn't happen; leave pending, retried next time.
-    if (result.applied) {
-      await idbDelete(STORE_OUTBOX, op.opId)
-    } else {
-      await idbPut(STORE_OUTBOX, { ...op, status: 'failed', attempts: op.attempts + 1, lastError: result.error } satisfies OutboxOp)
+  for (let pass = 0; pass < MAX_FLUSH_LOOPS; pass++) {
+    const all = await idbGetAll<OutboxOp>(STORE_OUTBOX, 'status', 'pending')
+    const pending = all.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+    if (pending.length === 0) {
+      stopBackstopTimer()
+      return
     }
-  }
 
-  await emitStatus()
+    let res: Response
+    try {
+      res = await fetchWithTimeout(
+        '/api/ops',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ops: pending.map(({ opId, type, payload, clientTs }) => ({ opId, type, payload, clientTs })) }),
+        },
+        opsFlushTimeoutMs(pending.length),
+      )
+    } catch {
+      // No network, a genuine connection failure, or the bounded timeout
+      // aborting a hung request — everything stays pending, retried on the
+      // next `online` event or backstop tick.
+      return
+    }
 
-  // Drained (nothing pending remains, whether applied or moved to failed) —
-  // this is the acceptance test's "signal restored" moment. One real fetch
-  // corrects anything the optimistic patches couldn't reflect (pantry
-  // writes, substitutes[] logging, component stock/freezer effects, real
-  // server ids for anything added via grocery.add_manual while offline).
-  const remaining = await idbGetAll<OutboxOp>(STORE_OUTBOX, 'status', 'pending')
-  if (remaining.length === 0) {
-    stopBackstopTimer()
-    await reconciler?.()
+    if (res.status === 401) {
+      stopBackstopTimer()
+      unauthorizedHandler?.()
+      return
+    }
+
+    // Terminal 4xx (excluding transient 408 timeout / 429 rate-limit): do not
+    // poison-loop every 20s forever; surface the failure in PendingChangesIndicator.
+    if (!res.ok) {
+      if (typeof res.status === 'number' && res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
+        const errMsg = `Server rejected change (${res.status})`
+        for (const op of pending) {
+          await idbPut(STORE_OUTBOX, { ...op, status: 'failed', attempts: op.attempts + 1, lastError: errMsg } satisfies OutboxOp)
+        }
+        await emitStatus()
+        stopBackstopTimer()
+      }
+      return
+    }
+
+    let body: { results?: Array<{ opId: string; applied: boolean; error?: string }> }
+    try {
+      body = (await res.json()) as { results?: Array<{ opId: string; applied: boolean; error?: string }> }
+    } catch {
+      // Captive portal or proxy returned 200 HTML instead of JSON — treat as transient.
+      return
+    }
+    if (!Array.isArray(body?.results)) return
+
+    const resultsByOp = new Map(body.results.map((r) => [r.opId, r]))
+    let resolvedAny = false
+
+    for (const op of pending) {
+      const result = resultsByOp.get(op.opId)
+      if (!result) continue // Shouldn't happen; leave pending, retried next time.
+      resolvedAny = true
+      if (result.applied) {
+        await idbDelete(STORE_OUTBOX, op.opId)
+      } else {
+        await idbPut(STORE_OUTBOX, { ...op, status: 'failed', attempts: op.attempts + 1, lastError: result.error } satisfies OutboxOp)
+      }
+    }
+
+    await emitStatus()
+
+    const remaining = await idbGetAll<OutboxOp>(STORE_OUTBOX, 'status', 'pending')
+    if (remaining.length === 0) {
+      stopBackstopTimer()
+      await reconciler?.()
+      return
+    }
+    // If new ops were enqueued while this POST was in flight, loop immediately
+    // so they flush without waiting for the 20s backstop timer.
+    if (!resolvedAny) return
   }
 }
 
@@ -277,9 +324,11 @@ if (typeof window !== 'undefined') {
   // session would sit in the outbox until the next explicit write or the
   // next real online/offline flip — neither of which is guaranteed to
   // happen soon. Also arms the backstop timer if anything's left pending.
-  getQueueStatus().then((status) => {
-    if (status.pendingCount === 0) return
-    scheduleFlush()
-    if (isOnline()) void flushQueue()
-  })
+  getQueueStatus()
+    .then((status) => {
+      if (status.pendingCount === 0) return
+      scheduleFlush()
+      if (isOnline()) void flushQueue()
+    })
+    .catch(() => {})
 }

@@ -126,7 +126,23 @@ describe('Pantry — compact symbol status control', () => {
     await openCategory()
 
     expect(screen.getByRole('button', { name: /^Out/ })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: /^Out/ }).className).toContain('bg-accent-700')
     expect(screen.getByRole('button', { name: /Have it/ })).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('uses distinct active colors for HAVE (sage) and OUT (terracotta)', async () => {
+    vi.spyOn(api, 'fetchPantry').mockResolvedValue(
+      makePantry([
+        item({ ingredientId: 1, name: 'Almonds', status: 'in_stock' }),
+        item({ ingredientId: 2, name: 'Walnuts', status: 'out_of_stock' }),
+      ]),
+    )
+
+    render(<Pantry onUnauthorized={vi.fn()} />)
+    await openCategory()
+
+    expect(screen.getByRole('button', { name: 'Have it — Almonds' }).className).toContain('bg-sage-600')
+    expect(screen.getByRole('button', { name: 'Out — Walnuts' }).className).toContain('bg-accent-700')
   })
 
   it('renders a long ingredient name in full in the expanded detail panel', async () => {

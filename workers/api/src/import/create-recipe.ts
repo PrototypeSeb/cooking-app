@@ -33,6 +33,7 @@
  * every other handler in that file.
  */
 import { canonicalIngredientKey, canonicalizeUnit, titleCaseIngredientName } from '../../../../shared/ingredients'
+import { isSafeHttpUrl } from '../../../../shared/url'
 import { ALLERGENS, type Allergen } from './allergens'
 import { parseSteps } from './steps'
 
@@ -58,6 +59,13 @@ function assertValidTitle(title: string): void {
 function assertValidStation(station: string | null | undefined): void {
   if (station != null && !(STATIONS as readonly string[]).includes(station)) {
     throw new Error(`Invalid station: "${station}" (must be one of ${STATIONS.join(', ')})`)
+  }
+}
+
+function assertValidSourceUrl(sourceUrl: string | null | undefined): void {
+  if (sourceUrl == null || sourceUrl.trim().length === 0) return
+  if (!isSafeHttpUrl(sourceUrl)) {
+    throw new Error('sourceUrl must be an http:// or https:// URL')
   }
 }
 
@@ -244,6 +252,7 @@ function defaultDependsOnSteps(steps: RecipeCreateStep[], stepIndex: number): nu
 
 export function buildRecipeCreateStatements(db: D1Database, payload: RecipeCreatePayload): D1PreparedStatement[] {
   validateCreatePayload(payload)
+  assertValidSourceUrl(payload.sourceUrl)
 
   const statements: D1PreparedStatement[] = []
 
@@ -478,6 +487,7 @@ const EDITABLE_FIELDS: Array<{ key: keyof RecipeUpdatePayload; column: string; j
  */
 export function buildRecipeUpdateStatements(db: D1Database, payload: RecipeUpdatePayload, clientTs: string): D1PreparedStatement[] {
   if (!Number.isFinite(payload.recipeId)) throw new Error('recipeId is required')
+  assertValidSourceUrl(payload.sourceUrl)
 
   const setClauses = EDITABLE_FIELDS.map((f) => `${f.column} = COALESCE(?, ${f.column})`)
   const params = EDITABLE_FIELDS.map((f) => {

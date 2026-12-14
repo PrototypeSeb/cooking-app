@@ -33,7 +33,7 @@ let dbPromise: Promise<IDBDatabase> | null = null
 
 function openDb(): Promise<IDBDatabase> {
   if (dbPromise) return dbPromise
-  dbPromise = new Promise((resolve, reject) => {
+  const promise = new Promise<IDBDatabase>((resolve, reject) => {
     const req = indexedDB.open(dbName, DB_VERSION)
     req.onupgradeneeded = () => {
       const db = req.result
@@ -48,10 +48,28 @@ function openDb(): Promise<IDBDatabase> {
         outbox.createIndex('status', 'status')
       }
     }
-    req.onsuccess = () => resolve(req.result)
-    req.onerror = () => reject(req.error)
+    req.onsuccess = () => {
+      const db = req.result
+      db.onclose = () => {
+        if (dbPromise === promise) dbPromise = null
+      }
+      db.onversionchange = () => {
+        db.close()
+        if (dbPromise === promise) dbPromise = null
+      }
+      resolve(db)
+    }
+    req.onerror = () => {
+      if (dbPromise === promise) dbPromise = null
+      reject(req.error)
+    }
+    req.onblocked = () => {
+      if (dbPromise === promise) dbPromise = null
+      reject(new Error('IndexedDB open blocked'))
+    }
   })
-  return dbPromise
+  dbPromise = promise
+  return promise
 }
 
 function wrap<T>(req: IDBRequest<T>): Promise<T> {
@@ -101,6 +119,13 @@ export async function idbDelete(store: string, key: IDBValidKey): Promise<void> 
   const db = await openDb()
   const tx = db.transaction(store, 'readwrite')
   tx.objectStore(store).delete(key)
+  await txDone(tx)
+}
+
+export async function idbClear(store: string): Promise<void> {
+  const db = await openDb()
+  const tx = db.transaction(store, 'readwrite')
+  tx.objectStore(store).clear()
   await txDone(tx)
 }
 
