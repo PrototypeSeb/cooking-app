@@ -484,15 +484,18 @@ Notion's single `On Hand` checkbox conflated two different acts. Split them:
 
 Both bought and skipped items collapse out of the list. Every skip is one-tap-undoable.
 
-#### 6.5.3 Mise grocery row layout & in-store wake lock (P2, Phase E6, D-38)
+#### 6.5.3 Mise grocery row layout & in-store wake lock (P2, Phase E6, D-38, D-43)
 
-- **Single-line row format (D-38):**
+- **Single-line row format (D-38, D-43):**
   - Left: Checkbox + Figtree 600 Ingredient name (`neutral-900`), min height 52 px (tap target ≥ 44 px).
-  - Right: Right-aligned tabular quantity pill on `accent-50` fill (`accent-800` text) + subtle trailing attribution indicator dots (one dot per contributing planned meal, max 3, then `3+`).
+  - Right: Right-aligned tabular quantity pill on `accent-50` fill (`accent-800` text) + subtle trailing attribution indicator dots (one dot per distinct contributing planned meal, max 3, then `3+`).
   - Checkbox tap toggles checked state.
-  - Body tap opens `WhyPanel` with full recipe attribution details.
-- **Cluster exception preserved:** Inside same-name clusters (e.g. diced vs sliced onions), rows keep `qty · meal` with `hideName` so clustering never reads as accidental duplication.
-- **Unparsed lines:** Render name-only without a pill; never dropped.
+  - Body tap opens `WhyPanel` with full per-recipe breakdown.
+- **One ingredient = one row (`D-43`):**
+  - Aggregated lines emit at most one row per master `ingredient_id` (or canonicalized display key).
+  - Unitless bare counts (`unit = NULL`), `each`, `piece`, and `whole` merge into one bare-count bucket (`unit: null`), while distinct count units (`clove`, `can`, `bunch`, etc.) and distinct dimensions (`mass` vs. `volume`) stay separate and never convert cross-dimension (`D-39`).
+  - Ordered buckets (`quantities_json`) render inline in the single pill: single bucket (`1½ lb`), mixed incompatible buckets (`5 cloves + 1 tbsp`; `>2` quantified buckets show first 2 + `+N`), quantified + unspecified amounts get a compact `+` suffix (`1+`, `2 tbsp+`), and unspecified-only lines render name-only without a pill (never dropped).
+  - `clusterByName` stays as a case-insensitive fallback only for distinct unlinked manual lines sharing text. `Already in your pantry` rows deduplicate strictly 1 card per `ingredient_id`.
 - **Aisle / Category density:** Compact category headers with unchecked count badge. Tap collapses category. Store-level grouping and specialty badges (GMart, Compare Foods) preserved.
 - **In-store wake-lock toggle:** Sun icon button in Grocery header (`useWakeLock(enabled && routeIsGrocery)`). Preserves screen wakefulness while actively shopping in the aisle.
 
@@ -964,6 +967,9 @@ Three ways to keep it honest:
 | D-40 | **Multi-part recipes are authored via plain-text header lines in step editor.** Parsed by `parseSteps` (`Sauce:`, `## Pasta & bake`); first step of each part resets dependencies to `[]`. No timeline UI controls in step editor | Claude proposed, confirmed at E0 (2026-10-28) | Zero false positives across all 325 existing steps in D1. Preserves "steps are edited as plain text only" invariant |
 | D-41 | **Screen Wake Lock API requires iOS ≥ 18.4 in standalone PWA mode.** Both household iPhones confirmed running iOS ≥ 18.4 | Sebastian, verified at E0 (2026-10-28) | WebKit fixed long-standing standalone PWA wake lock bug in iOS 18.4. `useWakeLock` hook provides silent fallback if unsupported or denied |
 | D-42 | **Cook sessions are device-local in `localStorage['cook-session:v1:<slug>']` (12h TTL).** The IndexedDB shopping database schema is untouched (`DB_VERSION = 1`) | Claude proposed, confirmed at E0 (2026-10-28) | Prevents cache migration risks for the P0 shopping loop while ensuring clock-accurate timer recovery and resume on the cooking device |
+| D-43 | **One ingredient = one grocery row (`quantities_json`, compact `+` suffix, bare-count unification).** `grocery_items` gains additive `quantities_json` and leaf `grocery_item_sources` drops single-unit per-recipe uniqueness (`0015`); `null`/`each`/`piece`/`whole` merge into bare count while mass ↔ volume stay separate (`D-39`), mixed/unspecified amounts condense into the single Mise pill (`1+`, `5 cloves + 1 tbsp`) with full per-recipe breakdown in `WhyPanel` | Sebastian, approved 2026-12-14 | Eliminates multi-row splits for mixed-precision and mixed-unit ingredients (needed + pantry-covered) without converting dimensions or rebuilding parent D1 tables (`C-1`) |
+| D-44 | **Canonical `ingredients` DB identity & `ingredient_text_rules` enforcement.** Shared `shared/ingredients.ts` powers both Worker and client singularization/canonicalization; additive `canonical_key` + `LOWER(TRIM(name))` unique indexes (`0016`) enforce 1 canonical master row per ingredient across all write paths, search (`>=2` chars across name + aliases), and `link`/`split` text rules wired into import/rebuild/cleanup | Sebastian, approved 2026-12-14 | Prevents case-variant, plural-variant, and unlinked duplicate drift at DB and authoring entrypoints before any remote backfill (`C-1` additive) |
+| D-45 | **Curated static culinary synonym lexicon & bounded fuzzy duplicate detector.** Zero-dependency `shared/culinary-synonyms.ts` + `shared/ingredient-fuzzy.ts` power import matching, search (`>=2` chars), authoring warnings, and `/cleanup` duplicate detection (`synonym` + bounded Damerau-Levenshtein `typo`), with zero external D1 ingredient bloat, strict negative precision guards, and full `ingredient_duplicate_dismissals` filtering | Sebastian, approved 2026-12-14 | Keeps the household's `ingredients` catalog lean and personal while catching US/UK/regional synonyms and spelling variants with high precision |
 
 **Still open:**
 

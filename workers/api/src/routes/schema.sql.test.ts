@@ -163,4 +163,19 @@ describe('every read endpoint runs against the real migrations', () => {
     const body = (await (await getDuplicateIngredients(db)).json()) as { pairs: unknown[] }
     expect(Array.isArray(body.pairs)).toBe(true)
   })
+
+  it('0016 enforces case-insensitive and canonical_key uniqueness on ingredients with ON CONFLICT DO NOTHING', () => {
+    raw.exec(`INSERT INTO ingredients (name, canonical_key) VALUES ('Bell Pepper', 'bell pepper');`)
+    expect(() => raw.exec(`INSERT INTO ingredients (name, canonical_key) VALUES ('bell pepper', 'bell pepper');`)).toThrow()
+    expect(() => raw.exec(`INSERT INTO ingredients (name, canonical_key) VALUES ('Bell Peppers', 'bell pepper');`)).toThrow()
+    raw.exec(`INSERT INTO ingredients (name, canonical_key) VALUES ('Bell Peppers', 'bell pepper') ON CONFLICT DO NOTHING;`)
+    const count = raw.prepare(`SELECT COUNT(*) AS cnt FROM ingredients WHERE LOWER(TRIM(name)) LIKE 'bell pepper%';`).get() as { cnt: number }
+    expect(count.cnt).toBe(1)
+  })
+
+  it('0015 allows multiple unit-distinct grocery_item_sources rows for the same (grocery_item_id, recipe_id)', () => {
+    raw.exec(`INSERT INTO grocery_item_sources (grocery_item_id, recipe_id, amount, unit) VALUES (1, 204, 3, 'clove'), (1, 204, 1, 'tbsp');`)
+    const rows = raw.prepare(`SELECT amount, unit FROM grocery_item_sources WHERE grocery_item_id = 1 AND recipe_id = 204 ORDER BY id;`).all() as Array<{ amount: number | null; unit: string | null }>
+    expect(rows.length).toBeGreaterThanOrEqual(3)
+  })
 })

@@ -25,6 +25,7 @@ import {
   type PantryEntry,
   type RecipeIngredientRow,
 } from '../grocery/generate'
+import type { QuantityBucket } from '../grocery/aggregate'
 import { isSpecialtyStore } from '../grocery/routing'
 import { getOrCreateActiveList, getOrCreateCurrentPlan } from '../grocery/plan-lookup'
 import { parseJsonArray } from './recipe-mappers'
@@ -40,7 +41,7 @@ async function getActiveListStatus(db: D1Database, listId: number): Promise<List
 }
 
 export async function buildGenerateInput(db: D1Database, planId: number): Promise<GenerateInput> {
-  const [entriesRes, allIngredientsRes, allRecipeIngredientsRes, allComponentLinksRes, componentStockRes, pantryRes, neverPurchaseTextsRes] =
+  const [entriesRes, allIngredientsRes, allRecipeIngredientsRes, allComponentLinksRes, componentStockRes, pantryRes, textRulesRes] =
     await Promise.all([
     db
       .prepare(`SELECT recipe_id, assigned_date FROM meal_plan_entries WHERE plan_id = ? AND status != 'skipped';`)
@@ -78,11 +79,14 @@ export async function buildGenerateInput(db: D1Database, planId: number): Promis
       status: string
       manual_override: number
     }>(),
-    // Phase 8 (migration 0008) — display-text lines the household has
-    // explicitly flagged never-buy. `normalized_text` is already keyed by
-    // `normalizeForMatch` (see generate.ts's isNeverPurchased for why that
-    // matters), so this set is usable as-is with no further normalization.
-    db.prepare(`SELECT normalized_text FROM ingredient_text_rules WHERE action = 'never_purchase';`).all<{ normalized_text: string }>(),
+    // Phase 8 (migration 0008) + Phase 2 — read all ingredient_text_rules
+    // so never_purchase, link, and split rules apply during list generation.
+    db.prepare(`SELECT normalized_text, action, ingredient_id, ingredient_ids FROM ingredient_text_rules;`).all<{
+      normalized_text: string
+      action: string
+      ingredient_id: number | null
+      ingredient_ids: string | null
+    }>(),
   ])
 
   const recipeIngredientsByRecipe = new Map<number, RecipeIngredientRow[]>()
@@ -113,7 +117,27 @@ export async function buildGenerateInput(db: D1Database, planId: number): Promis
   // (never a second query); the text set is already normalized_text as
   // stored, so it needs no transformation here.
   const neverPurchaseIngredients = new Set<number>(allIngredientsRes.results.filter((r) => r.never_purchase === 1).map((r) => r.id))
-  const neverPurchaseTexts = new Set<string>(neverPurchaseTextsRes.results.map((r) => r.normalized_text))
+  const neverPurchaseTexts = new Set<string>()
+  const linkTextRules = new Map<string, number>()
+  const splitTextRules = new Map<string, number[]>()
+
+  for (const r of textRulesRes.results) {
+    if (r.action === 'never_purchase') {
+      neverPurchaseTexts.add(r.normalized_text)
+    } else if (r.action === 'link' && r.ingredient_id !== null) {
+      linkTextRules.set(r.normalized_text, r.ingredient_id)
+    } else if (r.action === 'split' && r.ingredient_ids) {
+      try {
+        const parsed = JSON.parse(r.ingredient_ids)
+        if (Array.isArray(parsed)) {
+          const ids = parsed.filter((v): v is number => typeof v === 'number')
+          if (ids.length > 0) splitTextRules.set(r.normalized_text, ids)
+        }
+      } catch {
+        // Ignore malformed JSON
+      }
+    }
+  }
 
   return {
     entries: entriesRes.results.map((r) => ({ recipeId: r.recipe_id, assignedDate: r.assigned_date })),
@@ -124,6 +148,8 @@ export async function buildGenerateInput(db: D1Database, planId: number): Promis
     pantry,
     neverPurchaseIngredients,
     neverPurchaseTexts,
+    linkTextRules,
+    splitTextRules,
   }
 }
 
@@ -133,6 +159,7 @@ interface ExistingItemRow {
   display_name: string | null
   unit: string | null
   amount_total: number | null
+  quantities_json: string | null
   source: string
   pantry_covered: number
   status: string
@@ -197,12 +224,13 @@ export async function applyReconciliation(db: D1Database, listId: number, existi
   }
 
   for (const { id, line } of toUpdate) {
+    const quantitiesJson = line.quantities.length > 0 ? JSON.stringify(line.quantities) : null
     pass1.push(
       db
         .prepare(
-          `UPDATE grocery_items SET amount_total = ?, unit = ?, source = ?, pantry_covered = ?, store = ?, aisle = ?, updated_at = ? WHERE id = ?;`,
+          `UPDATE grocery_items SET amount_total = ?, unit = ?, quantities_json = ?, source = ?, pantry_covered = ?, store = ?, aisle = ?, updated_at = ? WHERE id = ?;`,
         )
-        .bind(line.amountTotal, line.unit, line.source, line.pantryCovered ? 1 : 0, line.store, line.aisle, now, id),
+        .bind(line.amountTotal, line.unit, quantitiesJson, line.source, line.pantryCovered ? 1 : 0, line.store, line.aisle, now, id),
     )
     pass1.push(db.prepare(`DELETE FROM grocery_item_sources WHERE grocery_item_id = ?;`).bind(id))
     for (const s of line.sources) pass1.push(sourceInsert(id, s))
@@ -218,8 +246,8 @@ export async function applyReconciliation(db: D1Database, listId: number, existi
     toInsert.map((line) =>
       db
         .prepare(
-          `INSERT INTO grocery_items (list_id, ingredient_id, display_name, amount_total, unit, source, pantry_covered, store, aisle, status, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'needed', ?) RETURNING id;`,
+          `INSERT INTO grocery_items (list_id, ingredient_id, display_name, amount_total, unit, quantities_json, source, pantry_covered, store, aisle, status, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'needed', ?) RETURNING id;`,
         )
         .bind(
           listId,
@@ -227,6 +255,7 @@ export async function applyReconciliation(db: D1Database, listId: number, existi
           line.displayName,
           line.amountTotal,
           line.unit,
+          line.quantities.length > 0 ? JSON.stringify(line.quantities) : null,
           line.source,
           line.pantryCovered ? 1 : 0,
           line.store,
@@ -258,7 +287,7 @@ export async function rebuildGroceryList(db: D1Database): Promise<Response> {
     // (skippable) from one whose source rows still have to be rewritten.
     db
       .prepare(
-        `SELECT gi.id, gi.ingredient_id, gi.display_name, gi.unit, gi.amount_total, gi.source, gi.pantry_covered, gi.status, gi.store, gi.aisle,
+        `SELECT gi.id, gi.ingredient_id, gi.display_name, gi.unit, gi.amount_total, gi.quantities_json, gi.source, gi.pantry_covered, gi.status, gi.store, gi.aisle,
                 EXISTS (SELECT 1 FROM grocery_item_sources s WHERE s.grocery_item_id = gi.id) AS has_sources
            FROM grocery_items gi
           WHERE gi.list_id = ?;`,
@@ -274,6 +303,7 @@ export async function rebuildGroceryList(db: D1Database): Promise<Response> {
     displayName: r.display_name,
     unit: r.unit,
     amountTotal: r.amount_total,
+    quantitiesJson: r.quantities_json ?? null,
     source: r.source as ExistingGroceryItem['source'],
     pantryCovered: r.pantry_covered === 1,
     status: r.status as ExistingGroceryItem['status'],
@@ -294,6 +324,7 @@ interface ItemRow {
   ingredient_name: string | null
   amount_total: number | null
   unit: string | null
+  quantities_json: string | null
   source: string
   pantry_covered: number
   store: string | null
@@ -328,7 +359,7 @@ export async function getGroceryList(db: D1Database): Promise<Response> {
     db
       .prepare(
         `SELECT gi.id, gi.ingredient_id, gi.display_name, i.name AS ingredient_name,
-                gi.amount_total, gi.unit, gi.source, gi.pantry_covered, gi.store, gi.aisle, gi.status, gi.skip_reason,
+                gi.amount_total, gi.unit, gi.quantities_json, gi.source, gi.pantry_covered, gi.store, gi.aisle, gi.status, gi.skip_reason,
                 gi.substituted_ingredient_id, si.name AS substituted_ingredient_name, i.preferred_brand
            FROM grocery_items gi
            LEFT JOIN ingredients i ON i.id = gi.ingredient_id
@@ -424,12 +455,28 @@ export async function getGroceryList(db: D1Database): Promise<Response> {
     return pantryByIngredient.get(r.ingredient_id) === 'in_stock' && !pantryOverride.has(r.ingredient_id)
   }
 
+  const parseQuantities = (r: ItemRow): QuantityBucket[] => {
+    if (r.quantities_json) {
+      try {
+        const parsed = JSON.parse(r.quantities_json)
+        if (Array.isArray(parsed)) return parsed as QuantityBucket[]
+      } catch {
+        // Fall through to legacy scalar fallback
+      }
+    }
+    if (r.amount_total !== null || r.unit !== null) {
+      return [{ amount: r.amount_total, unit: r.unit }]
+    }
+    return []
+  }
+
   const items = itemsRes.results.map((r) => ({
     id: r.id,
     ingredientId: r.ingredient_id,
     name: r.ingredient_name ?? r.display_name ?? '',
     amountTotal: r.amount_total,
     unit: r.unit,
+    quantities: parseQuantities(r),
     source: r.source,
     pantryCovered: stillCovered(r),
     store: r.store,

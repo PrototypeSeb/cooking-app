@@ -13,6 +13,8 @@
     "deploy": "vite build && wrangler deploy --config workers/api/wrangler.jsonc",
     "db:migrate": "wrangler d1 migrations apply cooking-app-db --local --config workers/api/wrangler.jsonc",
     "db:migrate:remote": "wrangler d1 migrations apply cooking-app-db --remote --config workers/api/wrangler.jsonc",
+    "db:audit-ingredients": "node --env-file=.env scripts/audit-ingredient-canonical-keys.ts",
+    "db:audit-duplicates": "node --env-file=.env scripts/audit-duplicate-candidates.ts",
     "db:load": "node --env-file=.env scripts/transform.ts",
     "images:build": "node --env-file=.env scripts/images.ts build",
     "images:upload": "node --env-file=.env scripts/images.ts upload",

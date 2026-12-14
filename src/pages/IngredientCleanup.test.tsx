@@ -482,4 +482,41 @@ describe('IngredientCleanup — possible duplicates', () => {
     )
     expect(await screen.findByRole('button', { name: 'Keep both (Not a duplicate)' })).toBeInTheDocument()
   })
+
+  it('labels synonym and typo duplicate pairs clearly and supports dismissing them', async () => {
+    vi.spyOn(api, 'fetchCleanupQueue').mockResolvedValue(makeQueue([makeGroup({ confidence: 'synonym' })]))
+    vi.spyOn(api, 'fetchDuplicateIngredients').mockResolvedValue({
+      totals: { pairs: 2, identical: 0, synonym: 1, typo: 1 },
+      truncated: false,
+      pairs: [
+        makeDup({
+          kind: 'synonym',
+          a: { ingredientId: 1, name: 'Green Onion', ingredientType: 'Vegetable', defaultStore: null, neverPurchase: false, usageCount: 10 },
+          b: { ingredientId: 2, name: 'Scallion', ingredientType: null, defaultStore: null, neverPurchase: false, usageCount: 1 },
+        }),
+        makeDup({
+          kind: 'typo',
+          a: { ingredientId: 3, name: 'Greek Yogurt', ingredientType: 'Dairy', defaultStore: null, neverPurchase: false, usageCount: 8 },
+          b: { ingredientId: 4, name: 'Greek Yoghurt', ingredientType: null, defaultStore: null, neverPurchase: false, usageCount: 1 },
+        }),
+      ],
+    })
+    const submitOp = vi.spyOn(api, 'submitOp').mockResolvedValue(true)
+
+    render(<IngredientCleanup onUnauthorized={vi.fn()} />)
+
+    expect(await screen.findByText('CULINARY SYNONYM')).toBeInTheDocument()
+    expect(screen.getByText('POSSIBLE TYPO')).toBeInTheDocument()
+    expect(screen.getByText('Ready to link · 1')).toBeInTheDocument()
+
+    const dismissButtons = screen.getAllByRole('button', { name: 'Keep both (Not a duplicate)' })
+    fireEvent.click(dismissButtons[0])
+
+    await waitFor(() =>
+      expect(submitOp).toHaveBeenCalledWith('ingredient.dismiss_duplicate', {
+        sourceId: 1,
+        targetId: 2,
+      }),
+    )
+  })
 })

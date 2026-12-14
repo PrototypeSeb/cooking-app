@@ -67,22 +67,23 @@ describe('buildCreateIngredientStatements', () => {
 
     expect(statements).toHaveLength(2)
     expect(statements[0].sql).toContain('INSERT INTO ingredients')
-    expect(statements[0].sql).toContain('ON CONFLICT(name) DO NOTHING')
+    expect(statements[0].sql).toContain('canonical_key')
+    expect(statements[0].sql).toContain('ON CONFLICT DO NOTHING')
     expect(statements[1].sql).toContain('INSERT INTO pantry_state')
-    expect(statements[1].sql).toContain('(SELECT id FROM ingredients WHERE name = ?)')
+    expect(statements[1].sql).toContain('(SELECT id FROM ingredients WHERE canonical_key = ? OR LOWER(TRIM(name)) = LOWER(TRIM(?)) LIMIT 1)')
     expect(statements[1].sql).toContain('ON CONFLICT(ingredient_id) DO NOTHING')
   })
 
-  it('resolves the pantry_state row by the same name, and defaults status to out_of_stock', () => {
+  it('resolves the pantry_state row by canonical/nocase lookup, and defaults status to out_of_stock', () => {
     const { db, statements } = fakeDb()
     buildCreateIngredientStatements(db, { name: 'Gochujang' }, '2026-09-10T10:00:00.000Z')
-    expect(statements[1].params).toEqual(['Gochujang', 'out_of_stock'])
+    expect(statements[1].params).toEqual(['gochujang', 'Gochujang', 'out_of_stock'])
   })
 
   it('honors an explicit initial pantry status', () => {
     const { db, statements } = fakeDb()
     buildCreateIngredientStatements(db, { name: 'Gochujang', status: 'in_stock' }, '2026-09-10T10:00:00.000Z')
-    expect(statements[1].params).toEqual(['Gochujang', 'in_stock'])
+    expect(statements[1].params).toEqual(['gochujang', 'Gochujang', 'in_stock'])
   })
 
   it('rejects a blank name', () => {
@@ -176,14 +177,15 @@ describe('buildCreateFromTextStatements', () => {
     expect(stmts.some((s) => s.sql.includes('INSERT INTO pantry_state'))).toBe(true)
 
     const repoint = stmts.find((s) => s.sql.startsWith('UPDATE recipe_ingredients SET ingredient_id ='))!
-    expect(repoint.sql).toContain('(SELECT id FROM ingredients WHERE name = ?)')
-    expect(repoint.params).toEqual(['Remix Vinegar Blend', 10, 11])
+    expect(repoint.sql).toContain('(SELECT id FROM ingredients WHERE canonical_key = ? OR LOWER(TRIM(name)) = LOWER(TRIM(?)) LIMIT 1)')
+    expect(repoint.params).toEqual(['remix vinegar blend', 'Remix Vinegar Blend', 10, 11])
 
     const rule = stmts.find((s) => s.sql.includes('INSERT INTO ingredient_text_rules'))!
     expect(rule.sql).toContain("'link'")
     expect(rule.params).toEqual([
       payload.normalizedText,
       payload.sampleText,
+      'remix vinegar blend',
       'Remix Vinegar Blend',
       JSON.stringify([10, 11]),
       '2026-09-10T10:00:00.000Z',
@@ -198,8 +200,8 @@ describe('buildCreateFromTextStatements', () => {
       '2026-09-10T10:00:00.000Z',
     )
     const ingredientInsert = statements.find((s) => s.sql.startsWith('INSERT INTO ingredients'))!
-    // aliases is the 5th bound param per the column list in buildCreateIngredientStatements.
-    expect(JSON.parse(ingredientInsert.params[4] as string)).toEqual(['A genuinely long sample phrase'])
+    // aliases is the 6th bound param (after name, canonical_key, ingredient_type, default_store, grocery_location).
+    expect(JSON.parse(ingredientInsert.params[5] as string)).toEqual(['A genuinely long sample phrase'])
   })
 
   it('still records the decision even when nothing currently matches', async () => {
@@ -272,13 +274,14 @@ describe('buildSplitTextStatements', () => {
     expect(stmts.some((s) => s.sql.includes('INSERT INTO ingredients') && s.params.includes('Black Pepper'))).toBe(true)
 
     const siblingInsert = stmts.find((s) => s.sql.startsWith('INSERT INTO recipe_ingredients (id, recipe_id, ingredient_id'))!
-    expect(siblingInsert.sql).toContain('(SELECT id FROM ingredients WHERE name = ?)')
-    expect(siblingInsert.params).toEqual([11, 'Black Pepper', 5])
+    expect(siblingInsert.sql).toContain('(SELECT id FROM ingredients WHERE canonical_key = ? OR LOWER(TRIM(name)) = LOWER(TRIM(?)) LIMIT 1)')
+    expect(siblingInsert.params).toEqual([11, 'black pepper', 'Black Pepper', 5])
 
     const rule = stmts.find((s) => s.sql.includes('INSERT INTO ingredient_text_rules'))!
-    expect(rule.sql).toContain('json_array(?, (SELECT id FROM ingredients WHERE name = ?))')
+    expect(rule.sql).toContain('json_array(?, (SELECT id FROM ingredients WHERE canonical_key = ? OR LOWER(TRIM(name)) = LOWER(TRIM(?)) LIMIT 1))')
     expect(rule.params[2]).toBe(200)
-    expect(rule.params[3]).toBe('Black Pepper')
+    expect(rule.params[3]).toBe('black pepper')
+    expect(rule.params[4]).toBe('Black Pepper')
   })
 
   it('creates no sibling rows and records an empty linked_row_ids when nothing currently matches', async () => {

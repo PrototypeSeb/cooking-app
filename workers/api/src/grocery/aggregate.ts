@@ -1,47 +1,43 @@
 /**
- * §5.3 unit aggregation — the least glamorous, most failure-prone part of
- * this app, per its own spec comment. Turns per-recipe ingredient
- * contributions into grocery lines:
+ * §5.3 unit aggregation — collapses every contribution for an ingredient
+ * into AT MOST ONE grocery line per (ingredient, partition), storing an
+ * ordered array of unit-compatible `quantities` on that single line:
  *
- *   - Same exact unit → summed directly, unit unchanged (the common case;
- *     no conversion, no surprise).
+ *   - Same exact canonical unit → summed directly, unit unchanged.
+ *   - Count synonyms (`null`/bare, `each`, `piece`, `whole`) → unified into
+ *     one bare-count bucket (`unit: null`).
  *   - Different units that share a known dimension (mass or volume) →
- *     converted to that dimension's base unit and combined into ONE line.
- *     Never crosses mass ↔ volume (CLAUDE.md's conventions section, §5.3).
- *   - Different units with no known dimension in common (count-type units
- *     like clove/piece/bunch/can/pinch never convert into each other, nor
- *     into a mass/volume unit) → separate lines. This is exactly §5.3's
- *     own example: "Garlic — 5 cloves + 1 tbsp minced" renders as two
- *     lines because clove has no conversion table entry at all.
- *   - Unparseable amounts (amount === null) never get dropped (§5.3) —
- *     they collapse into a single name-only line per ingredient, not one
- *     per contributing recipe.
+ *     converted to that dimension's base unit and combined into ONE bucket.
+ *     Never crosses mass ↔ volume (§5.3, D-39).
+ *   - Different units with no known dimension in common (`clove` vs `tbsp`,
+ *     `lb` vs `cup`, etc.) → kept as separate buckets INSIDE the same
+ *     single `AggregatedLine.quantities` array (e.g. `5 cloves + 1 tbsp`),
+ *     never split into separate `grocery_items` rows.
+ *   - Unparseable amounts (`amount === null`) never get dropped (§5.3) —
+ *     they collapse into a trailing `{ amount: null, unit: null }` bucket
+ *     on the same line (or a single name-only line if no recipe had a
+ *     quantified amount).
  *
- * Each resulting line carries its own `sources` — the contributions that
- * fed it — which is directly what §6.5.1's why-sheet renders per line,
- * not a separate reconciliation step.
+ * Each resulting line carries `sources` across all buckets — preserving
+ * distinct-dimension contributions from the same recipe and converting
+ * mixed-unit same-dimension contributions from the same recipe honestly.
  */
+import { canonicalizeUnit, isBareCountUnit, type QuantityBucket } from '../../../../shared/ingredients'
+
+export type { QuantityBucket }
 
 const MASS_TO_GRAMS: Record<string, number> = { g: 1, kg: 1000, oz: 28.349523125, lb: 453.59237 }
 const VOLUME_TO_ML: Record<string, number> = {
-  ml: 1, l: 1000, tsp: 4.92892, tbsp: 14.7868, cup: 236.588, fl_oz: 29.5735, quart: 946.353,
+  ml: 1,
+  l: 1000,
+  tsp: 4.92892,
+  tbsp: 14.7868,
+  cup: 236.588,
+  fl_oz: 29.5735,
+  quart: 946.353,
 }
 const BASE_UNIT: Record<'mass' | 'volume', string> = { mass: 'g', volume: 'ml' }
 
-/**
- * Design-critique finding (2026-08-09, `.impeccable/critique/`): a mixed
- * group always converted to the fixed base unit (ml/g) regardless of how
- * large the total got — live-confirmed as "neutral oil — 1005½ ml" on a
- * real list, a unit nobody shops in and false half-milliliter precision
- * on top. The household's own recipe library never states a quantity in
- * ml/g/l/kg as the *primary* unit — those only ever appear as a
- * parenthetical metric conversion next to an imperial figure (§9.3) — so
- * once a combined total is large enough to be awkward in the base unit,
- * step it up to the largest imperial unit it comfortably fits, in the
- * same dimension. This only changes what's DISPLAYED; the underlying sum
- * is still computed in the base unit first, so it's exactly as precise as
- * before, just reported in a unit a shopper would actually use.
- */
 const VOLUME_DISPLAY_LADDER: Array<[string, number]> = [
   ['quart', VOLUME_TO_ML.quart],
   ['cup', VOLUME_TO_ML.cup],
@@ -82,43 +78,17 @@ function normalizeDisplayName(s: string): string {
 }
 
 /**
- * The same identity a line groups under during aggregation, exposed so
- * generate.ts's rebuild-reconciliation can match a freshly computed line
- * against an existing `grocery_items` row without duplicating the
- * grouping rule in two places.
- *
- * Two real collisions were caught live during Phase 2A's browser
- * verification (docs/PROGRESS.md), both silently deleting a genuinely
- * `needed` row on the next rebuild — `reconcileGroceryItems`'s existing→
- * key `Map` collapses same-key rows into one slot, orphaning the other:
- *
- *   - `kind` distinguishes a staple line, a pantry-covered line and a
- *     meal/component-driven one. `pantry` is the 2026-09-14 addition: an
- *     ingredient the pantry says we already have still gets a row (so the
- *     shopper can see it was considered and say "actually, I'm out"), and
- *     that row must never merge with a genuine to-buy line for the same
- *     ingredient — the two mean opposite things.
- *   - Beyond that, `kind` distinguishes a staple line from a meal/
- *     component-driven one. An ingredient can be simultaneously plan-needed (unparsed, no
- *     unit) AND an Auto-Trigger staple (also no unit) — without `kind`
- *     both produce the same key. Required by §6.5 step 4 anyway: a
- *     staple must render in its own section, never merged into a
- *     meal-driven line for the same ingredient.
- *   - `hasAmount` distinguishes the 'unparsed' bucket (amount couldn't be
- *     parsed) from the 'unit:none' bucket (a real bare-number amount with
- *     no unit, e.g. "2 onions") — both emit `unit: null`, so without this
- *     they'd collide too, and §5.3 explicitly requires an unparsed line
- *     to stay a separate line, never merged with a parsed one.
+ * Row identity for `grocery_items`: one row per `(kind, ingredientIdentity)`.
+ * Unit and parsed-vs-unparsed are NO LONGER part of row identity — all unit
+ * buckets for one ingredient live together in `quantities_json` on that row.
  */
 export function lineIdentityKey(
   ingredientId: number | null,
   displayName: string | null,
-  unit: string | null,
   kind: 'meal' | 'staple' | 'pantry' = 'meal',
-  hasAmount = true,
 ): string {
   const base = ingredientId !== null ? `id:${ingredientId}` : `name:${normalizeDisplayName(displayName ?? '')}`
-  return `${kind}:${base}|unit:${unit ?? ''}|parsed:${hasAmount ? 1 : 0}`
+  return `${kind}:${base}`
 }
 
 export interface GrocerySource {
@@ -139,6 +109,7 @@ export interface AggregatedLine {
   displayName: string | null
   amountTotal: number | null
   unit: string | null
+  quantities: QuantityBucket[]
   source: 'from_meal' | 'from_component' // 'from_meal' wins if any contribution is direct
   sources: GrocerySource[]
 }
@@ -159,40 +130,66 @@ function lineSource(contributions: Contribution[]): 'from_meal' | 'from_componen
 }
 
 /**
- * One source row per contributing recipe — never two.
- *
- * `grocery_item_sources` enforces UNIQUE (grocery_item_id, recipe_id), so a
- * line carrying two sources for the same recipe doesn't merely render a
- * duplicate row in the §6.5.1 why-sheet: it makes the INSERT batch throw
- * and takes the ENTIRE grocery rebuild down with a 500. Phase 3 hit exactly
- * that (see generate.ts's `neededComponents` note) and fixed the specific
- * cause upstream. This merge is the backstop, because the blast radius of
- * getting it wrong again — the list stops updating at all — is far worse
- * than the cost of being defensive here.
- *
- * Merging sums parseable amounts and keeps the earliest day chip. Contributions
- * are only ever grouped here after already sharing an ingredient and a unit
- * bucket, so summing is the same arithmetic the line total already does.
+ * Per-bucket source aggregation: one source entry per contributing recipe
+ * within that bucket (never naively summing distinct units in the same
+ * dimension — e.g., ¼ cup + 2 tsp from the same recipe converts via base
+ * unit rather than producing 2.25 cup). Distinct-dimension contributions
+ * from the same recipe land in different buckets and stay separate entries
+ * in `AggregatedLine.sources`.
  */
-function toSources(contributions: Contribution[]): GrocerySource[] {
-  const byRecipe = new Map<number, GrocerySource>()
-  for (const { recipeId, amount, unit, assignedDate } of contributions) {
-    const existing = byRecipe.get(recipeId)
-    if (existing === undefined) {
-      byRecipe.set(recipeId, { recipeId, amount, unit, assignedDate })
+function toSources(contributions: Contribution[], key: string): GrocerySource[] {
+  const byRecipe = new Map<number, Contribution[]>()
+  for (const c of contributions) {
+    if (!byRecipe.has(c.recipeId)) byRecipe.set(c.recipeId, [])
+    byRecipe.get(c.recipeId)!.push(c)
+  }
+
+  const out: GrocerySource[] = []
+  for (const [recipeId, list] of byRecipe) {
+    let earliestDate: string | null = null
+    for (const item of list) {
+      if (item.assignedDate !== null && (earliestDate === null || item.assignedDate < earliestDate)) {
+        earliestDate = item.assignedDate
+      }
+    }
+
+    if (key === 'unparsed') {
+      out.push({ recipeId, amount: null, unit: null, assignedDate: earliestDate })
       continue
     }
-    existing.amount = existing.amount === null || amount === null ? null : round3(existing.amount + amount)
-    if (assignedDate !== null && (existing.assignedDate === null || assignedDate < existing.assignedDate)) {
-      existing.assignedDate = assignedDate
+
+    if (key.startsWith('dim:')) {
+      const dim = key.slice(4) as 'mass' | 'volume'
+      const units = new Set(list.map((c) => c.unit!))
+      if (units.size === 1) {
+        const [unit] = units
+        const total = round3(list.reduce((sum, c) => sum + c.amount!, 0))
+        out.push({ recipeId, amount: total, unit, assignedDate: earliestDate })
+      } else {
+        const totalBase = list.reduce((sum, c) => sum + toBase(c.amount!, c.unit!, dim), 0)
+        const { unit, amount } = pickDisplayUnit(totalBase, dim)
+        out.push({ recipeId, amount: round3(amount), unit, assignedDate: earliestDate })
+      }
+      continue
     }
+
+    const unit = key === 'unit:none' ? null : key.slice(5)
+    const total = round3(list.reduce((sum, c) => sum + c.amount!, 0))
+    out.push({ recipeId, amount: total, unit, assignedDate: earliestDate })
   }
-  return [...byRecipe.values()]
+
+  return out
 }
 
 export function aggregateContributions(contributions: Contribution[]): AggregatedLine[] {
+  const normalized = contributions.map((c) => {
+    const canon = canonicalizeUnit(c.unit)
+    const unit = isBareCountUnit(canon) ? null : canon
+    return { ...c, unit }
+  })
+
   const groups = new Map<string, Contribution[]>()
-  for (const c of contributions) {
+  for (const c of normalized) {
     const key = groupKey(c)
     if (!groups.has(key)) groups.set(key, [])
     groups.get(key)!.push(c)
@@ -204,8 +201,7 @@ export function aggregateContributions(contributions: Contribution[]): Aggregate
     // If a recipe contributes both a parsed amount and an unparsed amount for the same
     // ingredient (e.g. "1/4 cup neutral oil" alongside "a little neutral oil", or a duplicate
     // leftover row), the unparsed contribution from that recipe is redundant and
-    // superseded by the parsed amount. Dropping it prevents generating two separate
-    // grocery items ("¼ cup · Recipe" and "amount not specified · Recipe") for the same recipe.
+    // superseded by the parsed amount.
     const recipesWithParsed = new Set(
       groupContributions.filter((c) => c.amount !== null).map((c) => c.recipeId),
     )
@@ -220,23 +216,27 @@ export function aggregateContributions(contributions: Contribution[]): Aggregate
       buckets.get(key)!.push(c)
     }
 
-    for (const [key, bucket] of buckets) {
-      const { ingredientId, displayName } = bucket[0]
+    // Quantified buckets first in insertion order; unparsed ALWAYS last.
+    const orderedEntries = [
+      ...[...buckets.entries()].filter(([k]) => k !== 'unparsed'),
+      ...[...buckets.entries()].filter(([k]) => k === 'unparsed'),
+    ]
 
+    const quantities: QuantityBucket[] = []
+    const allSources: GrocerySource[] = []
+    const { ingredientId, displayName } = effectiveContributions[0]
+
+    for (const [key, bucket] of orderedEntries) {
       if (key === 'unparsed') {
-        lines.push({
-          ingredientId, displayName, amountTotal: null, unit: null,
-          source: lineSource(bucket), sources: toSources(bucket),
-        })
+        quantities.push({ amount: null, unit: null })
+        allSources.push(...toSources(bucket, key))
         continue
       }
 
       if (key === 'unit:none') {
         const total = round3(bucket.reduce((sum, c) => sum + c.amount!, 0))
-        lines.push({
-          ingredientId, displayName, amountTotal: total, unit: null,
-          source: lineSource(bucket), sources: toSources(bucket),
-        })
+        quantities.push({ amount: total, unit: null })
+        allSources.push(...toSources(bucket, key))
         continue
       }
 
@@ -244,41 +244,34 @@ export function aggregateContributions(contributions: Contribution[]): Aggregate
         const dim = key.slice(4) as 'mass' | 'volume'
         const units = new Set(bucket.map((c) => c.unit!))
         if (units.size === 1) {
-          // Only one unit actually present in this dimension bucket —
-          // sum directly and keep it, no conversion, no surprise switch.
           const [unit] = units
           const total = round3(bucket.reduce((sum, c) => sum + c.amount!, 0))
-          lines.push({
-            ingredientId, displayName, amountTotal: total, unit,
-            source: lineSource(bucket), sources: toSources(bucket),
-          })
+          quantities.push({ amount: total, unit })
         } else {
-          // Genuinely mixed units within one dimension — sum in the
-          // dimension's base unit so they can honestly combine into one
-          // total, then step up to the largest imperial unit that total
-          // comfortably fits (`pickDisplayUnit`) so the line reads like
-          // something a shopper would actually buy. Still never crosses
-          // mass ↔ volume.
           const totalBase = bucket.reduce((sum, c) => sum + toBase(c.amount!, c.unit!, dim), 0)
           const { unit, amount } = pickDisplayUnit(totalBase, dim)
-          lines.push({
-            ingredientId, displayName, amountTotal: round3(amount), unit,
-            source: lineSource(bucket), sources: toSources(bucket),
-          })
+          quantities.push({ amount: round3(amount), unit })
         }
+        allSources.push(...toSources(bucket, key))
         continue
       }
 
-      // `unit:<literal>` — a count-type unit (clove, piece, bunch, can,
-      // pinch, ...) with no conversion table. Summed as-is; never merged
-      // with any other unit bucket.
       const unit = key.slice(5)
       const total = round3(bucket.reduce((sum, c) => sum + c.amount!, 0))
-      lines.push({
-        ingredientId, displayName, amountTotal: total, unit,
-        source: lineSource(bucket), sources: toSources(bucket),
-      })
+      quantities.push({ amount: total, unit })
+      allSources.push(...toSources(bucket, key))
     }
+
+    const primary = quantities[0] ?? { amount: null, unit: null }
+    lines.push({
+      ingredientId,
+      displayName,
+      amountTotal: primary.amount,
+      unit: primary.unit,
+      quantities,
+      source: lineSource(effectiveContributions),
+      sources: allSources,
+    })
   }
 
   return lines

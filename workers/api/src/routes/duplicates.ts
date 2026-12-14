@@ -1,3 +1,8 @@
+import {
+  classifyIngredientPair,
+  identityKey,
+  type DuplicateKind,
+} from '../../../../shared/ingredient-fuzzy.ts'
 import { normalizeForMatch, singularize } from '../shared/units'
 
 /**
@@ -94,7 +99,13 @@ import { normalizeForMatch, singularize } from '../shared/units'
  * no undo (D-27). A word only belongs here if the two names it separates
  * would genuinely be bought as the same item.
  */
-const QUALIFIERS = new Set(['extra', 'virgin', 'organic', 'fresh', 'pure', 'the', 'and', 'of', 'a'])
+export type { DuplicateKind }
+export { identityKey }
+
+/** Exported for its tests — delegates to shared `classifyIngredientPair`. */
+export function classifyPair(aName: string, bName: string): DuplicateKind | null {
+  return classifyIngredientPair(aName, bName)
+}
 
 interface IngredientRow {
   id: number
@@ -130,27 +141,6 @@ interface IngredientRow {
  * someone notices it, while a bad proposal invites destroying a real
  * ingredient and taking its recipe links with it.
  */
-export type DuplicateKind = 'identical' | 'contained'
-
-function significantWords(name: string): string[] {
-  return normalizeForMatch(name)
-    .split(' ')
-    .filter((w) => w.length > 1)
-    .map(singularize)
-}
-
-/**
- * The `identical` key. Single-character fragments are dropped because
- * `normalizeForMatch` turns punctuation into spaces, so "Sam's Club"
- * becomes "sam s club" while "Sams Club" becomes "sams club" — the same
- * name, split differently by an apostrophe. Brand and store names carry
- * most of the apostrophes in this data, and they are exactly the rows
- * people retype by hand.
- */
-function identityKey(name: string): string {
-  return significantWords(name).join(' ')
-}
-
 function toView(r: IngredientRow) {
   return {
     ingredientId: r.id,
@@ -168,35 +158,6 @@ function toView(r: IngredientRow) {
 function significantWordsRaw(name: string): string[] {
   return normalizeForMatch(name).split(" ").filter((w) => w.length > 1).map(singularize)
 }
-
-/** Exported for its tests — the comparison is the whole substance here. */
-export function classifyPair(aName: string, bName: string): DuplicateKind | null {
-  const a = significantWords(aName)
-  const b = significantWords(bName)
-  if (a.length === 0 || b.length === 0) return null
-
-  if (a.join(' ') === b.join(' ')) return 'identical'
-
-  const [shortSide, longSide] = a.length <= b.length ? [a, b] : [b, a]
-
-  // The head noun — the last significant word — is what the ingredient
-  // actually IS. "Avocado Oil" is an oil; "Avocado" is an avocado. If the
-  // heads differ, nothing else about the overlap matters.
-  if (shortSide[shortSide.length - 1] !== longSide[longSide.length - 1]) return null
-
-  if (!shortSide.every((w) => longSide.includes(w))) return null
-
-  // Every word the longer name adds must be a qualifier. This is what
-  // separates "Extra Virgin Olive Oil" (same oil) from "Turkey Bacon"
-  // (not bacon) — both are containments, only one is a duplicate.
-  const extra = longSide.filter((w) => !shortSide.includes(w))
-  if (extra.length === 0 || !extra.every((w) => QUALIFIERS.has(w))) return null
-
-  return 'contained'
-}
-
-/** Kept exported: Settings' hub count and the tests both read it. */
-export { identityKey }
 
 
 /**
@@ -318,18 +279,20 @@ export async function getDuplicateIngredients(db: D1Database): Promise<Response>
     dismissedSet.has(`${Math.min(id1, id2)}:${Math.max(id1, id2)}`)
 
   const all = rows.results
-  const order: Record<DuplicateKind, number> = { identical: 0, contained: 1 }
+  const order: Record<DuplicateKind, number> = { identical: 0, contained: 1, synonym: 2, typo: 3 }
   const pairs: Array<{
     kind: DuplicateKind
     a: ReturnType<typeof toView>
     b: ReturnType<typeof toView>
   }> = []
+  const reportedPairs = new Set<string>()
 
   for (let i = 0; i < all.length; i++) {
     for (let j = i + 1; j < all.length; j++) {
       if (isDismissed(all[i].id, all[j].id)) continue
       const kind = classifyPair(all[i].name, all[j].name)
       if (kind === null) continue
+      reportedPairs.add(`${Math.min(all[i].id, all[j].id)}:${Math.max(all[i].id, all[j].id)}`)
       // The more-used row is listed first — it is the one a merge should
       // keep, so the screen can offer the safe direction as the default.
       const [a, b] = all[i].usage_count >= all[j].usage_count ? [all[i], all[j]] : [all[j], all[i]]
@@ -339,12 +302,17 @@ export async function getDuplicateIngredients(db: D1Database): Promise<Response>
 
   pairs.sort((x, y) => order[x.kind] - order[y.kind] || x.a.name.localeCompare(y.a.name))
 
-  const vague = buildVagueGroups(all, isDismissed)
+  const vague = buildVagueGroups(
+    all,
+    (id1, id2) => isDismissed(id1, id2) || reportedPairs.has(`${Math.min(id1, id2)}:${Math.max(id1, id2)}`),
+  )
 
   return Response.json({
     totals: {
       pairs: pairs.length,
       identical: pairs.filter((p) => p.kind === 'identical').length,
+      synonym: pairs.filter((p) => p.kind === 'synonym').length,
+      typo: pairs.filter((p) => p.kind === 'typo').length,
       vague: vague.length,
     },
     truncated: pairs.length > MAX_PAIRS,

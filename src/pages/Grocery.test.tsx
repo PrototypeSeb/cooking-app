@@ -239,30 +239,45 @@ describe('Grocery — "In the cart" drawer', () => {
     expect(screen.getByRole('button', { name: /In the cart \(1\)/ })).toBeInTheDocument()
   })
 
-  it('clusters a same-name ingredient correctly on both sides of the split: two lines still needed in the aisle, one resolved line in the cart', async () => {
+  it('renders unified single-line rows on both sides of the split (needed in aisle, bought in cart)', async () => {
     const base = makeList().items[0]
     const list = makeList({
       items: [
-        { ...base, id: 1, name: 'Ginger', amountTotal: 1, unit: 'tsp', status: 'needed' },
-        { ...base, id: 2, name: 'Ginger', amountTotal: null, unit: null, status: 'needed' },
-        { ...base, id: 3, name: 'Ginger', amountTotal: 2, unit: 'tbsp', status: 'bought' },
+        {
+          ...base,
+          id: 1,
+          name: 'Bell Pepper',
+          amountTotal: 1,
+          unit: null,
+          quantities: [{ amount: 1, unit: null }, { amount: null, unit: null }],
+          status: 'needed',
+          sources: [
+            makeSource({ recipeId: 1, recipeTitle: 'White Bean Chicken Chili', amount: 1, unit: null }),
+            makeSource({ recipeId: 2, recipeTitle: 'Chicken Quesadillas', amount: null, unit: null }),
+            makeSource({ recipeId: 3, recipeTitle: 'Sweet & Sour Chicken', amount: null, unit: null }),
+          ],
+        },
+        { ...base, id: 3, name: 'Ginger', amountTotal: 2, unit: 'tbsp', quantities: [{ amount: 2, unit: 'tbsp' }], status: 'bought' },
       ],
     })
     vi.spyOn(api, 'fetchGroceryList').mockResolvedValue(list)
 
     render(<Grocery onUnauthorized={vi.fn()} />)
 
-    // In the aisle: one clustered "Ginger" heading over its two needed lines.
-    expect(await screen.findAllByText('Ginger')).toHaveLength(1)
-    expect(screen.getByText(/amount not specified/)).toBeInTheDocument()
+    // Bell Pepper renders as ONE compact row with "1+" pill and 3 attribution dots
+    expect(await screen.findAllByText('Bell Pepper')).toHaveLength(1)
+    expect(screen.getByText('1+')).toBeInTheDocument()
+    expect(screen.getByLabelText('3 contributing planned meals')).toBeInTheDocument()
+
+    // Expanding Bell Pepper opens WhyPanel with all 3 recipe amounts
+    fireEvent.click(screen.getByText('Bell Pepper'))
+    expect(await screen.findByText('White Bean Chicken Chili')).toBeInTheDocument()
+    expect(screen.getByText('Chicken Quesadillas')).toBeInTheDocument()
+    expect(screen.getByText('Sweet & Sour Chicken')).toBeInTheDocument()
+    expect(screen.getAllByText('amount not specified')).toHaveLength(2)
 
     fireEvent.click(screen.getByRole('button', { name: /In the cart \(1\)/ }))
-
-    // In the cart: the third (bought) line renders as its own single row —
-    // clusterByName only groups when more than one item shares the name
-    // within that list, so the aisle's two-line cluster and the cart's
-    // one-line entry don't collide or duplicate each other.
-    await waitFor(() => expect(screen.getAllByText('Ginger').length).toBeGreaterThanOrEqual(2))
+    expect(await screen.findByText('Ginger')).toBeInTheDocument()
   })
 })
 
@@ -391,26 +406,21 @@ describe('Grocery — By Section view', () => {
     expect(screen.getByText('Bacon')).toBeInTheDocument()
   })
 
-  it('clusters a same-name item across two different stores into one heading in By Section mode', async () => {
+  it('renders single-line rows with store label in By Section mode across different stores', async () => {
     const base = makeList().items[0]
     const list = makeList({
       items: [
         { ...base, id: 1, name: 'Butter', store: 'Food Lion', aisle: 'Dairy', amountTotal: 1, unit: 'cup', status: 'needed' },
-        { ...base, id: 2, name: 'Butter', store: 'Aldi', aisle: 'Dairy', amountTotal: 2, unit: 'tbsp', status: 'needed' },
+        { ...base, id: 2, name: 'Milk', store: 'Aldi', aisle: 'Dairy', amountTotal: 1, unit: 'quart', status: 'needed' },
       ],
     })
     vi.spyOn(api, 'fetchGroceryList').mockResolvedValue(list)
 
     render(<Grocery onUnauthorized={vi.fn()} />)
-    // In By Store (default) view, Food Lion's and Aldi's Butter render as
-    // two separate, unclustered rows — wait for both before switching.
-    await waitFor(() => expect(screen.getAllByText('Butter')).toHaveLength(2))
+    await screen.findByText('Butter')
     fireEvent.click(screen.getByRole('button', { name: 'By section' }))
 
-    // One clustered "Butter" heading, not two disconnected rows — same
-    // clustering guarantee as the By Store view, now spanning stores.
-    await waitFor(() => expect(screen.getAllByText('Butter')).toHaveLength(1))
-    expect(screen.getByText(/usually Food Lion/)).toBeInTheDocument()
+    expect(await screen.findByText(/usually Food Lion/)).toBeInTheDocument()
     expect(screen.getByText(/usually Aldi/)).toBeInTheDocument()
   })
 })
@@ -511,23 +521,96 @@ describe('Grocery — D-38 single-line Mise row format', () => {
     expect(await screen.findByText(/Added by hand/)).toBeInTheDocument()
   })
 
-  it('anti-duplicate regression guard: a same-name cluster keeps amounts on its rows so two lines with identical sources still read as different lines', async () => {
-    const shared = [makeSource({ recipeId: 1, recipeTitle: 'Ginger Beef' })]
+  it('formats unified mixed-bucket quantity pills (5 cloves + 1 tbsp, 2 tbsp+, >2 buckets +N, and unspecified-only no pill)', async () => {
+    const base = makeList().items[0]
     const list = makeList({
       items: [
-        { ...makeList().items[0], id: 1, name: 'Ginger', amountTotal: 1, unit: 'tsp', sources: shared },
-        { ...makeList().items[0], id: 2, name: 'Ginger', amountTotal: 2, unit: 'tbsp', sources: shared },
+        {
+          ...base,
+          id: 1,
+          name: 'Garlic',
+          amountTotal: 5,
+          unit: 'clove',
+          quantities: [{ amount: 5, unit: 'clove' }, { amount: 1, unit: 'tbsp' }],
+          sources: [
+            makeSource({ recipeId: 1, recipeTitle: 'A', amount: 5, unit: 'clove' }),
+            makeSource({ recipeId: 2, recipeTitle: 'B', amount: 1, unit: 'tbsp' }),
+          ],
+        },
+        {
+          ...base,
+          id: 2,
+          name: 'Olive Oil',
+          amountTotal: 2,
+          unit: 'tbsp',
+          quantities: [{ amount: 2, unit: 'tbsp' }, { amount: null, unit: null }],
+        },
+        {
+          ...base,
+          id: 3,
+          name: 'Onion',
+          amountTotal: 2,
+          unit: null,
+          quantities: [
+            { amount: 2, unit: null },
+            { amount: 1, unit: 'cup' },
+            { amount: 4, unit: 'oz' },
+          ],
+        },
+        {
+          ...base,
+          id: 4,
+          name: 'Cilantro',
+          amountTotal: null,
+          unit: null,
+          quantities: [{ amount: null, unit: null }],
+        },
       ],
     })
     vi.spyOn(api, 'fetchGroceryList').mockResolvedValue(list)
 
     render(<Grocery onUnauthorized={vi.fn()} />)
 
-    // One clustered heading...
-    expect(await screen.findAllByText('Ginger')).toHaveLength(1)
-    // ...but the two rows underneath keep qty · meal so they don't read as duplicates
-    expect(screen.getByText(/1 tsp/)).toBeInTheDocument()
-    expect(screen.getByText(/2 tbsp/)).toBeInTheDocument()
+    expect(await screen.findByText('5 cloves + 1 tbsp')).toBeInTheDocument()
+    expect(screen.getByText('2 tbsp+')).toBeInTheDocument()
+    expect(screen.getByText('2 + 1 cup +1')).toBeInTheDocument()
+    expect(screen.getByText('Cilantro')).toBeInTheDocument()
+  })
+
+  it('deduplicates Already in your pantry cards by ingredientId and merges unique recipe titles', async () => {
+    const base = makeList().items[0]
+    const list = makeList({
+      items: [],
+      pantryCovered: [
+        {
+          ...base,
+          id: 101,
+          ingredientId: 262,
+          name: 'Extra Virgin Olive Oil',
+          pantryCovered: true,
+          sources: [makeSource({ recipeId: 1, recipeTitle: 'White Bean Chicken Chili' })],
+        },
+        {
+          ...base,
+          id: 102,
+          ingredientId: 262,
+          name: 'Extra Virgin Olive Oil',
+          pantryCovered: true,
+          sources: [
+            makeSource({ recipeId: 2, recipeTitle: 'Chicken Souvlaki Plate' }),
+            makeSource({ recipeId: 3, recipeTitle: 'Tzatziki (Fridge Batch)' }),
+          ],
+        },
+      ],
+    })
+    vi.spyOn(api, 'fetchGroceryList').mockResolvedValue(list)
+
+    render(<Grocery onUnauthorized={vi.fn()} />)
+
+    const toggle = await screen.findByRole('button', { name: /Already in your pantry \(1\)/ })
+    fireEvent.click(toggle)
+    expect(screen.getAllByText('Extra Virgin Olive Oil')).toHaveLength(1)
+    expect(screen.getByText('for White Bean Chicken Chili, Chicken Souvlaki Plate, Tzatziki (Fridge Batch)')).toBeInTheDocument()
   })
 
   it('expanding a row with no parseable amount shows "Amount not specified" in the WHY IT\'S HERE panel', async () => {

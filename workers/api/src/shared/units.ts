@@ -1,6 +1,9 @@
+import { normalizeIngredientText, singularize } from '../../../../shared/ingredients.ts'
+
+export { singularize }
+
 /**
  * Quantity parsing for cookbook ingredient bullets (§5.3, §9.3's "amounts
- * from the 53 cookbook bodies"). Turns a raw bullet like
  * "2 lbs (907 g) bone-in, skinless chicken (legs and thighs)" into
  * { amount: 2, unit: 'lb', descriptor: 'bone-in, skinless chicken',
  *   prepNote: null }.
@@ -268,25 +271,7 @@ function splitDescriptorAndPrepNote(rest: string): { descriptor: string; prepNot
 }
 
 export function normalizeForMatch(s: string): string {
-  return s
-    .toLowerCase()
-    .replace(/[^a-z0-9 ]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-}
-
-/**
- * Exported for `import/match.ts` (Phase 4). Imported recipe lines are
- * overwhelmingly plural — "3 scallions", "2 onions", "4 chicken thighs" —
- * so any matcher that skips this misses a large share of real input. Both
- * matchers must singularize identically, which is why this is shared rather
- * than reimplemented next to the second one.
- */
-export function singularize(s: string): string {
-  if (s.endsWith('ies') && s.length > 4) return s.slice(0, -3) + 'y'
-  if (s.endsWith('ss')) return s
-  if (s.endsWith('s') && s.length > 3) return s.slice(0, -1)
-  return s
+  return normalizeIngredientText(s)
 }
 
 export interface MatchCandidate {

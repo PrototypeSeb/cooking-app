@@ -92,7 +92,7 @@ export function QuickAddSearch({
   }, [autoFocus])
 
   useEffect(() => {
-    if (query.trim().length < 3) {
+    if (query.trim().length < 2) {
       setResults([])
       return
     }
@@ -151,7 +151,7 @@ export function QuickAddSearch({
         <input
           ref={inputRef}
           type="search"
-          placeholder="Three letters is plenty…"
+          placeholder="Two letters is plenty…"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           // text-base, not smaller: iOS Safari zooms the whole page when
@@ -162,13 +162,13 @@ export function QuickAddSearch({
         />
       </div>
       <ul className="flex flex-1 flex-col gap-2 overflow-y-auto px-3">
-        {typed > 0 && typed < 3 && <li className="px-3 py-4 text-sm font-semibold text-neutral-600">Keep typing…</li>}
-        {typed >= 3 && results.length === 0 && outMode && (
+        {typed > 0 && typed < 2 && <li className="px-3 py-4 text-sm font-semibold text-neutral-600">Keep typing…</li>}
+        {typed >= 2 && results.length === 0 && outMode && (
           <li className="px-3 py-4 text-sm font-semibold text-neutral-700">
             Nothing by that name yet — no bother, add it from the list screen.
           </li>
         )}
-        {typed >= 3 && results.length === 0 && !outMode && (
+        {typed >= 2 && results.length === 0 && !outMode && (
           <li className="flex flex-col gap-2.5 rounded-[24px] bg-neutral-0 px-4 py-3.5">
             <span className="text-sm font-semibold text-neutral-700">Nothing by that name yet.</span>
             <button

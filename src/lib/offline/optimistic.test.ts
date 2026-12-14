@@ -144,3 +144,20 @@ describe('applyPlanOpOptimistically', () => {
     expect(next.entries).toHaveLength(0)
   })
 })
+
+describe('applyGroceryOpOptimistically — grocery.add_manual dedup & pantryCovered promotion', () => {
+  it('no-ops when an uncovered needed item with matching ingredientId already exists', () => {
+    const list = makeList([makeItem({ id: 10, ingredientId: 42, name: 'Garlic', status: 'needed' })])
+    const next = applyGroceryOpOptimistically(list, makeOp('grocery.add_manual', { ingredientId: 42 }))
+    expect(next.items).toHaveLength(1)
+  })
+
+  it('promotes a matching item from pantryCovered onto items instead of creating a duplicate', () => {
+    const covered = makeItem({ id: 20, ingredientId: 262, name: 'Extra Virgin Olive Oil', pantryCovered: true })
+    const list: GroceryList = { ...makeList([]), pantryCovered: [covered] }
+    const next = applyGroceryOpOptimistically(list, makeOp('grocery.add_manual', { ingredientId: 262 }))
+    expect(next.items).toHaveLength(1)
+    expect(next.items[0]).toMatchObject({ id: 20, ingredientId: 262, pantryCovered: false })
+    expect(next.pantryCovered).toEqual([])
+  })
+})

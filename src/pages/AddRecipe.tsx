@@ -29,6 +29,7 @@ import {
   ImportError,
   OfflineError,
   UnauthorizedError,
+  fetchIngredientMaster,
   importFromOcr,
   importFromSocialText,
   importFromText,
@@ -40,8 +41,11 @@ import {
   type ImportLine,
   type ImportPreview,
   type ImportStep,
+  type IngredientMasterItem,
   type IngredientSearchResult,
 } from '../lib/api'
+import { findSimilarMasterMatch } from '../../shared/ingredient-fuzzy'
+import { matchesIngredientSearch, titleCaseIngredientName } from '../../shared/ingredients'
 import { prepareOcrImage } from '../lib/photo'
 import { uniqueSlug } from '../lib/slug'
 import { navigate } from '../router'
@@ -70,7 +74,8 @@ function initialDecision(line: ImportLine): Decision {
  */
 function ingredientName(line: ImportLine): string {
   const cleaned = line.descriptor.replace(/[*†‡\s]+$/g, '').trim()
-  return cleaned.length > 0 ? cleaned : line.raw
+  const raw = cleaned.length > 0 ? cleaned : line.raw
+  return titleCaseIngredientName(raw)
 }
 
 function splitLines(text: string): string[] {
@@ -116,6 +121,7 @@ export function AddRecipe({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [servings, setServings] = useState('')
   const [cookTime, setCookTime] = useState('')
   const [includeCoverPhoto, setIncludeCoverPhoto] = useState(true)
+  const [masterIngredients, setMasterIngredients] = useState<IngredientMasterItem[]>([])
 
   function enterConfirm(p: ImportPreview, from: 'Web' | 'Manual') {
     setPreview(p)
@@ -127,6 +133,9 @@ export function AddRecipe({ onUnauthorized }: { onUnauthorized: () => void }) {
     setCookTime(p.draft.cookTimeMinutes === null ? '' : String(p.draft.cookTimeMinutes))
     setIncludeCoverPhoto(Boolean(p.draft.imageUrl))
     setStage('confirm')
+    fetchIngredientMaster()
+      .then(setMasterIngredients)
+      .catch(() => {})
   }
 
   /** Every network call on this screen funnels through here for one error policy. */
@@ -431,6 +440,7 @@ export function AddRecipe({ onUnauthorized }: { onUnauthorized: () => void }) {
           setCookTime={setCookTime}
           includeCoverPhoto={includeCoverPhoto}
           setIncludeCoverPhoto={setIncludeCoverPhoto}
+          masterIngredients={masterIngredients}
           busy={busy}
           onSave={save}
           onBack={() => setStage('start')}
@@ -454,6 +464,7 @@ function ConfirmStep({
   setCookTime,
   includeCoverPhoto,
   setIncludeCoverPhoto,
+  masterIngredients,
   busy,
   onSave,
   onBack,
@@ -471,6 +482,7 @@ function ConfirmStep({
   setCookTime: (v: string) => void
   includeCoverPhoto: boolean
   setIncludeCoverPhoto: (v: boolean) => void
+  masterIngredients: IngredientMasterItem[]
   busy: boolean
   onSave: () => void
   onBack: () => void
@@ -618,7 +630,13 @@ function ConfirmStep({
         </h2>
         {preview.lines.length === 0 && <p className="text-sm text-neutral-600">None yet.</p>}
         {preview.lines.map((line, i) => (
-          <IngredientRow key={`${line.raw}-${i}`} line={line} decision={decisions[i]} onDecide={(d) => setDecision(i, d)} />
+          <IngredientRow
+            key={`${line.raw}-${i}`}
+            line={line}
+            decision={decisions[i]}
+            masterIngredients={masterIngredients}
+            onDecide={(d) => setDecision(i, d)}
+          />
         ))}
       </section>
 
@@ -731,11 +749,39 @@ function ConfirmStep({
   )
 }
 
-function IngredientRow({ line, decision, onDecide }: { line: ImportLine; decision: Decision | undefined; onDecide: (d: Decision) => void }) {
+function findExistingMasterMatch(
+  proposedName: string,
+  master: IngredientMasterItem[],
+): { item: IngredientMasterItem; kind: 'exact' | 'synonym' | 'typo' } | null {
+  const match = findSimilarMasterMatch(proposedName, master)
+  if (match) return match
+  let best: { item: IngredientMasterItem; score: number } | null = null
+  for (const m of master) {
+    const { matched, score } = matchesIngredientSearch(m, proposedName)
+    if (matched && score >= 80 && (!best || score > best.score)) {
+      best = { item: m, score }
+    }
+  }
+  return best ? { item: best.item, kind: 'exact' } : null
+}
+
+function IngredientRow({
+  line,
+  decision,
+  masterIngredients,
+  onDecide,
+}: {
+  line: ImportLine
+  decision: Decision | undefined
+  masterIngredients: IngredientMasterItem[]
+  onDecide: (d: Decision) => void
+}) {
   const needs = lineNeedsDecision(line) && decision?.kind === 'text'
   const [searching, setSearching] = useState(false)
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<IngredientSearchResult[]>([])
+  const proposedName = ingredientName(line)
+  const duplicateMaster = needs ? findExistingMasterMatch(proposedName, masterIngredients) : null
 
   useEffect(() => {
     if (!searching || query.trim().length < 2) {
@@ -840,35 +886,53 @@ function IngredientRow({ line, decision, onDecide }: { line: ImportLine; decisio
       )}
 
       {!searching && needs && (
-        <div className="mt-2 flex flex-wrap items-center gap-2">
-          {line.suggestions.map((s) => (
+        <div className="mt-2 flex flex-col gap-2">
+          {duplicateMaster && (
+            <div className="flex flex-wrap items-center gap-2 rounded-md border border-accent-300 bg-neutral-0 px-2.5 py-2 text-xs text-neutral-800">
+              <span>
+                {duplicateMaster.kind === 'exact'
+                  ? `Already in your pantry as “${duplicateMaster.item.name}”`
+                  : `Similar to existing “${duplicateMaster.item.name}” — use that instead?`}
+              </span>
+              <button
+                type="button"
+                onClick={() => onDecide({ kind: 'linked', ingredientId: duplicateMaster.item.id, name: duplicateMaster.item.name })}
+                className="font-semibold text-accent-800 underline hover:text-accent-700"
+              >
+                Use {duplicateMaster.item.name}
+              </button>
+            </div>
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {line.suggestions.map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => onDecide({ kind: 'linked', ingredientId: s.id, name: s.name })}
+                className="rounded-md border border-neutral-300 bg-neutral-0 px-2.5 py-3 text-xs text-neutral-700 hover:border-accent-400"
+              >
+                {s.name}
+              </button>
+            ))}
             <button
-              key={s.id}
               type="button"
-              onClick={() => onDecide({ kind: 'linked', ingredientId: s.id, name: s.name })}
+              onClick={() => onDecide({ kind: 'new', name: proposedName, allergens: line.suggestedAllergens })}
               className="rounded-md border border-neutral-300 bg-neutral-0 px-2.5 py-3 text-xs text-neutral-700 hover:border-accent-400"
             >
-              {s.name}
+              Add “{proposedName}”
             </button>
-          ))}
-          <button
-            type="button"
-            onClick={() => onDecide({ kind: 'new', name: ingredientName(line), allergens: line.suggestedAllergens })}
-            className="rounded-md border border-neutral-300 bg-neutral-0 px-2.5 py-3 text-xs text-neutral-700 hover:border-accent-400"
-          >
-            Add “{ingredientName(line)}”
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setSearching(true)
-              setQuery('')
-            }}
-            className="rounded-md border border-neutral-300 bg-neutral-0 px-2.5 py-3 text-xs text-neutral-700 hover:border-accent-400"
-          >
-            Link existing ingredient…
-          </button>
-          <span className="text-xs text-neutral-600">or leave it as written</span>
+            <button
+              type="button"
+              onClick={() => {
+                setSearching(true)
+                setQuery('')
+              }}
+              className="rounded-md border border-neutral-300 bg-neutral-0 px-2.5 py-3 text-xs text-neutral-700 hover:border-accent-400"
+            >
+              Link existing ingredient…
+            </button>
+            <span className="text-xs text-neutral-600">or leave it as written</span>
+          </div>
         </div>
       )}
 

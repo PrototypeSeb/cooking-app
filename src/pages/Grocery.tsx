@@ -12,9 +12,10 @@ import {
   type SkipReason,
 } from '../lib/api'
 import { formatAmount } from '../lib/format'
-import { clusterByName, groceryLocationLabel, groupByAisle, groupByStoreAndAisle, locationTint, STORE_ORDER } from '../lib/grocery-groups'
+import { groceryLocationLabel, groupByAisle, groupByStoreAndAisle, locationTint, STORE_ORDER } from '../lib/grocery-groups'
 import { getCachedGroceryList, subscribeCacheChanged } from '../lib/offline/cache'
 import { isMassUnit } from '../../shared/convert'
+import { formatDisplayUnit, type QuantityBucket } from '../../shared/ingredients'
 import { useVisualViewport } from '../lib/useVisualViewport'
 import { useWakeLock } from '../lib/useWakeLock'
 import { Link } from '../router'
@@ -51,13 +52,34 @@ function dimensionOf(unit: string | null | undefined): 'mass' | 'volume' | 'othe
   return 'other'
 }
 
+function formatBucket(b: QuantityBucket): string {
+  if (b.amount === null) return b.unit ? formatDisplayUnit(b.unit, null) : ''
+  const amt = formatAmount(b.amount)
+  return b.unit ? `${amt} ${formatDisplayUnit(b.unit, b.amount)}` : amt
+}
+
 export function formatQuantityPill(item: GroceryItem): string | null {
-  // Unparsed lines: no amount AND no unit -> no pill, name only (never dropped per §5.3)
+  if (item.quantities && item.quantities.length > 0) {
+    const quantified = item.quantities.filter((b) => b.amount !== null || (b.unit !== null && b.unit !== ''))
+    const hasUnspecified = item.quantities.some((b) => b.amount === null && !b.unit)
+    if (quantified.length === 0) return null
+
+    let base: string
+    if (quantified.length === 1) {
+      base = formatBucket(quantified[0])
+    } else if (quantified.length === 2) {
+      base = `${formatBucket(quantified[0])} + ${formatBucket(quantified[1])}`
+    } else {
+      base = `${formatBucket(quantified[0])} + ${formatBucket(quantified[1])} +${quantified.length - 2}`
+    }
+    return hasUnspecified ? `${base}+` : base
+  }
+
+  // Legacy fallback for cached offline rows built before `quantities` existed.
   if (item.amountTotal === null && !item.unit) {
     return null
   }
 
-  // Check if sources have mixed dimensions that couldn't be unified
   if (item.sources && item.sources.length > 1) {
     const nonNullSources = item.sources.filter((s) => s.amount !== null || (s.unit !== null && s.unit !== ''))
     if (nonNullSources.length > 1) {
@@ -76,11 +98,11 @@ export function formatQuantityPill(item: GroceryItem): string | null {
 
   if (item.amountTotal !== null) {
     const formatted = formatAmount(item.amountTotal)
-    return `${formatted}${item.unit ? ` ${item.unit}` : ''}`
+    return `${formatted}${item.unit ? ` ${formatDisplayUnit(item.unit, item.amountTotal)}` : ''}`
   }
 
   if (item.unit) {
-    return item.unit
+    return formatDisplayUnit(item.unit, null)
   }
 
   return null
@@ -120,7 +142,7 @@ function SubstitutePicker({ onPick, onClose }: { onPick: (ingredient: Ingredient
   const { height: viewportHeight, offsetTop: viewportOffsetTop } = useVisualViewport()
 
   useEffect(() => {
-    if (query.trim().length < 3) {
+    if (query.trim().length < 2) {
       setResults([])
       return
     }
@@ -159,7 +181,7 @@ function SubstitutePicker({ onPick, onClose }: { onPick: (ingredient: Ingredient
           <input
             autoFocus
             type="search"
-            placeholder="Three letters is plenty…"
+            placeholder="Two letters is plenty…"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             className="w-full rounded-full border border-neutral-900/15 bg-neutral-0 px-4.5 py-3.5 text-base font-semibold outline-none focus:border-accent-600 focus:ring-2 focus:ring-accent-200"
@@ -183,9 +205,23 @@ function SubstitutePicker({ onPick, onClose }: { onPick: (ingredient: Ingredient
   )
 }
 
+function deduplicateCoveredItems(raw: GroceryItem[]): GroceryItem[] {
+  const byKey = new Map<string, GroceryItem>()
+  for (const item of raw) {
+    const key = item.ingredientId !== null ? `id:${item.ingredientId}` : `name:${item.name.trim().toLowerCase()}`
+    const existing = byKey.get(key)
+    if (!existing) {
+      byKey.set(key, { ...item, sources: [...item.sources] })
+    } else {
+      existing.sources.push(...item.sources)
+    }
+  }
+  return [...byKey.values()]
+}
+
 function PantryCoveredRow({ item, onChanged }: { item: GroceryItem; onChanged: () => void }) {
   const [busy, setBusy] = useState(false)
-  const meals = item.sources.map((s) => s.recipeTitle).join(', ')
+  const meals = [...new Set(item.sources.map((s) => s.recipeTitle))].join(', ')
 
   async function markOut() {
     if (item.ingredientId === null) return
@@ -213,7 +249,7 @@ function PantryCoveredRow({ item, onChanged }: { item: GroceryItem; onChanged: (
 }
 
 function AttributionDots({ sources }: { sources: GrocerySourceView[] }) {
-  const count = sources ? sources.length : 0
+  const count = new Set((sources ?? []).map((s) => s.recipeId)).size
   if (count === 0) return null
 
   return (
@@ -246,10 +282,18 @@ function WhyPanel({
   onSkip?: (reason: SkipReason) => void
   onStartSubstitute?: () => void
 }) {
+  const uniqueRecipeCount = new Set(item.sources.map((s) => s.recipeId)).size
+  const pill = formatQuantityPill(item)
   const aggregateQty =
-    item.amountTotal !== null
-      ? `${formatAmount(item.amountTotal)}${item.unit ? ` ${item.unit}` : ''}${item.sources.length > 1 ? ' in all' : ''}`
-      : 'Amount not specified'
+    item.quantities && item.quantities.length > 0
+      ? pill
+        ? uniqueRecipeCount > 1 && !pill.endsWith('+')
+          ? `${pill} in all`
+          : pill
+        : 'Amount not specified'
+      : item.amountTotal !== null
+        ? `${formatAmount(item.amountTotal)}${item.unit ? ` ${formatDisplayUnit(item.unit, item.amountTotal)}` : ''}${item.sources.length > 1 ? ' in all' : ''}`
+        : 'Amount not specified'
 
   return (
     <div className="mt-2 flex w-full flex-col gap-2 rounded-[18px] bg-neutral-100 p-3 text-left">
@@ -269,9 +313,9 @@ function WhyPanel({
       )}
       {item.sources.length > 0 && (
         <ul className="flex flex-col gap-1.5 pt-0.5">
-          {item.sources.map((s) => (
+          {item.sources.map((s, idx) => (
             <li
-              key={`${s.recipeId}-${s.amount}-${s.unit}`}
+              key={`${s.recipeId}-${s.amount}-${s.unit}-${idx}`}
               className="flex items-baseline justify-between gap-3 text-[12.5px] leading-[1.45] font-semibold"
             >
               <Link
@@ -282,7 +326,7 @@ function WhyPanel({
               </Link>
               <span className="shrink-0 text-[12px] font-semibold tabular-nums text-neutral-700">
                 {s.amount !== null
-                  ? `${formatAmount(s.amount)}${s.unit ? ` ${s.unit}` : ''}`
+                  ? `${formatAmount(s.amount)}${s.unit ? ` ${formatDisplayUnit(s.unit, s.amount)}` : ''}`
                   : 'amount not specified'}
               </span>
             </li>
@@ -339,7 +383,6 @@ function ItemRow({
   expanded,
   onToggleExpand,
   onShowIngredient,
-  hideName,
   showStore,
   animationPhase,
 }: {
@@ -350,14 +393,12 @@ function ItemRow({
   expanded: boolean
   onToggleExpand: () => void
   onShowIngredient: (ingredientId: number | null) => void
-  hideName?: boolean
   showStore?: boolean
   animationPhase?: 'striking' | 'fading' | 'collapsing'
 }) {
   const [substituteFor, setSubstituteFor] = useState(false)
   const resolved = item.status !== 'needed'
 
-  const qty = item.amountTotal !== null ? `${formatAmount(item.amountTotal)}${item.unit ? ` ${item.unit}` : ''}` : 'amount not specified'
   const qtyPill = formatQuantityPill(item)
 
   const note = [
@@ -366,27 +407,6 @@ function ItemRow({
     item.skipReason === 'not_needed' && 'not needed',
   ]
     .filter((s): s is string => Boolean(s))
-    .join(' · ')
-
-  const MEAL_NAMES_SHOWN = 2
-  const mealNames = item.sources.map((s) => s.recipeTitle)
-  const meals =
-    mealNames.length === 0
-      ? null
-      : mealNames.length <= MEAL_NAMES_SHOWN
-        ? mealNames.join(', ')
-        : `${mealNames.slice(0, MEAL_NAMES_SHOWN).join(', ')} +${mealNames.length - MEAL_NAMES_SHOWN} more`
-
-  const origin =
-    meals ??
-    (item.source === 'staple'
-      ? 'A staple you may be out of'
-      : item.source === 'manual'
-        ? 'Added by hand'
-        : 'Not tied to a planned meal')
-
-  const meta = [hideName ? qty : null, origin, note, showStore ? `usually ${groceryLocationLabel(item.store)}` : null]
-    .filter(Boolean)
     .join(' · ')
 
   const isCheckedVisual = resolved || Boolean(animationPhase)
@@ -441,43 +461,35 @@ function ItemRow({
           } ${FOCUS_RING}`}
         >
           <div className="flex min-w-0 flex-1 items-center gap-1.5 flex-wrap sm:flex-nowrap">
-            {!hideName ? (
-              <>
-                <span
-                  className={`text-[15.5px] leading-[1.3] font-semibold text-pretty ${
-                    isLineThrough ? 'text-neutral-500 line-through' : 'text-neutral-900'
-                  }`}
-                >
-                  {item.name}
-                </span>
-                {item.preferredBrand && (
-                  <span
-                    className={`text-[12.5px] font-semibold text-accent-800 shrink-0 ${
-                      isLineThrough ? 'line-through opacity-70' : ''
-                    }`}
-                  >
-                    {item.preferredBrand}
-                  </span>
-                )}
-                {resolved && note && (
-                  <span className="text-[12px] font-semibold text-neutral-600">
-                    · {note}
-                  </span>
-                )}
-                {showStore && (
-                  <span className="text-[12px] font-semibold text-neutral-500">
-                    · usually {groceryLocationLabel(item.store)}
-                  </span>
-                )}
-              </>
-            ) : (
-              <span className={`text-[12.5px] font-semibold text-neutral-600 ${isLineThrough ? 'line-through' : ''}`}>
-                {meta}
+            <span
+              className={`text-[15.5px] leading-[1.3] font-semibold text-pretty ${
+                isLineThrough ? 'text-neutral-500 line-through' : 'text-neutral-900'
+              }`}
+            >
+              {item.name}
+            </span>
+            {item.preferredBrand && (
+              <span
+                className={`text-[12.5px] font-semibold text-accent-800 shrink-0 ${
+                  isLineThrough ? 'line-through opacity-70' : ''
+                }`}
+              >
+                {item.preferredBrand}
+              </span>
+            )}
+            {resolved && note && (
+              <span className="text-[12px] font-semibold text-neutral-600">
+                · {note}
+              </span>
+            )}
+            {showStore && (
+              <span className="text-[12px] font-semibold text-neutral-500">
+                · usually {groceryLocationLabel(item.store)}
               </span>
             )}
           </div>
 
-          {!hideName && !resolved && !animationPhase && (
+          {!resolved && !animationPhase && (
             <span className="flex shrink-0 items-center gap-2 ml-2">
               {qtyPill && (
                 <span className="inline-flex items-center rounded-full bg-accent-50 px-2.5 py-0.5 text-[12px] font-bold tabular-nums text-accent-800">
@@ -533,7 +545,7 @@ function ItemRow({
   )
 }
 
-function ItemCluster({
+function ItemList({
   items,
   onCheckOff,
   onUncheck,
@@ -556,53 +568,20 @@ function ItemCluster({
 }) {
   return (
     <>
-      {clusterByName(items).map((cluster) =>
-        cluster.items.length === 1 ? (
-          <ItemRow
-            key={cluster.items[0].id}
-            item={cluster.items[0]}
-            onCheckOff={onCheckOff}
-            onUncheck={onUncheck}
-            onSkipped={onSkipped}
-            expanded={expandedId === cluster.items[0].id}
-            onToggleExpand={() => onToggleExpand(cluster.items[0].id)}
-            onShowIngredient={onShowIngredient}
-            showStore={showStore}
-            animationPhase={animatingIds?.get(cluster.items[0].id)}
-          />
-        ) : (
-          <li key={`${cluster.name}-${cluster.items[0].id}`} className="rounded-[22px] bg-neutral-50 px-3 py-2.5">
-            {cluster.items[0].ingredientId !== null ? (
-              <button
-                type="button"
-                onClick={() => onShowIngredient(cluster.items[0].ingredientId)}
-                className="pb-1 text-left text-[15.5px] leading-[1.3] font-bold text-pretty underline hover:text-accent-700"
-              >
-                {cluster.name}
-              </button>
-            ) : (
-              <p className="pb-1 text-[15.5px] leading-[1.3] font-bold text-pretty">{cluster.name}</p>
-            )}
-            <ul className="flex flex-col gap-1.5">
-              {cluster.items.map((item) => (
-                <ItemRow
-                  key={item.id}
-                  item={item}
-                  onCheckOff={onCheckOff}
-                  onUncheck={onUncheck}
-                  onSkipped={onSkipped}
-                  expanded={expandedId === item.id}
-                  onToggleExpand={() => onToggleExpand(item.id)}
-                  onShowIngredient={onShowIngredient}
-                  hideName
-                  showStore={showStore}
-                  animationPhase={animatingIds?.get(item.id)}
-                />
-              ))}
-            </ul>
-          </li>
-        ),
-      )}
+      {items.map((item) => (
+        <ItemRow
+          key={item.id}
+          item={item}
+          onCheckOff={onCheckOff}
+          onUncheck={onUncheck}
+          onSkipped={onSkipped}
+          expanded={expandedId === item.id}
+          onToggleExpand={() => onToggleExpand(item.id)}
+          onShowIngredient={onShowIngredient}
+          showStore={showStore}
+          animationPhase={animatingIds?.get(item.id)}
+        />
+      ))}
     </>
   )
 }
@@ -856,7 +835,7 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
   const hasNeededGroups = viewMode === 'store' ? (storeGroups?.length ?? 0) > 0 : (aisleGroups?.length ?? 0) > 0
   const neededCount = list.items.filter((i) => i.status === 'needed' && !animatingIds.has(i.id)).length
 
-  const coveredItems = list.pantryCovered ?? []
+  const coveredItems = deduplicateCoveredItems(list.pantryCovered ?? [])
   const unbuiltMeals = list.unbuiltMeals ?? []
 
   const neededStaples = list.staples.filter((i) => i.status === 'needed' || animatingIds.has(i.id))
@@ -1091,7 +1070,7 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
                       </span>
                     </div>
                     <ul className="flex flex-col gap-2">
-                      <ItemCluster
+                      <ItemList
                         items={aisleGroup.items}
                         onCheckOff={handleCheckOff}
                         onUncheck={handleUncheck}
@@ -1136,7 +1115,7 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
               </button>
               {!collapsed && (
                 <ul className="flex flex-col gap-2">
-                  <ItemCluster
+                  <ItemList
                     items={aisleGroup.items}
                     onCheckOff={handleCheckOff}
                     onUncheck={handleUncheck}
@@ -1240,7 +1219,7 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
           </button>
           {cartOpen && (
             <ul className="flex flex-col gap-2 px-3 pb-3.5">
-              <ItemCluster
+              <ItemList
                 items={cartItems}
                 onCheckOff={handleCheckOff}
                 onUncheck={handleUncheck}

@@ -38,3 +38,6 @@ Thumbs.db
 
 # Archived source scans — large, non-code assets
 archive/cookbook-scans/
+
+# Local D1 SQL exports
+/backup-*.sql

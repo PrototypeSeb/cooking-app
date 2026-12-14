@@ -113,14 +113,10 @@ const ITEMS = [
   ['Unsweetened Coconut Milk', 2, 'cans', 'GMart', 'Middle Aisles', 'needed'],
   ['Toasted Sesame Oil', null, null, 'GMart', 'Middle Aisles', 'needed'],
   ['Udon Noodles, frozen', 4, 'packs', 'GMart', 'Frozen', 'skipped'],
-  // Two same-name lines — the `clusterByName` case. Different units, so
-  // §5.3 forbids merging them, and since draft 3 moved the meal onto the
-  // row's subhead the AMOUNT is the only thing keeping the two apart (see
-  // Grocery.tsx's `hideName`). Worth having on screen in the harness.
-  ['Ginger', 1, 'tsp', 'Food Lion', 'Produce', 'needed'],
-  ['Ginger', 2, 'tbsp', 'Food Lion', 'Produce', 'needed'],
-  // Mixed-dimension line (Phase E6 / D-38 benchmark: shows first line + +1 in quantity pill)
-  ['Garlic', 3, 'cloves', 'Food Lion', 'Produce', 'needed'],
+  // Unified single-line rows (Phase 1: 1 ingredient = 1 row)
+  ['Bell Pepper', 1, null, 'Food Lion', 'Produce', 'needed'],
+  ['Ginger', 1, 'knob', 'Food Lion', 'Produce', 'needed'],
+  ['Garlic', 5, 'clove', 'Food Lion', 'Produce', 'needed'],
 ] as const
 
 // Ingredients that more than one planned meal needs at once. One source
@@ -134,10 +130,20 @@ const GROCERY = {
   completedAt: null,
   items: ITEMS.map(([name, amountTotal, unit, store, aisle, status], i) => ({
     id: i + 1,
-    ingredientId: 100 + i,
+    ingredientId: name === 'Bell Pepper' ? 369 : 100 + i,
     name,
     amountTotal,
     unit,
+    quantities:
+      name === 'Bell Pepper'
+        ? [{ amount: 1, unit: null }, { amount: null, unit: null }]
+        : name === 'Garlic'
+          ? [{ amount: 5, unit: 'clove' }, { amount: 1, unit: 'tbsp' }]
+          : name === 'Ginger'
+            ? [{ amount: 1, unit: 'knob' }, { amount: 2, unit: 'tbsp' }]
+            : amountTotal !== null || unit !== null
+              ? [{ amount: amountTotal, unit }]
+              : [],
     source: 'from_meal',
     store,
     aisle,
@@ -147,15 +153,26 @@ const GROCERY = {
     substitutedIngredientName: null,
     pantryStatus: null,
     sources:
-      name === 'Garlic'
+      name === 'Bell Pepper'
         ? [
-            { recipeId: 2, recipeTitle: 'Sheet-Pan Gochujang Salmon with Broccolini', recipeSlug: 'gochujang-salmon', amount: 3, unit: 'cloves', assignedDate: null },
-            { recipeId: 4, recipeTitle: 'Weeknight Miso Butter Udon with Soft Egg', recipeSlug: 'miso-butter-udon', amount: 1, unit: 'tbsp', assignedDate: null },
+            { recipeId: 101, recipeTitle: 'White Bean Chicken Chili', recipeSlug: 'white-bean-chicken-chili', amount: 1, unit: null, assignedDate: null },
+            { recipeId: 102, recipeTitle: 'Chicken Quesadillas', recipeSlug: 'chicken-quesadillas', amount: null, unit: null, assignedDate: null },
+            { recipeId: 103, recipeTitle: 'Sweet & Sour Chicken', recipeSlug: 'sweet-and-sour-chicken', amount: null, unit: null, assignedDate: null },
           ]
-        : Array.from({ length: MULTI_SOURCE.has(name) ? 3 : 1 }, (_, k) => {
-            const r = RECIPES[(i + k) % RECIPES.length]
-            return { recipeId: r.id, recipeTitle: r.title, recipeSlug: r.slug, amount: amountTotal, unit, assignedDate: null }
-          }),
+        : name === 'Garlic'
+          ? [
+              { recipeId: 2, recipeTitle: 'Sheet-Pan Gochujang Salmon with Broccolini', recipeSlug: 'gochujang-salmon', amount: 5, unit: 'clove', assignedDate: null },
+              { recipeId: 4, recipeTitle: 'Weeknight Miso Butter Udon with Soft Egg', recipeSlug: 'miso-butter-udon', amount: 1, unit: 'tbsp', assignedDate: null },
+            ]
+          : name === 'Ginger'
+            ? [
+                { recipeId: 1, recipeTitle: 'Coconut Chicken Curry with Green Beans', recipeSlug: 'coconut-chicken-curry', amount: 1, unit: 'knob', assignedDate: null },
+                { recipeId: 2, recipeTitle: 'Sheet-Pan Gochujang Salmon with Broccolini', recipeSlug: 'gochujang-salmon', amount: 2, unit: 'tbsp', assignedDate: null },
+              ]
+            : Array.from({ length: MULTI_SOURCE.has(name) ? 3 : 1 }, (_, k) => {
+                const r = RECIPES[(i + k) % RECIPES.length]
+                return { recipeId: r.id, recipeTitle: r.title, recipeSlug: r.slug, amount: amountTotal, unit, assignedDate: null }
+              }),
   })),
   staples: [
     {
@@ -175,10 +192,6 @@ const GROCERY = {
       sources: [],
     },
   ],
-  // Session 11: §6.5 step 3 made visible. These used to be DELETED during
-  // generation and never reached the client at all — the bug that hid four
-  // of a planned component's ingredients. Two rows so the "for <meal>"
-  // attribution and the multi-meal case are both on screen.
   pantryCovered: [
     {
       id: 95,
@@ -186,6 +199,7 @@ const GROCERY = {
       name: 'Turmeric',
       amountTotal: 1,
       unit: 'tsp',
+      quantities: [{ amount: 1, unit: 'tsp' }],
       source: 'from_component',
       pantryCovered: true,
       store: 'Food Lion',
@@ -211,8 +225,9 @@ const GROCERY = {
       id: 96,
       ingredientId: 262,
       name: 'Extra Virgin Olive Oil',
-      amountTotal: null,
-      unit: null,
+      amountTotal: 2,
+      unit: 'tbsp',
+      quantities: [{ amount: 2, unit: 'tbsp' }, { amount: null, unit: null }],
       source: 'from_meal',
       pantryCovered: true,
       store: 'Food Lion',
@@ -224,8 +239,31 @@ const GROCERY = {
       preferredBrand: null,
       pantryStatus: 'in_stock',
       sources: [
-        { recipeId: 1, recipeTitle: RECIPES[0].title, recipeSlug: RECIPES[0].slug, amount: null, unit: null, assignedDate: null },
-        { recipeId: 2, recipeTitle: RECIPES[1].title, recipeSlug: RECIPES[1].slug, amount: null, unit: null, assignedDate: null },
+        { recipeId: 101, recipeTitle: 'White Bean Chicken Chili', recipeSlug: 'white-bean-chicken-chili', amount: 2, unit: 'tbsp', assignedDate: null },
+        { recipeId: 104, recipeTitle: 'Chicken Souvlaki Plate', recipeSlug: 'chicken-souvlaki-plate', amount: null, unit: null, assignedDate: null },
+        { recipeId: 209, recipeTitle: 'Tzatziki (Fridge Batch)', recipeSlug: 'tzatziki', amount: null, unit: null, assignedDate: null },
+      ],
+    },
+    {
+      id: 97,
+      ingredientId: 264,
+      name: 'Oregano',
+      amountTotal: 2,
+      unit: 'tsp',
+      quantities: [{ amount: 2, unit: 'tsp' }, { amount: null, unit: null }],
+      source: 'from_meal',
+      pantryCovered: true,
+      store: 'Food Lion',
+      aisle: 'Middle Aisles',
+      isSpecialtyStore: false,
+      status: 'needed',
+      skipReason: null,
+      substitutedIngredientName: null,
+      preferredBrand: null,
+      pantryStatus: 'in_stock',
+      sources: [
+        { recipeId: 101, recipeTitle: 'White Bean Chicken Chili', recipeSlug: 'white-bean-chicken-chili', amount: 2, unit: 'tsp', assignedDate: null },
+        { recipeId: 104, recipeTitle: 'Chicken Souvlaki Plate', recipeSlug: 'chicken-souvlaki-plate', amount: null, unit: null, assignedDate: null },
       ],
     },
   ],

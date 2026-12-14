@@ -49,6 +49,7 @@ import {
 import { matchIngredientLines, type MasterIngredient, type MatchedLine } from '../import/match'
 import { needsTimelineEnrichment, parseSteps, type ParsedStep } from '../import/steps'
 import { containsPeanuts, detectAllergens } from '../import/allergens'
+import { normalizeForMatch } from '../shared/units'
 import { parseJsonArray } from './recipe-mappers'
 
 interface MasterRow {
@@ -58,15 +59,54 @@ interface MasterRow {
   contains_allergens: string | null
 }
 
-async function loadMaster(db: D1Database): Promise<{ master: MasterIngredient[]; allergensById: Map<number, string[]> }> {
-  const res = await db.prepare(`SELECT id, name, aliases, contains_allergens FROM ingredients;`).all<MasterRow>()
+interface TextRuleRow {
+  normalized_text: string
+  action: string
+  ingredient_id: number | null
+  ingredient_ids: string | null
+}
+
+export interface TextRuleMatch {
+  normalizedText: string
+  action: 'link' | 'split' | 'never_purchase'
+  ingredientId: number | null
+  ingredientIds: number[]
+}
+
+async function loadMaster(
+  db: D1Database,
+): Promise<{ master: MasterIngredient[]; allergensById: Map<number, string[]>; textRules: TextRuleMatch[] }> {
+  const [res, rulesRes] = await Promise.all([
+    db.prepare(`SELECT id, name, aliases, contains_allergens FROM ingredients;`).all<MasterRow>(),
+    db.prepare(`SELECT normalized_text, action, ingredient_id, ingredient_ids FROM ingredient_text_rules;`).all<TextRuleRow>(),
+  ])
   const master: MasterIngredient[] = []
   const allergensById = new Map<number, string[]>()
   for (const row of res.results) {
     master.push({ id: row.id, name: row.name, aliases: parseJsonArray(row.aliases) })
     allergensById.set(row.id, parseJsonArray(row.contains_allergens))
   }
-  return { master, allergensById }
+  const textRules: TextRuleMatch[] = []
+  for (const r of rulesRes.results) {
+    if (typeof r.normalized_text !== 'string') continue
+    if (r.action !== 'link' && r.action !== 'split' && r.action !== 'never_purchase') continue
+    let ingredientIds: number[] = []
+    if (r.ingredient_ids) {
+      try {
+        const parsed = JSON.parse(r.ingredient_ids)
+        if (Array.isArray(parsed)) ingredientIds = parsed.filter((v): v is number => typeof v === 'number')
+      } catch {
+        // Ignore malformed JSON
+      }
+    }
+    textRules.push({
+      normalizedText: r.normalized_text,
+      action: r.action,
+      ingredientId: r.ingredient_id ?? null,
+      ingredientIds,
+    })
+  }
+  return { master, allergensById, textRules }
 }
 
 /** An ingredient line as the confirmation screen needs to render it. */
@@ -143,11 +183,54 @@ export function buildPreview(
   master: MasterIngredient[],
   allergensById: Map<number, string[]>,
   origin: 'web' | 'manual' = 'web',
+  textRules: TextRuleMatch[] = [],
 ): ImportPreview {
   const matched = matchIngredientLines(draft.ingredientLines, master)
   const steps = parseSteps(draft.stepTexts)
 
-  const lines: PreviewLine[] = matched.map((line) => ({
+  const masterById = new Map(master.map((m) => [m.id, m]))
+  const ruleByText = new Map(textRules.map((r) => [r.normalizedText, r]))
+
+  const resolvedMatched: MatchedLine[] = []
+  for (const line of matched) {
+    const descKey = normalizeForMatch(line.descriptor)
+    const rawKey = normalizeForMatch(line.raw)
+    const rule = (descKey ? ruleByText.get(descKey) : undefined) ?? (rawKey ? ruleByText.get(rawKey) : undefined)
+
+    if (rule && rule.action === 'link' && rule.ingredientId !== null) {
+      const target = masterById.get(rule.ingredientId)
+      if (target) {
+        resolvedMatched.push({
+          ...line,
+          ingredientId: target.id,
+          ingredientName: target.name,
+          confidence: 'alias',
+          suggestions: [],
+        })
+        continue
+      }
+    }
+
+    if (rule && rule.action === 'split' && rule.ingredientIds.length >= 2) {
+      const targets = rule.ingredientIds.map((id) => masterById.get(id)).filter((m): m is MasterIngredient => m !== undefined)
+      if (targets.length >= 2) {
+        for (const target of targets) {
+          resolvedMatched.push({
+            ...line,
+            ingredientId: target.id,
+            ingredientName: target.name,
+            confidence: 'alias',
+            suggestions: [],
+          })
+        }
+        continue
+      }
+    }
+
+    resolvedMatched.push(line)
+  }
+
+  const lines: PreviewLine[] = resolvedMatched.map((line) => ({
     ...line,
     // Only suggest allergens for something that doesn't exist yet —
     // re-deriving them for a master row would quietly second-guess a value
@@ -225,8 +308,8 @@ export async function previewImport(db: D1Database, body: Record<string, unknown
 
   if (draft.sourceUrl === null) draft.sourceUrl = url
 
-  const { master, allergensById } = await loadMaster(db)
-  return Response.json(buildPreview(draft, master, allergensById, 'web'))
+  const { master, allergensById, textRules } = await loadMaster(db)
+  return Response.json(buildPreview(draft, master, allergensById, 'web', textRules))
 }
 
 /**
@@ -251,8 +334,8 @@ export async function previewPastedText(db: D1Database, body: Record<string, unk
     notes: typeof body.notes === 'string' ? body.notes : null,
   }
 
-  const { master, allergensById } = await loadMaster(db)
-  return Response.json(buildPreview(draft, master, allergensById, 'manual'))
+  const { master, allergensById, textRules } = await loadMaster(db)
+  return Response.json(buildPreview(draft, master, allergensById, 'manual', textRules))
 }
 
 // ---------------------------------------------------------------------------
@@ -474,8 +557,8 @@ export async function previewOcr(db: D1Database, ai: Ai | undefined, body: Recor
     notes: typeof parsed.notes === 'string' && parsed.notes.trim().length > 0 ? parsed.notes.trim() : null,
   }
 
-  const { master, allergensById } = await loadMaster(db)
-  return Response.json(buildPreview(draft, master, allergensById, 'manual'))
+  const { master, allergensById, textRules } = await loadMaster(db)
+  return Response.json(buildPreview(draft, master, allergensById, 'manual', textRules))
 }
 
 /**
@@ -532,6 +615,6 @@ export async function previewSocialText(db: D1Database, ai: Ai | undefined, body
     notes: typeof parsed.notes === 'string' && parsed.notes.trim().length > 0 ? parsed.notes.trim() : null,
   }
 
-  const { master, allergensById } = await loadMaster(db)
-  return Response.json(buildPreview(draft, master, allergensById, 'manual'))
+  const { master, allergensById, textRules } = await loadMaster(db)
+  return Response.json(buildPreview(draft, master, allergensById, 'manual', textRules))
 }

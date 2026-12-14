@@ -26,6 +26,8 @@ interface MasterSeedRow {
 
 interface RuleSeedRow {
   normalized_text: string
+  action?: string
+  ingredient_id?: number | null
 }
 
 function fakeDb(opts: { unmatched?: UnmatchedSeedRow[]; master?: MasterSeedRow[]; rules?: RuleSeedRow[] } = {}): D1Database {
@@ -82,24 +84,34 @@ describe('getUnmatchedIngredientText', () => {
     expect(body.groups[0]).toMatchObject({ normalizedText: 'reserved water', lineCount: 2 })
   })
 
-  it('a group whose text already has an ingredient_text_rules row (either action) is excluded, and totals reflect it', async () => {
+  it('excludes only never_purchase rules; never hides unlinked rows matching older link or split rules (black-hole regression)', async () => {
+    const master: MasterSeedRow[] = [
+      { id: 1, name: 'Green Onion', aliases: '["scallion"]' },
+      { id: 2, name: 'Salt', aliases: '[]' },
+    ]
     const unmatched = [
-      row({ id: 1, display_text: 'Reserved water' }), // already decided: excluded
-      row({ id: 2, display_text: 'Reserved water' }),
-      row({ id: 3, display_text: 'MSG' }), // already decided: excluded
-      row({ id: 4, display_text: 'Thinly sliced scallions' }), // undecided: stays
+      row({ id: 1, display_text: 'Reserved water' }), // never_purchase: excluded
+      row({ id: 2, display_text: 'MSG' }), // never_purchase: excluded
+      row({ id: 3, display_text: 'Thinly sliced scallions' }), // has an older link rule -> MUST STAY VISIBLE with pre-populated suggestion!
+      row({ id: 4, display_text: 'Salt and pepper' }), // has an older split rule -> MUST STAY VISIBLE!
     ]
-    const rules = [
-      { normalized_text: 'reserved water' }, // could be either action — doesn't matter, still excluded
-      { normalized_text: 'msg' },
+    const rules: RuleSeedRow[] = [
+      { normalized_text: 'reserved water', action: 'never_purchase', ingredient_id: null },
+      { normalized_text: 'msg', action: 'never_purchase', ingredient_id: null },
+      { normalized_text: 'thinly sliced scallions', action: 'link', ingredient_id: 1 },
+      { normalized_text: 'salt and pepper', action: 'split', ingredient_id: null },
     ]
-    const res = await getUnmatchedIngredientText(fakeDb({ unmatched, rules }))
-    const body = (await res.json()) as { totals: { groups: number; lines: number }; groups: { normalizedText: string }[] }
-    expect(body.totals.groups).toBe(1)
-    expect(body.totals.lines).toBe(1)
-    expect(body.groups.map((g) => g.normalizedText)).toEqual(['thinly sliced scallions'])
-    // The client's progress header and its rendered list must never be able
-    // to disagree — both are derived from the same post-exclusion array.
+    const res = await getUnmatchedIngredientText(fakeDb({ unmatched, master, rules }))
+    const body = (await res.json()) as {
+      totals: { groups: number; lines: number }
+      groups: { normalizedText: string; confidence: string; suggestion: { id: number; name: string } | null }[]
+    }
+    expect(body.totals.groups).toBe(2)
+    expect(body.totals.lines).toBe(2)
+    expect(body.groups.map((g) => g.normalizedText).sort()).toEqual(['salt and pepper', 'thinly sliced scallions'])
+    const linkedGroup = body.groups.find((g) => g.normalizedText === 'thinly sliced scallions')!
+    expect(linkedGroup.confidence).toBe('alias')
+    expect(linkedGroup.suggestion).toEqual({ id: 1, name: 'Green Onion' })
     expect(body.totals.groups).toBe(body.groups.length)
   })
 

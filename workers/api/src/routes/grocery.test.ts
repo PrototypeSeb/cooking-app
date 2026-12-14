@@ -69,6 +69,7 @@ const line = (over: Partial<GeneratedLine> = {}): GeneratedLine => ({
   displayName: null,
   unit: null,
   amountTotal: null,
+  quantities: [],
   source: 'staple',
   pantryCovered: false,
   store: 'Food Lion',
@@ -154,6 +155,26 @@ describe('applyReconciliation — write traffic scales with batch count, not ite
     expect(pairs.map((p) => p[1]).sort()).toEqual([7, 8])
   })
 
+  it('persists quantities_json on both INSERT and UPDATE', async () => {
+    const { db, flat } = fakeDb()
+    const q = [{ amount: 1, unit: null }, { amount: null, unit: null }]
+    await applyReconciliation(
+      db,
+      1,
+      [row({ id: 5, ingredientId: 369, source: 'from_meal', hasSources: true })],
+      [
+        line({ ingredientId: 369, amountTotal: 1, unit: null, quantities: q, source: 'from_meal', sources: [] }),
+        line({ ingredientId: 400, amountTotal: 2, unit: 'tsp', quantities: [{ amount: 2, unit: 'tsp' }], source: 'from_meal' }),
+      ],
+    )
+    const update = flat().find((s) => s.sql.includes('UPDATE grocery_items'))!
+    const insert = flat().find((s) => s.sql.includes('INSERT INTO grocery_items'))!
+    expect(update.sql).toContain('quantities_json = ?')
+    expect(update.params).toContain(JSON.stringify(q))
+    expect(insert.sql).toContain('quantities_json')
+    expect(insert.params).toContain(JSON.stringify([{ amount: 2, unit: 'tsp' }]))
+  })
+
   it('rewrites an updated row\'s sources rather than leaving stale ones behind', async () => {
     const { db, flat } = fakeDb()
     const existing = [row({ id: 5, source: 'from_meal', hasSources: true })]
@@ -191,8 +212,8 @@ function fakeQueryDb(resultsBySql: Array<{ match: string; results: unknown[] }>)
  * against a fake, without also exercising getOrCreateCurrentPlan/the full
  * route.
  */
-describe('buildGenerateInput — Phase 8 never-purchase sets', () => {
-  it('populates neverPurchaseIngredients from ingredients.never_purchase and neverPurchaseTexts from ingredient_text_rules', async () => {
+describe('buildGenerateInput — Phase 8 never-purchase & Phase 2 link/split rules', () => {
+  it('populates neverPurchaseIngredients and partitions ingredient_text_rules into neverPurchaseTexts, linkTextRules, and splitTextRules', async () => {
     const db = fakeQueryDb([
       { match: 'FROM meal_plan_entries', results: [] },
       {
@@ -207,32 +228,23 @@ describe('buildGenerateInput — Phase 8 never-purchase sets', () => {
       { match: 'FROM recipe_components', results: [] },
       { match: 'FROM component_stock', results: [] },
       { match: 'FROM pantry_state', results: [] },
-      { match: 'FROM ingredient_text_rules', results: [{ normalized_text: 'reserved water' }, { normalized_text: 'msg' }] },
+      {
+        match: 'FROM ingredient_text_rules',
+        results: [
+          { normalized_text: 'reserved water', action: 'never_purchase', ingredient_id: null, ingredient_ids: null },
+          { normalized_text: 'msg', action: 'never_purchase', ingredient_id: null, ingredient_ids: null },
+          { normalized_text: 'thinly sliced scallions', action: 'link', ingredient_id: 1, ingredient_ids: null },
+          { normalized_text: 'salt and pepper', action: 'split', ingredient_id: null, ingredient_ids: '[10, 11]' },
+        ],
+      },
     ])
 
     const input = await buildGenerateInput(db, 1)
 
     expect(input.neverPurchaseIngredients).toEqual(new Set([2, 3]))
     expect(input.neverPurchaseTexts).toEqual(new Set(['reserved water', 'msg']))
-  })
-
-  it('the ingredient_text_rules query filters to action = never_purchase in SQL, not in JS', async () => {
-    // Asserted at the SQL level rather than by result shape — this table
-    // also holds action='link' rows, which must never leak into the
-    // never-purchase text set no matter what the fake happens to return.
-    let capturedSql = ''
-    const db = {
-      prepare: (sql: string) => {
-        if (sql.includes('ingredient_text_rules')) capturedSql = sql
-        return {
-          bind: (..._args: unknown[]) => ({ all: async () => ({ results: [] }) }),
-          all: async () => ({ results: [] }),
-        }
-      },
-    } as unknown as D1Database
-
-    await buildGenerateInput(db, 1)
-    expect(capturedSql).toMatch(/action\s*=\s*'never_purchase'/)
+    expect(input.linkTextRules).toEqual(new Map([['thinly sliced scallions', 1]]))
+    expect(input.splitTextRules).toEqual(new Map([['salt and pepper', [10, 11]]]))
   })
 })
 
@@ -286,6 +298,7 @@ const itemRow = (over: Record<string, unknown>) => ({
   ingredient_name: 'Turmeric',
   amount_total: 1,
   unit: 'tsp',
+  quantities_json: null,
   source: 'from_component',
   pantry_covered: 1,
   store: 'Food Lion',
@@ -344,5 +357,32 @@ describe('getGroceryList — pantry-covered partitioning', () => {
     const body = await (await getGroceryList(db)).json() as { items: unknown[]; pantryCovered: unknown[] }
     expect(body.items).toHaveLength(1)
     expect(body.pantryCovered).toEqual([])
+  })
+
+  it('parses quantities_json onto each returned item and falls back to scalar amount/unit', async () => {
+    const db = readDb({
+      items: [
+        itemRow({
+          id: 1,
+          pantry_covered: 0,
+          amount_total: 1,
+          unit: null,
+          quantities_json: JSON.stringify([{ amount: 1, unit: null }, { amount: null, unit: null }]),
+        }),
+        itemRow({
+          id: 2,
+          pantry_covered: 0,
+          amount_total: 2,
+          unit: 'tbsp',
+          quantities_json: null,
+        }),
+      ],
+      pantry: [],
+    })
+    const body = await (await getGroceryList(db)).json() as {
+      items: Array<{ id: number; quantities?: Array<{ amount: number | null; unit: string | null }> }>
+    }
+    expect(body.items[0].quantities).toEqual([{ amount: 1, unit: null }, { amount: null, unit: null }])
+    expect(body.items[1].quantities).toEqual([{ amount: 2, unit: 'tbsp' }])
   })
 })

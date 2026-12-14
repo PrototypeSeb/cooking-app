@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildVagueGroupsForTest, classifyPair } from './duplicates'
+import { buildVagueGroupsForTest, classifyPair, getDuplicateIngredients } from './duplicates'
 
 /**
  * The comparison is the whole substance of the duplicates endpoint, and
@@ -75,12 +75,29 @@ describe('classifyPair — parentheticals', () => {
   })
 })
 
-describe('classifyPair — stated limits', () => {
-  it('does NOT catch a pure spelling variant', () => {
-    // "Greek Yogurt" vs "Greek Yoghurt" needs edit distance, which is a
-    // real feature rather than a threshold tweak. Asserted so the limit is
-    // recorded rather than rediscovered as a bug.
-    expect(classifyPair('Greek Yogurt', 'Greek Yoghurt')).toBeNull()
+describe('classifyPair — synonyms, bounded typos, and precision guards', () => {
+  it('detects spelling variants via bounded Damerau-Levenshtein', () => {
+    expect(classifyPair('Greek Yogurt', 'Greek Yoghurt')).toBe('typo')
+    expect(classifyPair('Monterey Jack', 'Monterrey Jack')).toBe('typo')
+    expect(classifyPair('Avocado', 'Avacado')).toBe('typo')
+  })
+
+  it('detects curated culinary synonyms', () => {
+    expect(classifyPair('Green Onion', 'Scallion')).toBe('synonym')
+    expect(classifyPair('Chickpeas', 'Garbanzo Beans')).toBe('synonym')
+    expect(classifyPair('Annatto Powder (Bija)', 'Powdered Annatto')).toBe('synonym')
+    expect(classifyPair('Black Vinegar', 'Chinkiang')).toBe('synonym')
+  })
+
+  it.each([
+    ['Cilantro', 'Culantro (Recao)'],
+    ['Rice Vinegar', 'White Vinegar'],
+    ['Black Pepper', 'Bell Pepper'],
+    ['Red Onion', 'Green Onion'],
+    ['Chicken Breast', 'Chicken Thigh'],
+    ['Heavy Cream', 'Sour Cream'],
+  ])('never falsely pairs %s with %s', (a, b) => {
+    expect(classifyPair(a, b)).toBeNull()
   })
 
   it('does not let a name made only of weak words match everything', () => {
@@ -165,5 +182,38 @@ describe('vague ingredients — the stragglers, not the real generics', () => {
     const groups = buildVagueGroupsForTest(rows, isDismissed)
     const g = groups.find((grp) => grp.ingredient.name === 'Flour')!
     expect(g.candidates.map((c) => c.name)).toEqual(['Bread Flour'])
+  })
+})
+
+describe('getDuplicateIngredients — end-to-end dismissals & counts', () => {
+  it('surfaces synonym and typo pairs and filters out dismissed pairs', async () => {
+    const rows = [
+      ing(1, 'Green Onion', 10),
+      ing(2, 'Scallion', 1),
+      ing(3, 'Greek Yogurt', 8),
+      ing(4, 'Greek Yoghurt', 1),
+      ing(5, 'Cilantro', 15),
+      ing(6, 'Culantro (Recao)', 3),
+    ]
+    const dismissals = [{ ingredient_a_id: 3, ingredient_b_id: 4 }]
+    const db = {
+      prepare: (sql: string) => ({
+        all: async () => ({
+          results: sql.includes('ingredient_duplicate_dismissals') ? dismissals : rows,
+        }),
+      }),
+    } as unknown as D1Database
+
+    const res = await getDuplicateIngredients(db)
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as {
+      totals: { pairs: number; identical: number; synonym: number; typo: number; vague: number }
+      pairs: Array<{ kind: string; a: { name: string }; b: { name: string } }>
+    }
+    expect(body.totals).toEqual({ pairs: 1, identical: 0, synonym: 1, typo: 0, vague: 0 })
+    expect(body.pairs).toHaveLength(1)
+    expect(body.pairs[0].kind).toBe('synonym')
+    expect(body.pairs[0].a.name).toBe('Green Onion')
+    expect(body.pairs[0].b.name).toBe('Scallion')
   })
 })

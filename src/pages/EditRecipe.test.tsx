@@ -274,4 +274,72 @@ describe('EditRecipe — saving', () => {
       }),
     )
   })
+
+  it('canonicalizes units on save and renders canonical-unit-options datalist', async () => {
+    vi.spyOn(api, 'fetchRecipeDetail').mockResolvedValue(
+      detail({
+        ingredients: [
+          { ingredientId: 1, name: 'Garlic', amount: 2, unit: 'cloves', prepNote: null, group: null, isOptional: false },
+        ],
+      }),
+    )
+    const submitOp = vi.spyOn(api, 'submitOp').mockResolvedValue(true)
+    const { container } = render(<EditRecipe slug="garlic-noodles" onUnauthorized={noop} />)
+
+    const unitInputs = await screen.findAllByDisplayValue('cloves')
+    expect(container.querySelector('#canonical-unit-options')).not.toBeNull()
+    fireEvent.change(unitInputs[0], { target: { value: 'Tbsp.' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+
+    await waitFor(() =>
+      expect(submitOp).toHaveBeenCalledWith(
+        'recipe.replace_ingredients',
+        expect.objectContaining({
+          ingredients: [expect.objectContaining({ unit: 'tbsp' })],
+        }),
+      ),
+    )
+  })
+
+  it('surfaces non-blocking synonym and typo suggestions inside IngredientLinkPicker', async () => {
+    vi.spyOn(api, 'fetchRecipeDetail').mockResolvedValue(detail({ ingredients: [] }))
+    vi.spyOn(api, 'fetchIngredientMaster').mockResolvedValue([
+      {
+        id: 343,
+        name: 'Green Onion',
+        aliases: [],
+        defaultStore: 'Food Lion',
+        groceryLocation: ['Produce'],
+        substitutes: [],
+        neverPurchase: false,
+      },
+      {
+        id: 108,
+        name: 'Greek Yogurt',
+        aliases: [],
+        defaultStore: 'Food Lion',
+        groceryLocation: ['Dairy'],
+        substitutes: [],
+        neverPurchase: false,
+      },
+    ])
+    vi.spyOn(api, 'searchIngredients').mockResolvedValue([])
+
+    render(<EditRecipe slug="garlic-noodles" onUnauthorized={noop} />)
+    fireEvent.click(await screen.findByRole('button', { name: '+ Add ingredient' }))
+    fireEvent.click(screen.getAllByRole('button', { name: 'Link…' })[0])
+
+    const searchBox = screen.getByPlaceholderText('Search ingredients…')
+    fireEvent.change(searchBox, { target: { value: 'scallions' } })
+
+    expect(await screen.findByText(/Similar to existing “Green Onion” — use that instead\?/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Add “Scallions” as a new ingredient' })).toBeEnabled()
+
+    fireEvent.change(searchBox, { target: { value: 'greek yoghurt' } })
+    expect(await screen.findByText(/Similar to existing “Greek Yogurt” — use that instead\?/)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Use Greek Yogurt' }))
+    expect(screen.queryByPlaceholderText('Search ingredients…')).not.toBeInTheDocument()
+    expect(screen.getAllByText('Greek Yogurt').length).toBeGreaterThanOrEqual(1)
+  })
 })

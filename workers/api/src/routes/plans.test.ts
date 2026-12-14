@@ -13,7 +13,7 @@
  * and the empty-substitutes short-circuit.
  */
 import { describe, expect, it } from 'vitest'
-import { getIngredientDetail, getSnackIngredients } from './plans'
+import { getIngredientDetail, getSnackIngredients, searchIngredients } from './plans'
 
 interface FakeDbOptions {
   ingredientRow: Record<string, unknown> | null
@@ -243,5 +243,57 @@ describe('getSnackIngredients', () => {
       { ingredientId: 1, name: 'Takis', preferredBrand: 'Fuego', defaultStore: 'Food Lion', status: 'out_of_stock' },
       { ingredientId: 2, name: 'Hummus', preferredBrand: null, defaultStore: null, status: null },
     ])
+  })
+})
+
+describe('searchIngredients — aliases, plurals, and 2-char threshold', () => {
+  const rows = [
+    { id: 1, name: 'Green Onion', aliases: '["scallion","spring onion"]', default_store: 'Food Lion', grocery_location: '["Produce"]', never_purchase: 0 },
+    { id: 2, name: 'Bell Pepper', aliases: '[]', default_store: 'Food Lion', grocery_location: '["Produce"]', never_purchase: 0 },
+    { id: 3, name: 'Greek Yogurt', aliases: '[]', default_store: 'Food Lion', grocery_location: '["Dairy"]', never_purchase: 0 },
+  ]
+  const searchDb = {
+    prepare: (_sql: string) => ({ all: async <T>() => ({ results: rows as unknown as T[] }) }),
+  } as unknown as D1Database
+
+  it('finds Green Onion via alias "scallion"', async () => {
+    const body = (await (await searchIngredients(searchDb, 'scallion')).json()) as Array<{ name: string }>
+    expect(body.map((r) => r.name)).toEqual(['Green Onion'])
+  })
+
+  it('finds Bell Pepper via plural "bell peppers"', async () => {
+    const body = (await (await searchIngredients(searchDb, 'bell peppers')).json()) as Array<{ name: string }>
+    expect(body.map((r) => r.name)).toEqual(['Bell Pepper'])
+  })
+
+  it('matches 2-character queries like "yo" and rejects 1-character queries', async () => {
+    const two = (await (await searchIngredients(searchDb, 'yo')).json()) as Array<{ name: string }>
+    expect(two.map((r) => r.name)).toEqual(['Greek Yogurt'])
+    const one = (await (await searchIngredients(searchDb, 'y')).json()) as Array<{ name: string }>
+    expect(one).toEqual([])
+  })
+
+  it('finds culinary synonyms bidirectionally even when aliases are empty', async () => {
+    const synRows = [
+      { id: 1, name: 'Green Onion', aliases: '[]', default_store: 'Food Lion', grocery_location: '["Produce"]', never_purchase: 0 },
+      { id: 2, name: 'Chickpeas', aliases: '[]', default_store: 'Food Lion', grocery_location: '["Canned Goods & Broths"]', never_purchase: 0 },
+      { id: 3, name: 'Bell Pepper', aliases: '[]', default_store: 'Food Lion', grocery_location: '["Produce"]', never_purchase: 0 },
+      { id: 4, name: 'Scallion', aliases: '[]', default_store: 'Food Lion', grocery_location: '["Produce"]', never_purchase: 0 },
+    ]
+    const synDb = {
+      prepare: (_sql: string) => ({ all: async <T>() => ({ results: synRows as unknown as T[] }) }),
+    } as unknown as D1Database
+
+    const res1 = (await (await searchIngredients(synDb, 'scallions')).json()) as Array<{ name: string }>
+    expect(res1.map((r) => r.name)).toEqual(['Scallion', 'Green Onion'])
+
+    const res2 = (await (await searchIngredients(synDb, 'green onion')).json()) as Array<{ name: string }>
+    expect(res2.map((r) => r.name)).toEqual(['Green Onion', 'Scallion'])
+
+    const res3 = (await (await searchIngredients(synDb, 'garbanzo')).json()) as Array<{ name: string }>
+    expect(res3.map((r) => r.name)).toEqual(['Chickpeas'])
+
+    const neg = (await (await searchIngredients(synDb, 'black pepper')).json()) as Array<{ name: string }>
+    expect(neg).toEqual([])
   })
 })

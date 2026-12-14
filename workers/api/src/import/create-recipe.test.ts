@@ -88,21 +88,21 @@ describe('buildRecipeCreateStatements — the slug-subquery design', () => {
     expect(kinds).toEqual(['ingredient', 'pantry_state', 'recipe', 'recipe_ingredient', 'recipe_step'])
   })
 
-  it('also inserts a pantry_state row for every newIngredient, resolved via the same name subquery', () => {
+  it('also inserts a pantry_state row for every newIngredient, resolved via the canonical/nocase subquery', () => {
     const { db, statements } = fakeDb()
     buildRecipeCreateStatements(db, basePayload({ newIngredients: [{ name: 'Gochujang' }] }))
     const pantryInsert = statements.find((s) => s.sql.startsWith('INSERT INTO pantry_state'))!
-    expect(pantryInsert.sql).toContain('(SELECT id FROM ingredients WHERE name = ?)')
+    expect(pantryInsert.sql).toContain('(SELECT id FROM ingredients WHERE canonical_key = ? OR LOWER(TRIM(name)) = LOWER(TRIM(?)) LIMIT 1)')
     expect(pantryInsert.sql).toContain('ON CONFLICT(ingredient_id) DO NOTHING')
-    expect(pantryInsert.params).toEqual(['Gochujang'])
+    expect(pantryInsert.params).toEqual(['gochujang', 'Gochujang'])
   })
 
-  it('emits ON CONFLICT DO NOTHING for new ingredients so a replayed op or a name someone else added does not fail the batch', () => {
+  it('emits ON CONFLICT DO NOTHING and canonical_key for new ingredients (Title-Cased)', () => {
     const { db, statements } = fakeDb()
-    buildRecipeCreateStatements(db, basePayload({ newIngredients: [{ name: 'Gochujang', containsAllergens: ['soy'] }] }))
+    buildRecipeCreateStatements(db, basePayload({ newIngredients: [{ name: 'olive oil', containsAllergens: ['soy'] }] }))
     const ins = statements.find((s) => s.sql.startsWith('INSERT INTO ingredients'))!
-    expect(ins.sql).toContain('ON CONFLICT(name) DO NOTHING')
-    expect(ins.params).toEqual(['Gochujang', JSON.stringify(['soy']), null, JSON.stringify([]), '[]', '[]', '[]'])
+    expect(ins.sql).toContain('ON CONFLICT DO NOTHING')
+    expect(ins.params).toEqual(['Olive Oil', 'olive oil', JSON.stringify(['soy']), null, JSON.stringify([]), '[]', '[]', '[]'])
   })
 
   it('resolves ingredient_id by literal id when given', () => {
@@ -114,12 +114,14 @@ describe('buildRecipeCreateStatements — the slug-subquery design', () => {
     expect(line.params[1]).toBe(42)
   })
 
-  it('resolves ingredient_id by name subquery when ingredientId is absent', () => {
+  it('resolves ingredient_id by canonical/nocase subquery when ingredientId is absent, and canonicalizes line.unit', () => {
     const { db, statements } = fakeDb()
-    buildRecipeCreateStatements(db, basePayload({ ingredients: [{ ingredientName: 'Gochujang', amount: 1, unit: 'tbsp' }] }))
+    buildRecipeCreateStatements(db, basePayload({ ingredients: [{ ingredientName: 'gochujang', amount: 1, unit: 'Tbsp.' }] }))
     const line = statements.find((s) => s.sql.startsWith('INSERT INTO recipe_ingredients'))!
-    expect(line.sql).toContain('(SELECT id FROM ingredients WHERE name = ?)')
-    expect(line.params[1]).toBe('Gochujang')
+    expect(line.sql).toContain('(SELECT id FROM ingredients WHERE canonical_key = ? OR LOWER(TRIM(name)) = LOWER(TRIM(?)) LIMIT 1)')
+    expect(line.params[1]).toBe('gochujang')
+    expect(line.params[2]).toBe('Gochujang')
+    expect(line.params[5]).toBe('tbsp')
   })
 
   it('a line with neither id nor name is still inserted, carrying display_text — never dropped', () => {
@@ -349,7 +351,9 @@ describe('buildRecipeUpdateStatements', () => {
  */
 describe('buildRecipeCreateStatements — the CHECK that could lose a whole recipe', () => {
   const displayTextOf = (statements: Array<{ sql: string; params: unknown[] }>) =>
-    statements.filter((s) => s.sql.includes('INSERT INTO recipe_ingredients')).map((s) => s.params[2])
+    statements
+      .filter((s) => s.sql.includes('INSERT INTO recipe_ingredients'))
+      .map((s) => (s.sql.includes('canonical_key') ? s.params[3] : s.params[2]))
 
   it('carries the name as display_text when linking by name, so an unresolvable name degrades instead of failing', () => {
     const { db, statements } = fakeDb()
@@ -423,8 +427,15 @@ describe('buildRecipeReplaceIngredientsStatements', () => {
     buildRecipeReplaceIngredientsStatements(db, payload({ newIngredients: [{ name: 'Gochujang' }] }))
     const pantryInsert = statements.find((s) => s.sql.startsWith('INSERT INTO pantry_state'))!
     expect(pantryInsert).toBeDefined()
-    expect(pantryInsert.sql).toContain('(SELECT id FROM ingredients WHERE name = ?)')
-    expect(pantryInsert.params).toEqual(['Gochujang'])
+    expect(pantryInsert.sql).toContain('(SELECT id FROM ingredients WHERE canonical_key = ? OR LOWER(TRIM(name)) = LOWER(TRIM(?)) LIMIT 1)')
+    expect(pantryInsert.params).toEqual(['gochujang', 'Gochujang'])
+  })
+
+  it('canonicalizes line.unit on replace_ingredients', () => {
+    const { db, statements } = fakeDb()
+    buildRecipeReplaceIngredientsStatements(db, payload({ ingredients: [{ ingredientId: 42, amount: 2, unit: 'cloves' }] }))
+    const ins = statements.find((s) => s.sql.startsWith('INSERT INTO recipe_ingredients'))!
+    expect(ins.params[4]).toBe('clove')
   })
 
   it('rejects a line with no link and no text, naming which line — same guarantee as recipe.create', () => {

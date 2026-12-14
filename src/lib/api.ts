@@ -15,8 +15,11 @@ import { pruneThumbCache, warmThumbCache } from './offline/images'
 import { enqueueOp, setReconciler } from './offline/queue'
 import { fetchWithTimeout, isOnline } from './offline/network-status'
 import { recordTiming } from './timing'
+import { matchesIngredientSearchWithSynonyms } from '../../shared/culinary-synonyms'
+import type { QuantityBucket } from '../../shared/ingredients'
 import type { RecipeNutrition } from '../../shared/nutrition'
 
+export type { QuantityBucket }
 export type {
   MacroNutrients,
   NutritionCoverage,
@@ -492,6 +495,7 @@ export interface GroceryItem {
   name: string
   amountTotal: number | null
   unit: string | null
+  quantities?: QuantityBucket[]
   source: 'from_meal' | 'from_component' | 'manual' | 'staple'
   /**
    * True when a planned meal asked for this line but the pantry says we
@@ -602,9 +606,35 @@ export interface IngredientSearchResult {
 }
 
 export async function searchIngredients(query: string): Promise<IngredientSearchResult[]> {
-  const res = await apiFetch(`/api/ingredients?q=${encodeURIComponent(query)}`)
-  if (!res.ok) throw new Error(`Failed to search ingredients: ${res.status}`)
-  return res.json()
+  const trimmed = query.trim()
+  if (trimmed.length < 2) return []
+  try {
+    const res = await apiFetch(`/api/ingredients?q=${encodeURIComponent(trimmed)}`)
+    if (!res.ok) throw new Error(`Failed to search ingredients: ${res.status}`)
+    return res.json()
+  } catch (err) {
+    if (err instanceof UnauthorizedError) throw err
+    const cached = await getCachedIngredientMaster()
+    if (cached) {
+      return cached
+        .map((item) => {
+          const { matched, score } = matchesIngredientSearchWithSynonyms({ name: item.name, aliases: item.aliases }, trimmed)
+          return { item, matched, score }
+        })
+        .filter((x) => x.matched)
+        .sort((a, b) => b.score - a.score || a.item.name.localeCompare(b.item.name))
+        .slice(0, 20)
+        .map(({ item }) => ({
+          id: item.id,
+          name: item.name,
+          defaultStore: item.defaultStore,
+          groceryLocation: item.groceryLocation,
+          neverPurchase: item.neverPurchase,
+        }))
+    }
+    if (err instanceof OfflineError) return []
+    throw err
+  }
 }
 
 // ── Phase 4 follow-up: ingredient detail popup (§6.9) ──────────────────
@@ -689,14 +719,10 @@ export async function fetchIngredientDetail(id: number): Promise<IngredientDetai
 export interface IngredientMasterItem {
   id: number
   name: string
+  aliases?: string[]
   defaultStore: string | null
   groceryLocation: string[]
   substitutes: number[]
-  // Phase 8: not read anywhere in the offline path yet (the ingredient
-  // master cache exists for §8.4's store-surface offline set — name, store,
-  // aisle, substitutes — and "never buy" doesn't change any of that), but
-  // the real `/api/ingredients/all` row now carries it, so the type should
-  // too rather than silently dropping a field the server actually sends.
   neverPurchase: boolean
 }
 
@@ -1164,7 +1190,7 @@ export interface CleanupGroup {
   lineCount: number
   /** Capped at 3 by the server — use `lineCount` for the real total. */
   recipes: Array<{ slug: string; title: string }>
-  confidence: 'exact' | 'alias' | 'contained' | 'ambiguous' | 'none'
+  confidence: 'exact' | 'alias' | 'synonym' | 'contained' | 'ambiguous' | 'none'
   suggestion: CleanupSuggestion | null
   alternatives: CleanupSuggestion[]
 }
@@ -1192,10 +1218,8 @@ export async function fetchCleanupQueue(): Promise<CleanupQueue> {
 // None of them is read-through-cached and none is offline-queueable: this
 // is desk work, not shopping. §8.4's non-negotiable is untouched.
 
-/** Mirrors routes/duplicates.ts. A third "overlapping" tier existed
- * briefly and was removed after measuring it against the real table — see
- * that file for the 160-false-positives story. */
-export type DuplicateKind = 'identical' | 'contained'
+/** Mirrors routes/duplicates.ts and shared/ingredient-fuzzy.ts. */
+export type DuplicateKind = 'identical' | 'contained' | 'synonym' | 'typo'
 
 export interface DuplicateIngredientView {
   ingredientId: number
@@ -1230,7 +1254,7 @@ export interface VagueIngredientGroup {
 }
 
 export interface DuplicateQueue {
-  totals: { pairs: number; identical: number; vague?: number }
+  totals: { pairs: number; identical: number; synonym?: number; typo?: number; vague?: number }
   truncated: boolean
   pairs: DuplicatePair[]
   /** Optional so a response from an older Worker still parses. */
@@ -1310,7 +1334,7 @@ export interface ImportLine {
   prepNote: string | null
   ingredientId: number | null
   ingredientName: string | null
-  confidence: 'exact' | 'alias' | 'contained' | 'ambiguous' | 'none'
+  confidence: 'exact' | 'alias' | 'synonym' | 'contained' | 'ambiguous' | 'none'
   suggestions: ImportSuggestion[]
   suggestedAllergens: string[]
   existingAllergens: string[]

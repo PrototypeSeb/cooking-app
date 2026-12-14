@@ -345,3 +345,104 @@ describe('IngredientEditor — edit mode', () => {
     })
   })
 });
+
+describe('IngredientEditor — canonical duplicate guard in create mode', () => {
+  it('blocks creating a duplicate when canonical key matches an existing master ingredient or alias', async () => {
+    vi.spyOn(api, 'fetchIngredientMaster').mockResolvedValue([
+      {
+        id: 369,
+        name: 'Bell Pepper',
+        aliases: ['Sweet Pepper'],
+        defaultStore: 'Food Lion',
+        groceryLocation: ['Produce'],
+        substitutes: [],
+        neverPurchase: false,
+      },
+    ])
+    const router = await import('../router')
+    render(<IngredientEditor onUnauthorized={noop} />)
+    await screen.findByRole('heading', { name: 'Add an ingredient' })
+
+    fireEvent.change(screen.getByPlaceholderText('e.g. Ginger'), { target: { value: 'bell peppers' } })
+
+    expect(await screen.findByText(/“Bell Pepper” already exists/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Add ingredient' })).toBeDisabled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open “Bell Pepper”' }))
+    expect(router.navigate).toHaveBeenCalledWith('/ingredients/369/edit')
+  })
+
+  it('shows a non-blocking suggestion for synonyms and typos in create mode while still allowing save', async () => {
+    vi.spyOn(api, 'fetchIngredientMaster').mockResolvedValue([
+      {
+        id: 343,
+        name: 'Green Onion',
+        aliases: [],
+        defaultStore: 'Food Lion',
+        groceryLocation: ['Produce'],
+        substitutes: [],
+        neverPurchase: false,
+      },
+      {
+        id: 108,
+        name: 'Greek Yogurt',
+        aliases: [],
+        defaultStore: 'Food Lion',
+        groceryLocation: ['Dairy'],
+        substitutes: [],
+        neverPurchase: false,
+      },
+    ])
+    const submitOp = vi.spyOn(api, 'submitOp').mockResolvedValue(true)
+
+    render(<IngredientEditor onUnauthorized={noop} />)
+    await screen.findByRole('heading', { name: 'Add an ingredient' })
+
+    fireEvent.change(screen.getByPlaceholderText('e.g. Ginger'), { target: { value: 'Scallions' } })
+    expect(await screen.findByText(/Similar to existing “Green Onion” — use that instead\?/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Add ingredient' })).toBeEnabled()
+
+    fireEvent.change(screen.getByPlaceholderText('e.g. Ginger'), { target: { value: 'Greek Yoghurt' } })
+    expect(await screen.findByText(/Similar to existing “Greek Yogurt” — use that instead\?/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Add ingredient' })).toBeEnabled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add ingredient' }))
+    await waitFor(() =>
+      expect(submitOp).toHaveBeenCalledWith(
+        'ingredient.create',
+        expect.objectContaining({ name: 'Greek Yoghurt' }),
+      ),
+    )
+  })
+})
+
+describe('IngredientEditor — edit mode merge into another ingredient', () => {
+  it('searches target, confirms two-step merge, calls ingredient.merge, and navigates to /pantry', async () => {
+    vi.spyOn(api, 'fetchIngredientDetail').mockResolvedValue(detail({ id: 5, name: 'Scallion' }))
+    vi.spyOn(api, 'searchIngredients').mockResolvedValue([
+      { id: 5, name: 'Scallion', defaultStore: null, groceryLocation: [], neverPurchase: false },
+      { id: 343, name: 'Green Onion', defaultStore: 'Food Lion', groceryLocation: ['Produce'], neverPurchase: false },
+    ])
+    const submitOp = vi.spyOn(api, 'submitOp').mockResolvedValue(true)
+    const router = await import('../router')
+
+    render(<IngredientEditor ingredientId={5} onUnauthorized={noop} />)
+    await screen.findByRole('heading', { name: 'Edit ingredient' })
+
+    fireEvent.click(screen.getByText('Merge into another ingredient'))
+    fireEvent.change(screen.getByPlaceholderText('Search for an ingredient…'), { target: { value: 'green' } })
+
+    const targetBtn = await screen.findByRole('button', { name: 'Green Onion' })
+    expect(screen.queryByRole('button', { name: 'Scallion' })).not.toBeInTheDocument()
+    fireEvent.click(targetBtn)
+
+    expect(submitOp).not.toHaveBeenCalled()
+    expect(screen.getByText(/Merge "Scallion" into "Green Onion"\?/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: "Merge — can't be undone" }))
+
+    await waitFor(() =>
+      expect(submitOp).toHaveBeenCalledWith('ingredient.merge', { sourceId: 5, targetId: 343 }),
+    )
+    expect(router.navigate).toHaveBeenCalledWith('/pantry')
+  })
+})

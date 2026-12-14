@@ -138,12 +138,13 @@ export function clusterByName<T extends { name: string }>(items: T[]): Array<Nam
   const clusters: Array<NamedCluster<T>> = []
   const byName = new Map<string, NamedCluster<T>>()
   for (const item of items) {
-    const existing = byName.get(item.name)
+    const key = item.name.trim().toLowerCase()
+    const existing = byName.get(key)
     if (existing) {
       existing.items.push(item)
     } else {
       const cluster: NamedCluster<T> = { name: item.name, items: [item] }
-      byName.set(item.name, cluster)
+      byName.set(key, cluster)
       clusters.push(cluster)
     }
   }

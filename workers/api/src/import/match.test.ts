@@ -199,3 +199,58 @@ describe('matchDescriptor — parenthetical qualifiers are the real alias set', 
     expect(r.suggestions.map((s) => s.id).sort()).toEqual([10, 11])
   })
 })
+
+describe('matchDescriptor — curated culinary synonyms', () => {
+  const synMaster: MasterIngredient[] = [
+    { id: 1, name: 'Green Onion', aliases: [] },
+    { id: 2, name: 'Chickpeas', aliases: [] },
+    { id: 3, name: 'Powdered Sugar', aliases: [] },
+    { id: 4, name: 'Bell Pepper', aliases: [] },
+  ]
+
+  it('auto-links exact culinary synonyms even when master aliases are empty', () => {
+    const r1 = matchDescriptor('scallions', synMaster)
+    expect(r1.confidence).toBe('synonym')
+    expect(r1.ingredient?.id).toBe(1)
+
+    const r2 = matchDescriptor('garbanzo beans', synMaster)
+    expect(r2.confidence).toBe('synonym')
+    expect(r2.ingredient?.id).toBe(2)
+
+    const r3 = matchDescriptor("confectioners' sugar", synMaster)
+    expect(r3.confidence).toBe('synonym')
+    expect(r3.ingredient?.id).toBe(3)
+  })
+
+  it('matches longer descriptors containing a culinary synonym as contained', () => {
+    const r = matchDescriptor('thinly sliced scallions', synMaster)
+    expect(r.confidence).toBe('contained')
+    expect(r.ingredient?.id).toBe(1)
+  })
+
+  it('never conflates black pepper with Bell Pepper', () => {
+    const r = matchDescriptor('black pepper', synMaster)
+    expect(r.confidence).toBe('none')
+    expect(r.ingredient).toBeNull()
+  })
+
+  it('prefers exact/alias over synonym, and surfaces ambiguous synonym ties', () => {
+    const withExact: MasterIngredient[] = [
+      { id: 1, name: 'Green Onion', aliases: [] },
+      { id: 2, name: 'Scallion', aliases: [] },
+    ]
+    expect(matchDescriptor('scallion', withExact)).toMatchObject({
+      confidence: 'exact',
+      ingredient: { id: 2 },
+    })
+
+    const tiedSynonyms: MasterIngredient[] = [
+      { id: 1, name: 'Green Onion', aliases: [] },
+      { id: 2, name: 'Spring Onion', aliases: [] },
+    ]
+    const tied = matchDescriptor('scallion', tiedSynonyms)
+    expect(tied.confidence).toBe('ambiguous')
+    expect(tied.ingredient).toBeNull()
+    expect(tied.suggestions.map((s) => s.id).sort()).toEqual([1, 2])
+  })
+})

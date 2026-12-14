@@ -12,6 +12,7 @@
  * This is a hint, not a block (see grocery/rules.ts's header) — the Plan
  * screen still lets it happen.
  */
+import { matchesIngredientSearchWithSynonyms } from '../../../../shared/culinary-synonyms.ts'
 import { getOrCreateCurrentPlan } from '../grocery/plan-lookup'
 import { soloLunchOnlyWarnings, type DietaryRule, type RuleIngredient } from '../grocery/rules'
 import { parseJsonArray } from './recipe-mappers'
@@ -202,13 +203,15 @@ interface RequiredComponentRow {
 export interface IngredientSearchRow {
   id: number
   name: string
+  aliases: string | null
   default_store: string | null
   grocery_location: string
   never_purchase: number
 }
 
 /**
- * F9 (§6.9) — quick ingredient lookup. 3+ characters, name match.
+ * F9 (§6.9) — quick ingredient lookup. 2+ characters, matches name & aliases
+ * with plural/canonical tolerance.
  *
  * `never_purchase` (Phase 8) is returned but deliberately never filtered on
  * here: a never-buy ingredient must stay findable by search — both because
@@ -218,13 +221,24 @@ export interface IngredientSearchRow {
  * included.
  */
 export async function searchIngredients(db: D1Database, query: string): Promise<Response> {
-  if (query.trim().length < 3) return Response.json([])
+  const trimmed = query.trim()
+  if (trimmed.length < 2) return Response.json([])
   const { results } = await db
-    .prepare(`SELECT id, name, default_store, grocery_location, never_purchase FROM ingredients WHERE name LIKE ? ORDER BY name LIMIT 20;`)
-    .bind(`%${query.trim()}%`)
+    .prepare(`SELECT id, name, aliases, default_store, grocery_location, never_purchase FROM ingredients ORDER BY name;`)
     .all<IngredientSearchRow>()
+
+  const scored = results
+    .map((r) => {
+      const aliases = parseJsonArray(r.aliases)
+      const { matched, score } = matchesIngredientSearchWithSynonyms({ name: r.name, aliases }, trimmed)
+      return { row: r, matched, score }
+    })
+    .filter((entry) => entry.matched)
+    .sort((a, b) => b.score - a.score || a.row.name.localeCompare(b.row.name))
+    .slice(0, 20)
+
   return Response.json(
-    results.map((r) => ({
+    scored.map(({ row: r }) => ({
       id: r.id,
       name: r.name,
       defaultStore: r.default_store,
@@ -238,29 +252,15 @@ interface IngredientMasterRow extends IngredientSearchRow {
   substitutes: string
 }
 
-/**
- * §8.4's offline cache set names "ingredient master (names, stores, aisles,
- * substitutes)" as a thing the client caches — but until Phase 2B, nothing
- * ever returned the *full* ~389-row table; `searchIngredients` above only
- * ever returns a 3-char-minimum, 20-row-capped slice. This is that endpoint.
- * Small, bounded dataset (same scale as the 232-recipe library payload,
- * see docs/PROGRESS.md's Phase 1 note on that design) — fetched in full,
- * same as `buildGenerateInput` already does for the same table elsewhere.
- *
- * `neverPurchase` (Phase 8) rides along here too, for the same never-filter
- * reasoning as `searchIngredients` above: this is the offline master cache
- * consumed by `src/lib/offline/cache.ts`, and both the merge picker and the
- * "turn the flag back off" flow need the full list, never-buy rows
- * included — everything else about the payload shape is unchanged.
- */
 export async function getAllIngredients(db: D1Database): Promise<Response> {
   const { results } = await db
-    .prepare(`SELECT id, name, default_store, grocery_location, substitutes, never_purchase FROM ingredients ORDER BY name;`)
+    .prepare(`SELECT id, name, aliases, default_store, grocery_location, substitutes, never_purchase FROM ingredients ORDER BY name;`)
     .all<IngredientMasterRow>()
   return Response.json(
     results.map((r) => ({
       id: r.id,
       name: r.name,
+      aliases: parseJsonArray(r.aliases),
       defaultStore: r.default_store,
       groceryLocation: parseJsonArray(r.grocery_location),
       substitutes: JSON.parse(r.substitutes) as number[],

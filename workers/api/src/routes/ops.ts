@@ -30,6 +30,7 @@
  * previously land pantry writes in arrival order rather than timestamp
  * order, and the older one would win.
  */
+import { canonicalIngredientKey, canonicalizeUnit } from '../../../../shared/ingredients'
 import { addSubstitute } from '../grocery/substitutes'
 import { resolveAisle, resolveStore } from '../grocery/routing'
 import { getOrCreateActiveList, getOrCreateCurrentPlan } from '../grocery/plan-lookup'
@@ -325,15 +326,56 @@ const grocerySetStatus: Handler = async (db, payload, clientTs) => {
 }
 
 const groceryAddManual: Handler = async (db, payload, clientTs) => {
-  const { ingredientId = null, displayName = null, amountTotal = null, unit = null } = payload as {
-    listId?: number | null; ingredientId?: number | null; displayName?: string | null; amountTotal?: number | null; unit?: string | null
+  const { ingredientId = null, displayName = null, amountTotal = null, unit: rawUnit = null } = payload as {
+    listId?: number | null
+    ingredientId?: number | null
+    displayName?: string | null
+    amountTotal?: number | null
+    unit?: string | null
   }
+  const unit = canonicalizeUnit(rawUnit)
   // Omitted listId resolves to the current week's active list — mirrors
   // planAddEntry's planId resolution, for the same reason (§6.9's quick
   // add shouldn't need to know a list id to use).
   const listId =
     (payload.listId as number | null | undefined) ??
     (await getOrCreateActiveList(db, (await getOrCreateCurrentPlan(db)).id)).id
+
+  // Check if the active list already has a needed or pantry_covered row for this item
+  const existingRow =
+    ingredientId !== null
+      ? await db
+          .prepare(
+            `SELECT id, status, pantry_covered FROM grocery_items
+              WHERE list_id = ? AND ingredient_id = ? AND source != 'staple'
+              ORDER BY (status = 'needed') DESC, pantry_covered ASC, id ASC
+              LIMIT 1;`,
+          )
+          .bind(listId, ingredientId)
+          .first<{ id: number; status: string; pantry_covered: number }>()
+      : displayName && displayName.trim().length > 0
+        ? await db
+            .prepare(
+              `SELECT id, status, pantry_covered FROM grocery_items
+                WHERE list_id = ? AND ingredient_id IS NULL AND LOWER(TRIM(display_name)) = LOWER(TRIM(?)) AND source != 'staple'
+                ORDER BY (status = 'needed') DESC, pantry_covered ASC, id ASC
+                LIMIT 1;`,
+            )
+            .bind(listId, displayName.trim())
+            .first<{ id: number; status: string; pantry_covered: number }>()
+        : null
+
+  if (existingRow && existingRow.status === 'needed') {
+    if (existingRow.pantry_covered === 1) {
+      return [
+        db
+          .prepare(`UPDATE grocery_items SET pantry_covered = 0, updated_at = ? WHERE id = ? AND updated_at <= ?;`)
+          .bind(clientTs, existingRow.id, clientTs),
+      ]
+    }
+    return []
+  }
+
   let store = (payload.store as string | null | undefined) ?? null
   let aisle = (payload.aisle as string | null | undefined) ?? null
 
@@ -348,22 +390,33 @@ const groceryAddManual: Handler = async (db, payload, clientTs) => {
     }
   }
 
+  const trimmedDisplay = displayName !== null ? displayName.trim() : null
+  const quantitiesJson =
+    amountTotal !== null || unit !== null ? JSON.stringify([{ amount: amountTotal, unit }]) : null
+
   return [
     db
       .prepare(
-        `INSERT INTO grocery_items (list_id, ingredient_id, display_name, amount_total, unit, source, store, aisle, status, updated_at)
-         VALUES (?, ?, ?, ?, ?, 'manual', ?, ?, 'needed', ?);`,
+        `INSERT INTO grocery_items (list_id, ingredient_id, display_name, amount_total, unit, quantities_json, source, store, aisle, status, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'manual', ?, ?, 'needed', ?);`,
       )
-      .bind(listId, ingredientId, displayName, amountTotal, unit, store ?? 'Other', aisle ?? 'Other', clientTs),
+      .bind(listId, ingredientId, trimmedDisplay, amountTotal, unit, quantitiesJson, store ?? 'Other', aisle ?? 'Other', clientTs),
   ]
 }
 
 const grocerySetAmount: Handler = async (db, payload, clientTs) => {
-  const { itemId, amountTotal = null, unit = null } = payload as { itemId: number; amountTotal?: number | null; unit?: string | null }
+  const { itemId, amountTotal = null, unit: rawUnit = null } = payload as {
+    itemId: number
+    amountTotal?: number | null
+    unit?: string | null
+  }
+  const unit = canonicalizeUnit(rawUnit)
+  const quantitiesJson =
+    amountTotal !== null || unit !== null ? JSON.stringify([{ amount: amountTotal, unit }]) : null
   return [
     db
-      .prepare(`UPDATE grocery_items SET amount_total = ?, unit = ?, updated_at = ? WHERE id = ? AND updated_at <= ?;`)
-      .bind(amountTotal, unit, clientTs, itemId, clientTs),
+      .prepare(`UPDATE grocery_items SET amount_total = ?, unit = ?, quantities_json = ?, updated_at = ? WHERE id = ? AND updated_at <= ?;`)
+      .bind(amountTotal, unit, quantitiesJson, clientTs, itemId, clientTs),
   ]
 }
 
@@ -860,11 +913,33 @@ const ingredientUpdate: Handler = async (db, payload, clientTs) => {
   }
 
   const present = INGREDIENT_UPDATABLE_FIELDS.filter((f) => Object.prototype.hasOwnProperty.call(payload, f.key))
-  const setClauses = present.map((f) => `${f.column} = ?`)
-  const params = present.map((f) => {
+  const setClauses: string[] = []
+  const params: unknown[] = []
+
+  for (const f of present) {
+    if (f.key === 'name') {
+      const trimmedName = (fields.name as string).trim()
+      const canonKey = canonicalIngredientKey(trimmedName)
+      const dup = await db
+        .prepare(`SELECT id, name FROM ingredients WHERE id != ? AND (canonical_key = ? OR LOWER(TRIM(name)) = LOWER(TRIM(?))) LIMIT 1;`)
+        .bind(ingredientId, canonKey, trimmedName)
+        .first<{ id: number; name: string }>()
+      if (dup) {
+        throw new Error(`An ingredient named "${dup.name}" already matches "${trimmedName}".`)
+      }
+      setClauses.push('name = ?', 'canonical_key = ?')
+      params.push(trimmedName, canonKey)
+      continue
+    }
+    if (f.key === 'defaultUnit') {
+      setClauses.push('default_unit = ?')
+      params.push(canonicalizeUnit(fields.defaultUnit ?? null))
+      continue
+    }
+    setClauses.push(`${f.column} = ?`)
     const raw = (fields as Record<string, unknown>)[f.key]
-    return f.json ? JSON.stringify(raw ?? []) : (raw ?? null)
-  })
+    params.push(f.json ? JSON.stringify(raw ?? []) : (raw ?? null))
+  }
 
   return [
     db

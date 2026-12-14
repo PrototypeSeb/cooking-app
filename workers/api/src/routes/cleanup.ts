@@ -55,6 +55,8 @@ interface IngredientMasterRow {
 
 interface TextRuleKeyRow {
   normalized_text: string
+  action?: string
+  ingredient_id?: number | null
 }
 
 interface RecipeRef {
@@ -91,14 +93,21 @@ export async function getUnmatchedIngredientText(db: D1Database): Promise<Respon
       )
       .all<UnmatchedRow>(),
     db.prepare(`SELECT id, name, aliases FROM ingredients;`).all<IngredientMasterRow>(),
-    // ALL rules, both actions — a group already decided (either 'link' or
-    // 'never_purchase') is no longer part of the queue. Not filtered to one
-    // action: an unresolved 'never_purchase' rule means "already decided,
-    // stop asking" just as much as a 'link' rule does.
-    db.prepare(`SELECT normalized_text FROM ingredient_text_rules;`).all<TextRuleKeyRow>(),
+    // Only suppress 'never_purchase' rules here — never hide unlinked rows
+    // whose text happens to match an older 'link' or 'split' rule!
+    db.prepare(`SELECT normalized_text, action, ingredient_id FROM ingredient_text_rules;`).all<TextRuleKeyRow>(),
   ])
 
-  const decidedKeys = new Set(rulesResult.results.map((r) => r.normalized_text))
+  const decidedKeys = new Set(
+    rulesResult.results
+      .filter((r) => r.action === 'never_purchase')
+      .map((r) => r.normalized_text),
+  )
+  const linkRuleTargetByKey = new Map<string, number>(
+    rulesResult.results
+      .filter((r): r is TextRuleKeyRow & { ingredient_id: number } => r.action === 'link' && typeof r.ingredient_id === 'number')
+      .map((r) => [r.normalized_text, r.ingredient_id]),
+  )
 
   // Group by textRuleKey (normalizeForMatch), the SAME normalizer
   // ingredient_text_rules is keyed by — imported, not reimplemented, so a
@@ -127,9 +136,24 @@ export async function getUnmatchedIngredientText(db: D1Database): Promise<Respon
     aliases: parseAliases(r.aliases),
   }))
 
+  const masterById = new Map(master.map((m) => [m.id, m]))
+
   const groups = Array.from(groupsByKey.values())
     .sort((a, b) => b.lineCount - a.lineCount || a.sampleText.toLowerCase().localeCompare(b.sampleText.toLowerCase()))
     .map((group) => {
+      const ruleTargetId = linkRuleTargetByKey.get(group.normalizedText)
+      const ruleTarget = ruleTargetId !== undefined ? masterById.get(ruleTargetId) : undefined
+      if (ruleTarget) {
+        return {
+          normalizedText: group.normalizedText,
+          sampleText: group.sampleText,
+          lineCount: group.lineCount,
+          recipes: group.recipes.slice(0, MAX_RECIPES_PER_GROUP),
+          confidence: 'alias' as MatchConfidence,
+          suggestion: { id: ruleTarget.id, name: ruleTarget.name },
+          alternatives: [],
+        }
+      }
       const { ingredient, confidence, suggestions } = matchDescriptor(group.sampleText, master)
       return {
         normalizedText: group.normalizedText,
@@ -142,7 +166,7 @@ export async function getUnmatchedIngredientText(db: D1Database): Promise<Respon
       }
     })
 
-  const suggestedConfidences: MatchConfidence[] = ['exact', 'alias', 'contained']
+  const suggestedConfidences: MatchConfidence[] = ['exact', 'alias', 'synonym', 'contained']
   const suggested = groups.filter((g) => suggestedConfidences.includes(g.confidence)).length
   const undecided = groups.length - suggested
 

@@ -104,3 +104,16 @@ describe('locationTint — 11 Consolidated Pantry Categories', () => {
     expect(locationTint('UnknownThing')).toBe('#9b9797')
   })
 })
+
+describe('clusterByName — case-insensitive grouping', () => {
+  it('clusters same-name items case-insensitively', () => {
+    const items = [
+      item({ id: 1, name: 'Minced Garlic' }),
+      item({ id: 2, name: ' minced garlic ' }),
+    ]
+    const clusters = clusterByName(items)
+    expect(clusters).toHaveLength(1)
+    expect(clusters[0].name).toBe('Minced Garlic')
+    expect(clusters[0].items.map((i) => i.id)).toEqual([1, 2])
+  })
+})

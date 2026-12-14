@@ -42,6 +42,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
+  fetchIngredientMaster,
   fetchRecipeDetail,
   fetchRecipes,
   imageUrl,
@@ -49,6 +50,7 @@ import {
   searchIngredients,
   submitOp,
   UnauthorizedError,
+  type IngredientMasterItem,
   type IngredientSearchResult,
   type RecipeDetail as RecipeDetailType,
   type RecipeSummary,
@@ -62,6 +64,8 @@ import {
   type RepeatedUseFinding,
 } from '../lib/duplicateIngredients'
 import { parseAmountInput } from '../lib/format'
+import { findSimilarMasterMatch } from '../../shared/ingredient-fuzzy'
+import { CANONICAL_UNITS, canonicalizeUnit, titleCaseIngredientName } from '../../shared/ingredients'
 import { navigate } from '../router'
 
 export { parseAmountInput }
@@ -192,11 +196,13 @@ const SEARCH_DEBOUNCE_MS = 200
  * `searchIngredients` debounce here is the only debounce that matters.
  */
 function IngredientLinkPicker({
+  masterIngredients,
   onPick,
   onCreateNew,
   onCancel,
   className = '',
 }: {
+  masterIngredients: IngredientMasterItem[]
   onPick: (id: number, name: string) => void
   onCreateNew: (name: string, allergens: string[]) => void
   onCancel: () => void
@@ -298,32 +304,53 @@ function IngredientLinkPicker({
           ))}
         </div>
       )}
-      {query.trim().length >= 2 && (
-        <div className="flex flex-col gap-2 border-t border-accent-200 pt-2">
-          <button
-            type="button"
-            onClick={() => onCreateNew(query.trim(), newAllergens)}
-            className="self-start rounded-md border border-neutral-300 bg-neutral-0 px-2.5 py-2 text-xs text-neutral-700 hover:border-accent-400"
-          >
-            Add “{query.trim()}” as a new ingredient
-          </button>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {ALLERGENS.map((a) => {
-              const on = newAllergens.includes(a)
-              return (
+      {query.trim().length >= 2 && (() => {
+        const proposedTitle = titleCaseIngredientName(query.trim())
+        const pool = masterIngredients.length > 0 ? masterIngredients : results
+        const similar = findSimilarMasterMatch(proposedTitle, pool)
+        return (
+          <div className="flex flex-col gap-2 border-t border-accent-200 pt-2">
+            {similar && (
+              <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-accent-900">
+                <span>
+                  {similar.kind === 'exact'
+                    ? `Already in your pantry as “${similar.item.name}” — pick it above instead.`
+                    : `Similar to existing “${similar.item.name}” — use that instead?`}
+                </span>
                 <button
-                  key={a}
                   type="button"
-                  onClick={() => setNewAllergens(on ? newAllergens.filter((x) => x !== a) : [...newAllergens, a])}
-                  className={`rounded-full border px-2.5 py-2 text-xs ${on ? 'border-accent-400 bg-accent-100 text-accent-800' : 'border-neutral-300 text-neutral-600'}`}
+                  onClick={() => onPick(similar.item.id, similar.item.name)}
+                  className="font-semibold text-accent-800 underline hover:text-accent-700"
                 >
-                  {on ? '✓ ' : ''}Contains {a.replace('_', ' ')}
+                  Use {similar.item.name}
                 </button>
-              )
-            })}
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={() => onCreateNew(proposedTitle, newAllergens)}
+              className="self-start rounded-md border border-neutral-300 bg-neutral-0 px-2.5 py-2 text-xs text-neutral-700 hover:border-accent-400"
+            >
+              Add “{proposedTitle}” as a new ingredient
+            </button>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {ALLERGENS.map((a) => {
+                const on = newAllergens.includes(a)
+                return (
+                  <button
+                    key={a}
+                    type="button"
+                    onClick={() => setNewAllergens(on ? newAllergens.filter((x) => x !== a) : [...newAllergens, a])}
+                    className={`rounded-full border px-2.5 py-2 text-xs ${on ? 'border-accent-400 bg-accent-100 text-accent-800' : 'border-neutral-300 text-neutral-600'}`}
+                  >
+                    {on ? '✓ ' : ''}Contains {a.replace('_', ' ')}
+                  </button>
+                )
+              })}
+            </div>
           </div>
-        </div>
-      )}
+        )
+      })()}
       <button type="button" onClick={onCancel} className="self-start py-2 text-xs text-neutral-600 hover:underline">
         Cancel
       </button>
@@ -333,6 +360,7 @@ function IngredientLinkPicker({
 
 function IngredientEditRow({
   line,
+  masterIngredients,
   onChange,
   onUp,
   onDown,
@@ -340,6 +368,7 @@ function IngredientEditRow({
   highlighted,
 }: {
   line: EditIngredientLine
+  masterIngredients: IngredientMasterItem[]
   onChange: (line: EditIngredientLine) => void
   onUp: () => void
   onDown: () => void
@@ -350,9 +379,32 @@ function IngredientEditRow({
   highlighted: boolean
 }) {
   const [linking, setLinking] = useState(false)
+  const [inlineSearching, setInlineSearching] = useState(false)
+  const [inlineResults, setInlineResults] = useState<IngredientSearchResult[]>([])
   const linked = line.ingredientId !== null
   const pendingNew = line.newAllergens !== null
   const removeLabel = `Remove ${line.name || 'ingredient'}`
+
+  useEffect(() => {
+    if (linked || pendingNew || !inlineSearching || line.name.trim().length < 2) {
+      setInlineResults([])
+      return
+    }
+    let cancelled = false
+    const timer = setTimeout(() => {
+      searchIngredients(line.name)
+        .then((r) => {
+          if (!cancelled) setInlineResults(r)
+        })
+        .catch(() => {
+          if (!cancelled) setInlineResults([])
+        })
+    }, SEARCH_DEBOUNCE_MS)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [linked, pendingNew, inlineSearching, line.name])
 
   return (
     <div className="relative">
@@ -367,7 +419,7 @@ function IngredientEditRow({
             <input value={line.amount} onChange={(e) => onChange({ ...line, amount: e.target.value })} inputMode="decimal" placeholder="Amt" className={smallInputClass} />
           </div>
           <div className="w-20 shrink-0">
-            <input value={line.unit} onChange={(e) => onChange({ ...line, unit: e.target.value })} placeholder="Unit" className={smallInputClass} />
+            <input list="canonical-unit-options" value={line.unit} onChange={(e) => onChange({ ...line, unit: e.target.value })} placeholder="Unit" className={smallInputClass} />
           </div>
           <div className="min-w-0 flex-1">
             {linked ? (
@@ -375,7 +427,10 @@ function IngredientEditRow({
             ) : (
               <input
                 value={line.name}
-                onChange={(e) => onChange({ ...line, name: e.target.value })}
+                onChange={(e) => {
+                  onChange({ ...line, name: e.target.value })
+                  setInlineSearching(true)
+                }}
                 placeholder="Ingredient name"
                 className={smallInputClass}
               />
@@ -438,7 +493,7 @@ function IngredientEditRow({
         }`}
       >
         <input value={line.amount} onChange={(e) => onChange({ ...line, amount: e.target.value })} inputMode="decimal" placeholder="Amt" className={smallInputClass} />
-        <input value={line.unit} onChange={(e) => onChange({ ...line, unit: e.target.value })} placeholder="Unit" className={smallInputClass} />
+        <input list="canonical-unit-options" value={line.unit} onChange={(e) => onChange({ ...line, unit: e.target.value })} placeholder="Unit" className={smallInputClass} />
 
         <div className="flex min-w-0 flex-col gap-0.5">
           {linked ? (
@@ -446,7 +501,10 @@ function IngredientEditRow({
           ) : (
             <input
               value={line.name}
-              onChange={(e) => onChange({ ...line, name: e.target.value })}
+              onChange={(e) => {
+                onChange({ ...line, name: e.target.value })
+                setInlineSearching(true)
+              }}
               placeholder="Ingredient name"
               className={smallInputClass}
             />
@@ -499,8 +557,35 @@ function IngredientEditRow({
           row (top:100% resolves against the outer `relative` wrapper,
           whose rendered height at `lg:` is just the desktop row's ~44px
           since the mobile card is `display:none` there). */}
+      {!linking && inlineSearching && inlineResults.length > 0 && (
+        <div className="z-20 mt-1 flex w-full flex-col gap-1 rounded-lg border border-accent-200 bg-neutral-0 p-2 shadow-sm lg:absolute lg:top-full lg:left-[216px] lg:w-[420px] lg:shadow-lg">
+          <div className="flex items-center justify-between px-1 text-[11px] font-medium text-neutral-600">
+            <span>Link to existing ingredient:</span>
+            <button type="button" onClick={() => setInlineSearching(false)} className="text-neutral-500 hover:underline">
+              Dismiss
+            </button>
+          </div>
+          <div className="flex max-h-40 flex-col divide-y divide-neutral-100 overflow-y-auto">
+            {inlineResults.map((r) => (
+              <button
+                key={r.id}
+                type="button"
+                onClick={() => {
+                  onChange({ ...line, ingredientId: r.id, name: r.name, newAllergens: null })
+                  setInlineSearching(false)
+                  setInlineResults([])
+                }}
+                className="w-full px-2.5 py-2 text-left text-xs font-medium text-neutral-800 hover:bg-accent-50"
+              >
+                {r.name}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       {linking && (
         <IngredientLinkPicker
+          masterIngredients={masterIngredients}
           className="lg:absolute lg:top-full lg:left-[216px] lg:mt-1 lg:w-[420px] lg:shadow-lg"
           onPick={(id, name) => {
             onChange({ ...line, ingredientId: id, name, newAllergens: null })
@@ -687,6 +772,7 @@ export function EditRecipe({ slug, onUnauthorized }: { slug: string; onUnauthori
   const [stepLines, setStepLines] = useState<EditStepLine[]>([])
   const [componentLines, setComponentLines] = useState<EditComponentLine[]>([])
   const [pickingComponent, setPickingComponent] = useState(false)
+  const [masterIngredients, setMasterIngredients] = useState<IngredientMasterItem[]>([])
 
   const [busy, setBusy] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
@@ -725,6 +811,9 @@ export function EditRecipe({ slug, onUnauthorized }: { slug: string; onUnauthori
     fetchRecipes()
       .then(setAllRecipes)
       .catch(() => setAllRecipes(null))
+    fetchIngredientMaster()
+      .then(setMasterIngredients)
+      .catch(() => {})
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [slug, onUnauthorized])
 
@@ -857,7 +946,7 @@ export function EditRecipe({ slug, onUnauthorized }: { slug: string; onUnauthori
         ingredientName: l.ingredientId === null && l.newAllergens !== null ? l.name.trim() : undefined,
         displayText: l.name.trim(),
         amount: parseAmountInput(l.amount),
-        unit: l.unit.trim() === '' ? null : l.unit.trim(),
+        unit: canonicalizeUnit(l.unit),
         prepNote: l.prepNote.trim() === '' ? null : l.prepNote.trim(),
         group: l.group.trim() === '' ? null : l.group.trim(),
         isOptional: l.isOptional,
@@ -935,6 +1024,11 @@ export function EditRecipe({ slug, onUnauthorized }: { slug: string; onUnauthori
 
       <section className="flex flex-col gap-2">
         <h2 className="text-sm font-medium text-neutral-700">Ingredients</h2>
+        <datalist id="canonical-unit-options">
+          {CANONICAL_UNITS.map((u) => (
+            <option key={u} value={u} />
+          ))}
+        </datalist>
 
         {(redundantBlankFindings.length > 0 || repeatedUseFindings.length > 0 || possibleLinkFindings.length > 0) && (
           <div className="flex flex-col gap-2.5 rounded-lg border border-accent-200 bg-accent-50 p-3 text-sm">
@@ -1010,6 +1104,7 @@ export function EditRecipe({ slug, onUnauthorized }: { slug: string; onUnauthori
             <IngredientEditRow
               key={line.key}
               line={line}
+              masterIngredients={masterIngredients}
               highlighted={highlightedIngredientKeys.has(line.key)}
               onChange={(next) => updateIngredient(i, next)}
               onUp={() => setIngredientLines(move(ingredientLines, i, -1))}

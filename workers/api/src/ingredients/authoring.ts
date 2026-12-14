@@ -49,6 +49,7 @@
  * create is not an edit, and the widened `ingredient.update` op is the
  * only path meant to change an existing ingredient's fields.
  */
+import { canonicalIngredientKey, canonicalizeUnit, titleCaseIngredientName } from '../../../../shared/ingredients'
 import { ALLERGENS, type Allergen } from '../import/allergens'
 import { addAliasTo, chunk, textRuleKey, CHUNK_SIZE } from './text-rules'
 
@@ -165,15 +166,20 @@ export function buildCreateIngredientStatements(db: D1Database, fields: NewIngre
   assertValidIngredientFields(fields)
   assertValidPantryStatus(fields.status)
 
+  const displayName = titleCaseIngredientName(fields.name)
+  const canonKey = canonicalIngredientKey(displayName)
+  const defaultUnit = canonicalizeUnit(fields.defaultUnit ?? null)
+
   return [
     db
       .prepare(
-        `INSERT INTO ingredients (name, ingredient_type, default_store, grocery_location, aliases, preferred_brand, usage_frequency, sourcing_type, default_unit, contains_allergens, substitutes, cooking_roles, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', '[]', ?)
-         ON CONFLICT(name) DO NOTHING;`,
+        `INSERT INTO ingredients (name, canonical_key, ingredient_type, default_store, grocery_location, aliases, preferred_brand, usage_frequency, sourcing_type, default_unit, contains_allergens, substitutes, cooking_roles, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', '[]', ?)
+         ON CONFLICT DO NOTHING;`,
       )
       .bind(
-        fields.name,
+        displayName,
+        canonKey,
         fields.ingredientType ?? null,
         fields.defaultStore ?? null,
         JSON.stringify(fields.groceryLocation ?? []),
@@ -181,17 +187,17 @@ export function buildCreateIngredientStatements(db: D1Database, fields: NewIngre
         fields.preferredBrand ?? null,
         fields.usageFrequency ?? null,
         fields.sourcingType ?? null,
-        fields.defaultUnit ?? null,
+        defaultUnit,
         JSON.stringify(fields.containsAllergens ?? []),
         clientTs,
       ),
     db
       .prepare(
         `INSERT INTO pantry_state (ingredient_id, status, updated_at)
-         VALUES ((SELECT id FROM ingredients WHERE name = ?), ?, '1970-01-01T00:00:00.000Z')
+         VALUES ((SELECT id FROM ingredients WHERE canonical_key = ? OR LOWER(TRIM(name)) = LOWER(TRIM(?)) LIMIT 1), ?, '1970-01-01T00:00:00.000Z')
          ON CONFLICT(ingredient_id) DO NOTHING;`,
       )
-      .bind(fields.name, fields.status ?? 'out_of_stock'),
+      .bind(canonKey, displayName, fields.status ?? 'out_of_stock'),
   ]
 }
 
@@ -228,6 +234,8 @@ export async function buildCreateFromTextStatements(
   if (!payload.normalizedText) throw new Error('normalizedText is required')
   if (typeof payload.name !== 'string' || payload.name.trim().length === 0) throw new Error('name is required')
 
+  const displayName = titleCaseIngredientName(payload.name)
+  const canonKey = canonicalIngredientKey(displayName)
   const statements: D1PreparedStatement[] = []
 
   // The new ingredient starts life already knowing the text that named it —
@@ -246,9 +254,9 @@ export async function buildCreateFromTextStatements(
     statements.push(
       db
         .prepare(
-          `UPDATE recipe_ingredients SET ingredient_id = (SELECT id FROM ingredients WHERE name = ?) WHERE id IN (${idsChunk.map(() => '?').join(', ')});`,
+          `UPDATE recipe_ingredients SET ingredient_id = (SELECT id FROM ingredients WHERE canonical_key = ? OR LOWER(TRIM(name)) = LOWER(TRIM(?)) LIMIT 1) WHERE id IN (${idsChunk.map(() => '?').join(', ')});`,
         )
-        .bind(payload.name, ...idsChunk),
+        .bind(canonKey, displayName, ...idsChunk),
     )
   }
 
@@ -256,7 +264,7 @@ export async function buildCreateFromTextStatements(
     db
       .prepare(
         `INSERT INTO ingredient_text_rules (normalized_text, sample_text, action, ingredient_id, linked_row_ids, updated_at)
-         VALUES (?, ?, 'link', (SELECT id FROM ingredients WHERE name = ?), ?, ?)
+         VALUES (?, ?, 'link', (SELECT id FROM ingredients WHERE canonical_key = ? OR LOWER(TRIM(name)) = LOWER(TRIM(?)) LIMIT 1), ?, ?)
          ON CONFLICT(normalized_text) DO UPDATE SET
            sample_text = excluded.sample_text,
            action = excluded.action,
@@ -265,7 +273,7 @@ export async function buildCreateFromTextStatements(
            updated_at = excluded.updated_at
           WHERE ingredient_text_rules.updated_at <= excluded.updated_at;`,
       )
-      .bind(payload.normalizedText, payload.sampleText, payload.name, JSON.stringify(matchingIds), clientTs),
+      .bind(payload.normalizedText, payload.sampleText, canonKey, displayName, JSON.stringify(matchingIds), clientTs),
   )
 
   return statements
@@ -285,11 +293,16 @@ function isIdTarget(target: SplitTargetInput): target is { ingredientId: number 
   return typeof (target as { ingredientId?: unknown }).ingredientId === 'number'
 }
 
-/** Resolves one target to a SQL expression — a literal bound id, or the same name-subquery pattern used everywhere else in this codebase. */
+/** Resolves one target to a SQL expression — a literal bound id, or canonical/nocase lookup subquery. */
 function targetIdClause(target: SplitTargetInput): { sql: string; params: unknown[] } {
   if (isIdTarget(target)) return { sql: '?', params: [target.ingredientId] }
   if (!('name' in target) || !target.name) throw new Error('Each split target needs an ingredientId or a name.')
-  return { sql: '(SELECT id FROM ingredients WHERE name = ?)', params: [target.name] }
+  const displayName = titleCaseIngredientName(target.name)
+  const canonKey = canonicalIngredientKey(displayName)
+  return {
+    sql: '(SELECT id FROM ingredients WHERE canonical_key = ? OR LOWER(TRIM(name)) = LOWER(TRIM(?)) LIMIT 1)',
+    params: [canonKey, displayName],
+  }
 }
 
 /**

@@ -40,6 +40,8 @@
  * migration 0002 added for exactly this and which CLAUDE.md's "a grocery
  * item is never dropped" rule depends on one level down.
  */
+import { areCulinarySynonyms, getSynonymGroup } from '../../../../shared/culinary-synonyms.ts'
+import { canonicalIngredientKey } from '../../../../shared/ingredients.ts'
 import { normalizeForMatch, parseIngredientLine, singularize } from '../shared/units'
 
 export interface MasterIngredient {
@@ -53,7 +55,9 @@ export type MatchConfidence =
   | 'exact'
   /** Descriptor is exactly one of the ingredient's aliases (§6.8's stated mechanism). */
   | 'alias'
-  /** The ingredient's name or alias appears as a whole phrase inside a longer descriptor. */
+  /** Descriptor matches a curated culinary synonym of the ingredient or its aliases. */
+  | 'synonym'
+  /** The ingredient's name, alias, or synonym appears as a whole phrase inside a longer descriptor. */
   | 'contained'
   /** Two or more different ingredients matched equally well — a human decides. */
   | 'ambiguous'
@@ -171,43 +175,68 @@ interface Scored {
   ingredient: MasterIngredient
   /** Length of the matched token — longer means more specific. */
   length: number
-  kind: 'exact' | 'alias' | 'contained'
+  kind: 'exact' | 'alias' | 'synonym' | 'contained'
+}
+
+const MATCH_RANK: Record<Scored['kind'], number> = {
+  exact: 4,
+  alias: 3,
+  synonym: 2,
+  contained: 1,
 }
 
 function scoreCandidates(descriptor: string, master: MasterIngredient[]): Scored[] {
   const norm = normalizeForMatch(descriptor)
   if (norm.length === 0) return []
+  const canonNormLen = canonicalIngredientKey(norm).length || norm.length
 
   const scored: Scored[] = []
   for (const ingredient of master) {
     const names = normalizedNames(ingredient)
     let best: Scored | null = null
 
-    names.forEach(({ key: candidate, tier }) => {
-      let kind: Scored['kind'] | null = null
+    const consider = (kind: Scored['kind'], length: number) => {
+      if (
+        best === null ||
+        MATCH_RANK[kind] > MATCH_RANK[best.kind] ||
+        (MATCH_RANK[kind] === MATCH_RANK[best.kind] && length > best.length)
+      ) {
+        best = { ingredient, length, kind }
+      }
+    }
 
+    names.forEach(({ key: candidate, tier }) => {
       if (equalsPhrase(candidate, norm)) {
-        kind = tier
+        consider(tier, candidate.length)
       } else if (candidate.length >= MIN_CONFIDENT_LENGTH && containsPhrase(norm, candidate)) {
-        kind = 'contained'
+        consider('contained', candidate.length)
       }
       // Note the deliberate omission: the reverse direction (candidate
       // contains descriptor) is NOT a match here. `shared/units.ts` allows
       // it because its candidate set is already scoped to one recipe; at
       // 389 candidates it is how "oil" links itself to "Truffle Oil".
-      if (kind === null) return
-
-      const rank = { exact: 3, alias: 2, contained: 1 } as const
-      if (best === null || rank[kind] > rank[best.kind] || (rank[kind] === rank[best.kind] && candidate.length > best.length)) {
-        best = { ingredient, length: candidate.length, kind }
-      }
     })
+
+    if (
+      areCulinarySynonyms(norm, ingredient.name) ||
+      ingredient.aliases.some((alias) => areCulinarySynonyms(norm, alias))
+    ) {
+      consider('synonym', canonNormLen)
+    }
+
+    const synGroup = getSynonymGroup(ingredient.name)
+    if (synGroup) {
+      for (const synTerm of synGroup) {
+        if (synTerm.length >= MIN_CONFIDENT_LENGTH && containsPhrase(norm, synTerm)) {
+          consider('contained', synTerm.length)
+        }
+      }
+    }
 
     if (best !== null) scored.push(best)
   }
 
-  const rank = { exact: 3, alias: 2, contained: 1 } as const
-  return scored.sort((a, b) => rank[b.kind] - rank[a.kind] || b.length - a.length)
+  return scored.sort((a, b) => MATCH_RANK[b.kind] - MATCH_RANK[a.kind] || b.length - a.length)
 }
 
 /**
@@ -223,11 +252,10 @@ export function matchDescriptor(descriptor: string, master: MasterIngredient[]):
   if (scored.length === 0) return { ingredient: null, confidence: 'none', suggestions: [] }
 
   const top = scored[0]
-  const rank = { exact: 3, alias: 2, contained: 1 } as const
 
   // A tie at the top means two genuinely different ingredients fit equally
   // well. Picking one would be a coin flip presented as an answer.
-  const tied = scored.filter((s) => rank[s.kind] === rank[top.kind] && s.length === top.length)
+  const tied = scored.filter((s) => MATCH_RANK[s.kind] === MATCH_RANK[top.kind] && s.length === top.length)
   if (tied.length > 1) {
     return { ingredient: null, confidence: 'ambiguous', suggestions: tied.slice(0, MAX_SUGGESTIONS).map((s) => s.ingredient) }
   }

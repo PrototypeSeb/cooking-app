@@ -152,6 +152,34 @@ function applyRead(tables: Tables, sql: string, params: unknown[]): { first?: Ro
   }
 
   // ── Session 9: ingredient.create_from_text / ingredient.split_text ──────
+  if (sql.startsWith('SELECT id, name FROM ingredients WHERE id != ? AND (canonical_key = ? OR LOWER(TRIM(name)) = LOWER(TRIM(?)))')) {
+    const [id, canonKey, name] = params as [number, string, string]
+    const norm = name.trim().toLowerCase()
+    const match = tables.ingredients.find(
+      (r) => r.id !== id && ((r.canonical_key && r.canonical_key === canonKey) || String(r.name ?? '').trim().toLowerCase() === norm),
+    )
+    return { first: match ? { id: match.id, name: match.name } : null }
+  }
+
+  if (sql.includes('FROM grocery_items') && sql.includes('pantry_covered FROM grocery_items')) {
+    const [listId, key] = params
+    const byId = sql.includes('AND ingredient_id = ?')
+    const matches = tables.grocery_items.filter((r) => {
+      if (r.list_id !== listId || r.source === 'staple') return false
+      if (byId) return r.ingredient_id === key
+      return r.ingredient_id == null && String(r.display_name ?? '').trim().toLowerCase() === String(key ?? '').trim().toLowerCase()
+    })
+    matches.sort((a, b) => (a.status === 'needed' ? 0 : 1) - (b.status === 'needed' ? 0 : 1) || (a.pantry_covered as number) - (b.pantry_covered as number) || (a.id as number) - (b.id as number))
+    const row = matches[0]
+    return { first: row ? { id: row.id, status: row.status, pantry_covered: row.pantry_covered ?? 0 } : null }
+  }
+
+  if (sql.startsWith('SELECT default_store, grocery_location FROM ingredients WHERE id = ?')) {
+    const [id] = params
+    const row = tables.ingredients.find((r) => r.id === id)
+    return { first: row ? { default_store: row.default_store ?? null, grocery_location: row.grocery_location ?? '[]' } : null }
+  }
+
   if (sql.startsWith('SELECT COALESCE(MAX(id), 0) AS maxId FROM recipe_ingredients')) {
     const maxId = tables.recipe_ingredients.reduce((max, r) => Math.max(max, r.id as number), 0)
     return { first: { maxId } }
@@ -410,7 +438,18 @@ function applyWrite(tables: Tables, sql: string, params: unknown[]): void {
 
   // ── ingredient_text_rules ────────────────────────────────────────────────
   if (sql.startsWith('INSERT INTO ingredient_text_rules') && sql.includes(`'link'`)) {
-    const [normalizedText, sampleText, ingredientId, linkedRowIds, updatedAt] = params
+    const hasSubquery = sql.includes('(SELECT id FROM ingredients WHERE canonical_key = ?')
+    const normalizedText = params[0]
+    const sampleText = params[1]
+    const ingredientId = hasSubquery
+      ? (tables.ingredients.find(
+          (r) =>
+            (r.canonical_key && r.canonical_key === params[2]) ||
+            String(r.name ?? '').trim().toLowerCase() === String(params[3] ?? '').trim().toLowerCase(),
+        )?.id ?? null)
+      : params[2]
+    const linkedRowIds = hasSubquery ? params[4] : params[3]
+    const updatedAt = hasSubquery ? params[5] : params[4]
     const idx = tables.ingredient_text_rules.findIndex((r) => r.normalized_text === normalizedText)
     const next = {
       normalized_text: normalizedText,
@@ -489,16 +528,24 @@ function applyWrite(tables: Tables, sql: string, params: unknown[]): void {
   }
 
   // ── Session 9: ingredient.create / create_from_text / split_text — the
-  // ingredients INSERT (a different column shape than create-recipe.ts's,
-  // which this file's fake never had to model before) ────────────────────
-  if (sql.startsWith('INSERT INTO ingredients (name, ingredient_type, default_store, grocery_location, aliases, preferred_brand')) {
-    const [name, ingredientType, defaultStore, groceryLocation, aliases, preferredBrand, usageFrequency, sourcingType, defaultUnit, containsAllergens, updatedAt] =
+  // ingredients INSERT (with canonical_key) ───────────────────────────────
+  if (sql.startsWith('INSERT INTO ingredients (name, canonical_key, ingredient_type, default_store, grocery_location, aliases, preferred_brand')) {
+    const [name, canonicalKey, ingredientType, defaultStore, groceryLocation, aliases, preferredBrand, usageFrequency, sourcingType, defaultUnit, containsAllergens, updatedAt] =
       params as string[]
-    if (tables.ingredients.some((r) => r.name === name)) return // ON CONFLICT(name) DO NOTHING
+    if (
+      tables.ingredients.some(
+        (r) =>
+          (r.canonical_key && r.canonical_key === canonicalKey) ||
+          String(r.name ?? '').trim().toLowerCase() === name.trim().toLowerCase(),
+      )
+    ) {
+      return // ON CONFLICT DO NOTHING
+    }
     const nextId = tables.ingredients.reduce((max, r) => Math.max(max, r.id as number), 0) + 1
     tables.ingredients.push({
       id: nextId,
       name,
+      canonical_key: canonicalKey,
       ingredient_type: ingredientType,
       default_store: defaultStore,
       grocery_location: groceryLocation,
@@ -518,18 +565,19 @@ function applyWrite(tables: Tables, sql: string, params: unknown[]): void {
 
   // ── Session 9: pantry_state — the new ingredient's row ──────────────────
   if (sql.startsWith('INSERT INTO pantry_state (ingredient_id, status, updated_at)')) {
-    const [name, status] = params as [string, string]
-    const ingredient = tables.ingredients.find((r) => r.name === name)
+    const [canonKey, name, status] = params as [string, string, string]
+    const ingredient = tables.ingredients.find(
+      (r) =>
+        (r.canonical_key && r.canonical_key === canonKey) ||
+        String(r.name ?? '').trim().toLowerCase() === name.trim().toLowerCase(),
+    )
     if (!ingredient) return
     if (tables.pantry_state.some((r) => r.ingredient_id === ingredient.id)) return // ON CONFLICT(ingredient_id) DO NOTHING
     tables.pantry_state.push({ ingredient_id: ingredient.id, status, last_purchased_at: null, last_audited_at: null, manual_override: 0, updated_at: '1970-01-01T00:00:00.000Z' })
     return
   }
 
-  // ── Session 9: widened ingredient.update — a dynamic column list, so this
-  // parses the actual SET clause out of the SQL text rather than matching a
-  // fixed prefix (the whole point of the widening is that the column list
-  // varies per call — see ops.ts's `ingredientUpdate` docblock). ──────────
+  // ── Session 9: widened ingredient.update ────────────────────────────────
   if (sql.startsWith('UPDATE ingredients SET ') && sql.includes('updated_at = ?') && sql.includes('WHERE id = ? AND updated_at <= ?')) {
     const setListMatch = sql.match(/UPDATE ingredients SET (.+) WHERE id = \? AND updated_at <= \?;?$/)
     if (!setListMatch) throw new Error(`fakeDb: could not parse ingredient.update SQL: ${sql}`)
@@ -548,25 +596,44 @@ function applyWrite(tables: Tables, sql: string, params: unknown[]): void {
     return
   }
 
-  // ── Session 9: recipe_ingredients — repoint via a name subquery
-  // (ingredient.create_from_text, ingredient.split_text's first target when
-  // it's a brand-new ingredient) ──────────────────────────────────────────
-  if (sql.startsWith('UPDATE recipe_ingredients SET ingredient_id = (SELECT id FROM ingredients WHERE name = ?) WHERE id IN')) {
-    const [name, ...ids] = params
-    const ingredient = tables.ingredients.find((r) => r.name === name)
+  // ── Session 9: recipe_ingredients — repoint via canonical/nocase subquery ──
+  if (sql.startsWith('UPDATE recipe_ingredients SET ingredient_id = (SELECT id FROM ingredients WHERE canonical_key = ?')) {
+    const [canonKey, name, ...ids] = params as [string, string, ...number[]]
+    const ingredient = tables.ingredients.find(
+      (r) =>
+        (r.canonical_key && r.canonical_key === canonKey) ||
+        String(r.name ?? '').trim().toLowerCase() === name.trim().toLowerCase(),
+    )
     tables.recipe_ingredients = tables.recipe_ingredients.map((r) =>
-      ids.includes(r.id) ? { ...r, ingredient_id: ingredient?.id ?? null } : r,
+      ids.includes(r.id as number) ? { ...r, ingredient_id: ingredient?.id ?? null } : r,
     )
     return
   }
 
   // ── Session 9: recipe_ingredients — split's sibling-row creation ────────
   if (sql.startsWith('INSERT INTO recipe_ingredients (id, recipe_id, ingredient_id')) {
-    const isNameTarget = sql.includes('(SELECT id FROM ingredients WHERE name = ?)')
-    const [newId, targetIdOrName, sourceId] = params as [number, number | string, number]
+    const isNameTarget = sql.includes('(SELECT id FROM ingredients WHERE canonical_key = ?')
+    let newId: number
+    let ingredientId: number | null
+    let sourceId: number
+    if (isNameTarget) {
+      const [nid, canonKey, name, sid] = params as [number, string, string, number]
+      newId = nid
+      sourceId = sid
+      ingredientId =
+        (tables.ingredients.find(
+          (r) =>
+            (r.canonical_key && r.canonical_key === canonKey) ||
+            String(r.name ?? '').trim().toLowerCase() === name.trim().toLowerCase(),
+        )?.id as number | undefined) ?? null
+    } else {
+      const [nid, tid, sid] = params as [number, number, number]
+      newId = nid
+      ingredientId = tid
+      sourceId = sid
+    }
     const source = tables.recipe_ingredients.find((r) => r.id === sourceId)
     if (!source) return
-    const ingredientId = isNameTarget ? (tables.ingredients.find((r) => r.name === targetIdOrName)?.id ?? null) : targetIdOrName
     tables.recipe_ingredients.push({
       id: newId,
       recipe_id: source.recipe_id,
@@ -578,6 +645,36 @@ function applyWrite(tables: Tables, sql: string, params: unknown[]): void {
       ingredient_group: source.ingredient_group,
       is_optional: source.is_optional,
       display_order: source.display_order,
+    })
+    return
+  }
+
+  // ── Phase 1: grocery.add_manual promote/insert ──────────────────────────
+  if (sql.startsWith('UPDATE grocery_items SET pantry_covered = 0, updated_at = ? WHERE id = ? AND updated_at <= ?')) {
+    const [updatedAt, id, clientTs] = params as [string, number, string]
+    tables.grocery_items = tables.grocery_items.map((r) =>
+      r.id === id && lwwOk(r, clientTs) ? { ...r, pantry_covered: 0, updated_at: updatedAt } : r,
+    )
+    return
+  }
+
+  if (sql.startsWith('INSERT INTO grocery_items (list_id, ingredient_id, display_name, amount_total, unit, quantities_json')) {
+    const [listId, ingredientId, displayName, amountTotal, unit, quantitiesJson, store, aisle, updatedAt] = params
+    const nextId = tables.grocery_items.reduce((max, r) => Math.max(max, r.id as number), 0) + 1
+    tables.grocery_items.push({
+      id: nextId,
+      list_id: listId,
+      ingredient_id: ingredientId,
+      display_name: displayName,
+      amount_total: amountTotal,
+      unit,
+      quantities_json: quantitiesJson,
+      source: 'manual',
+      pantry_covered: 0,
+      store,
+      aisle,
+      status: 'needed',
+      updated_at: updatedAt,
     })
     return
   }
@@ -1005,6 +1102,17 @@ describe('ingredient.create', () => {
     expect(tables.ingredients.filter((r) => r.name === 'Gochujang')).toHaveLength(1)
   })
 
+  it('prevents case-variant and plural-variant duplicate creation via canonical_key', async () => {
+    const { db, tables } = fakeDb({ ingredients: [{ id: 1, name: 'Olive Oil', canonical_key: 'olive oil' }] })
+    const res = await applyOps(db, [
+      op({ opId: 'dup-case', type: 'ingredient.create', payload: { name: 'olive oil' }, clientTs: '2026-09-10T10:00:00.000Z' }),
+      op({ opId: 'dup-plural', type: 'ingredient.create', payload: { name: 'Olive Oils' }, clientTs: '2026-09-10T10:00:01.000Z' }),
+    ])
+    const body = (await res.json()) as { results: { applied: boolean }[] }
+    expect(body.results.every((r) => r.applied)).toBe(true)
+    expect(tables.ingredients).toHaveLength(1)
+  })
+
   it('rejects an invalid defaultStore', async () => {
     const { db } = fakeDb()
     const res = await applyOps(db, [
@@ -1087,6 +1195,54 @@ describe('ingredient.update — widened, and absent vs. explicit null', () => {
     const body = (await res.json()) as { results: { applied: boolean }[] }
     expect(body.results[0].applied).toBe(true)
     expect(tables.ingredients.find((r) => r.id === 1)?.preferred_brand).toBe('Old Brand')
+  })
+
+  it('rejects renaming an ingredient onto an existing canonical_key or case-insensitive name', async () => {
+    const { db } = fakeDb({
+      ingredients: [
+        { id: 1, name: 'Salt', canonical_key: 'salt', updated_at: '1970-01-01T00:00:00.000Z' },
+        { id: 2, name: 'Bell Pepper', canonical_key: 'bell pepper', updated_at: '1970-01-01T00:00:00.000Z' },
+      ],
+    })
+    const res = await applyOps(db, [
+      op({ type: 'ingredient.update', payload: { ingredientId: 1, name: 'bell peppers' }, clientTs: '2026-09-10T10:00:00.000Z' }),
+    ])
+    const body = (await res.json()) as { results: { applied: boolean; error?: string }[] }
+    expect(body.results[0].applied).toBe(false)
+    expect(body.results[0].error).toMatch(/Bell Pepper/)
+  })
+})
+
+describe('grocery.add_manual deduplication & promotion', () => {
+  it('no-ops when a needed uncovered row already exists for that ingredientId', async () => {
+    const { db, tables } = fakeDb({
+      grocery_items: [{ id: 1, list_id: 1, ingredient_id: 10, display_name: null, source: 'from_meal', status: 'needed', pantry_covered: 0 }],
+    })
+    const res = await applyOps(db, [op({ type: 'grocery.add_manual', payload: { listId: 1, ingredientId: 10 } })])
+    const body = (await res.json()) as { results: { applied: boolean }[] }
+    expect(body.results[0].applied).toBe(true)
+    expect(tables.grocery_items).toHaveLength(1)
+  })
+
+  it('promotes a pantry_covered row to needed instead of inserting a duplicate', async () => {
+    const { db, tables } = fakeDb({
+      grocery_items: [{ id: 1, list_id: 1, ingredient_id: 10, display_name: null, source: 'from_meal', status: 'needed', pantry_covered: 1, updated_at: '1970-01-01T00:00:00.000Z' }],
+    })
+    const res = await applyOps(db, [op({ type: 'grocery.add_manual', payload: { listId: 1, ingredientId: 10 }, clientTs: '2026-09-10T10:00:00.000Z' })])
+    const body = (await res.json()) as { results: { applied: boolean }[] }
+    expect(body.results[0].applied).toBe(true)
+    expect(tables.grocery_items).toHaveLength(1)
+    expect(tables.grocery_items[0].pantry_covered).toBe(0)
+  })
+
+  it('no-ops when an unlinked manual row with matching case-insensitive displayName already exists', async () => {
+    const { db, tables } = fakeDb({
+      grocery_items: [{ id: 1, list_id: 1, ingredient_id: null, display_name: 'Nori Sheets', source: 'manual', status: 'needed', pantry_covered: 0 }],
+    })
+    const res = await applyOps(db, [op({ type: 'grocery.add_manual', payload: { listId: 1, ingredientId: null, displayName: 'nori sheets' } })])
+    const body = (await res.json()) as { results: { applied: boolean }[] }
+    expect(body.results[0].applied).toBe(true)
+    expect(tables.grocery_items).toHaveLength(1)
   })
 })
 

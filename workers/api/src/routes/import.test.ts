@@ -140,6 +140,48 @@ describe('buildPreview — what the confirmation screen needs', () => {
     expect(preview.draft).not.toHaveProperty('stepTexts')
     expect(preview.draft.title).toBe('Test Recipe')
   })
+
+  it('applies ingredient_text_rules link and split rules during buildPreview', () => {
+    const richMaster: MasterIngredient[] = [
+      ...master,
+      { id: 10, name: 'Salt', aliases: [] },
+      { id: 11, name: 'Black Pepper', aliases: [] },
+    ]
+    const preview = buildPreview(
+      draft({ ingredientLines: ['2 tbsp finely chopped scallions', 'salt and pepper to taste'] }),
+      richMaster,
+      allergensById,
+      'web',
+      [
+        { normalizedText: 'finely chopped scallions', action: 'link', ingredientId: 3, ingredientIds: [] },
+        { normalizedText: 'salt and pepper to taste', action: 'split', ingredientId: null, ingredientIds: [10, 11] },
+      ],
+    )
+    expect(preview.lines).toHaveLength(3)
+    expect(preview.lines[0]).toMatchObject({ ingredientId: 3, ingredientName: 'Green Onion', confidence: 'alias' })
+    expect(preview.lines[1]).toMatchObject({ ingredientId: 10, ingredientName: 'Salt', confidence: 'alias' })
+    expect(preview.lines[2]).toMatchObject({ ingredientId: 11, ingredientName: 'Black Pepper', confidence: 'alias' })
+    expect(preview.unresolvedCount).toBe(0)
+  })
+
+  it('auto-links culinary synonyms in buildPreview and lets explicit ingredient_text_rules override', () => {
+    const synMaster: MasterIngredient[] = [
+      { id: 1, name: 'Green Onion', aliases: [] },
+      { id: 2, name: 'Chickpeas', aliases: [] },
+      { id: 3, name: 'Chives', aliases: [] },
+    ]
+    const preview = buildPreview(
+      draft({ ingredientLines: ['2 cups garbanzo beans', '3 scallions', '1 tbsp spring onions'] }),
+      synMaster,
+      new Map(),
+      'web',
+      [{ normalizedText: 'spring onions', action: 'link', ingredientId: 3, ingredientIds: [] }],
+    )
+    expect(preview.lines[0]).toMatchObject({ ingredientId: 2, ingredientName: 'Chickpeas', confidence: 'synonym' })
+    expect(preview.lines[1]).toMatchObject({ ingredientId: 1, ingredientName: 'Green Onion', confidence: 'synonym' })
+    expect(preview.lines[2]).toMatchObject({ ingredientId: 3, ingredientName: 'Chives', confidence: 'alias' })
+    expect(preview.unresolvedCount).toBe(0)
+  })
 })
 
 function fakeDb(rows: Array<{ id: number; name: string; aliases: string | null; contains_allergens: string | null }> = []): D1Database {

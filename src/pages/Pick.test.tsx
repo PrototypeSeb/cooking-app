@@ -487,7 +487,7 @@ describe('Pick — the one-off grocery search at the bottom', () => {
     ])
     const submitOp = vi.spyOn(api, 'submitOp').mockResolvedValue(true)
 
-    fireEvent.change(screen.getByPlaceholderText('Three letters is plenty…'), { target: { value: 'tort' } })
+    fireEvent.change(screen.getByPlaceholderText('Two letters is plenty…'), { target: { value: 'tort' } })
     fireEvent.click(await screen.findByText('Tortilla Chips'))
 
     await waitFor(() => expect(submitOp).toHaveBeenCalledWith('grocery.add_manual', { listId: null, ingredientId: 500 }))

@@ -450,6 +450,7 @@ describe('reconcileGroceryItems — rebuild merges, never clobbers', () => {
     displayName: null,
     unit: 'cup',
     amountTotal: 2,
+    quantities: [{ amount: 2, unit: 'cup' }],
     source: 'from_meal',
     pantryCovered: false,
     store: 'Food Lion',
@@ -529,19 +530,27 @@ describe('reconcileGroceryItems — rebuild merges, never clobbers', () => {
     expect(result.toDeleteIds).toEqual([])
   })
 
-  it('never touches a manually-added item, matched or not', () => {
-    const existing: ExistingGroceryItem[] = [
-      existingItem({ id: 1, source: 'manual' }),
-    ]
-    // Even though a computed line matches this key, manual items are
-    // entirely outside generation — no update, no delete.
-    const result = reconcileGroceryItems(existing, [line()])
-    expect(result.toUpdate).toEqual([])
-    expect(result.toDeleteIds).toEqual([])
-    // The computed line still gets inserted as its own row — manual and
-    // generated lines for the same ingredient can coexist; deduping them
-    // is a UI/human decision, not this function's to make silently.
-    expect(result.toInsert).toHaveLength(1)
+  it('leaves a standalone manual item untouched, and absorbs a redundant manual item when a meal line matches', () => {
+    // Standalone manual item (not in computed) -> untouched
+    const standalone = existingItem({ id: 1, ingredientId: 777, source: 'manual' })
+    const standaloneResult = reconcileGroceryItems([standalone], [line({ ingredientId: 10 })])
+    expect(standaloneResult.toUpdate).toEqual([])
+    expect(standaloneResult.toDeleteIds).toEqual([])
+    expect(standaloneResult.toInsert).toHaveLength(1)
+
+    // Manual item for the same ingredient as a computed meal line -> absorbed in place
+    const matchingManual = existingItem({ id: 2, ingredientId: 10, source: 'manual', status: 'bought' })
+    const absorbResult = reconcileGroceryItems([matchingManual], [line({ ingredientId: 10 })])
+    expect(absorbResult.toUpdate).toEqual([{ id: 2, line: line({ ingredientId: 10 }) }])
+    expect(absorbResult.toInsert).toEqual([])
+    expect(absorbResult.toDeleteIds).toEqual([])
+
+    // Both a needed managed row and a redundant needed manual row -> managed survives, manual deleted
+    const managedRow = existingItem({ id: 3, ingredientId: 10, source: 'from_meal', status: 'needed' })
+    const redundantManual = existingItem({ id: 4, ingredientId: 10, source: 'manual', status: 'needed' })
+    const dedupResult = reconcileGroceryItems([managedRow, redundantManual], [line({ ingredientId: 10 })])
+    expect(dedupResult.toUpdate).toEqual([{ id: 3, line: line({ ingredientId: 10 }) }])
+    expect(dedupResult.toDeleteIds).toEqual([4])
   })
 
   it('matches display-text-only lines by normalized name, not identity', () => {
@@ -569,8 +578,8 @@ describe('reconcileGroceryItems — rebuild merges, never clobbers', () => {
       existingItem({ id: 2, ingredientId: 42, unit: null, amountTotal: null, source: 'staple' }),
     ]
     const computed: GeneratedLine[] = [
-      { ingredientId: 42, displayName: null, amountTotal: null, unit: null, source: 'from_meal', pantryCovered: false, store: 'Food Lion', aisle: 'Produce', sources: [{ recipeId: 5, amount: null, unit: null, assignedDate: null }] },
-      { ingredientId: 42, displayName: null, amountTotal: null, unit: null, source: 'staple', pantryCovered: false, store: 'Food Lion', aisle: 'Produce', sources: [] },
+      { ingredientId: 42, displayName: null, amountTotal: null, unit: null, quantities: [{ amount: null, unit: null }], source: 'from_meal', pantryCovered: false, store: 'Food Lion', aisle: 'Produce', sources: [{ recipeId: 5, amount: null, unit: null, assignedDate: null }] },
+      { ingredientId: 42, displayName: null, amountTotal: null, unit: null, quantities: [], source: 'staple', pantryCovered: false, store: 'Food Lion', aisle: 'Produce', sources: [] },
     ]
     const result = reconcileGroceryItems(existing, computed)
     // Both existing rows survive, matched independently — neither gets
@@ -582,24 +591,29 @@ describe('reconcileGroceryItems — rebuild merges, never clobbers', () => {
     expect(result.toInsert).toEqual([])
   })
 
-  // Second collision from the same investigation: the 'unparsed' bucket
-  // (amount couldn't be parsed) and the 'unit:none' bucket (a real bare
-  // number with no unit, e.g. "2 onions") both emit `unit: null` — without
-  // `hasAmount` in the key they'd collide exactly like the staple case
-  // above, merging a real quantity with a "couldn't parse this" line.
-  it('never merges an unparsed line with a same-ingredient parsed-but-unitless line', () => {
+  it('collapses pre-existing split needed rows for the same ingredient into ONE unified row', () => {
     const existing: ExistingGroceryItem[] = [
-      existingItem({ id: 1, ingredientId: 42, unit: null, amountTotal: 2 }),
-      existingItem({ id: 2, ingredientId: 42, unit: null, amountTotal: null }),
+      existingItem({ id: 1, ingredientId: 369, unit: null, amountTotal: 1 }),
+      existingItem({ id: 2, ingredientId: 369, unit: null, amountTotal: null }),
     ]
     const computed: GeneratedLine[] = [
-      { ingredientId: 42, displayName: null, amountTotal: 2, unit: null, source: 'from_meal', pantryCovered: false, store: 'Food Lion', aisle: 'Produce', sources: [] },
-      { ingredientId: 42, displayName: null, amountTotal: null, unit: null, source: 'from_meal', pantryCovered: false, store: 'Food Lion', aisle: 'Produce', sources: [] },
+      {
+        ingredientId: 369,
+        displayName: null,
+        amountTotal: 1,
+        unit: null,
+        quantities: [{ amount: 1, unit: null }, { amount: null, unit: null }],
+        source: 'from_meal',
+        pantryCovered: false,
+        store: 'Food Lion',
+        aisle: 'Produce',
+        sources: [],
+      },
     ]
     const result = reconcileGroceryItems(existing, computed)
-    expect(result.toDeleteIds).toEqual([])
-    expect(result.toUpdate).toHaveLength(2)
-    expect(result.toUpdate.map((u) => u.id).sort()).toEqual([1, 2])
+    expect(result.toUpdate).toHaveLength(1)
+    expect(result.toUpdate[0].id).toBe(1)
+    expect(result.toDeleteIds).toEqual([2])
     expect(result.toInsert).toEqual([])
   })
 })
@@ -624,6 +638,7 @@ describe('reconcileGroceryItems — skips rows a rebuild would rewrite to what t
     displayName: null,
     unit: null,
     amountTotal: null,
+    quantities: [],
     source: 'staple',
     pantryCovered: false,
     store: 'Food Lion',
@@ -832,5 +847,56 @@ describe('reconcileGroceryItems — a needed row for a since-flagged never-purch
     const computed = buildMealDrivenLines(input)
     const result = reconcileGroceryItems([existingRow({ id: 1, status: 'skipped' })], computed)
     expect(result.toDeleteIds).toEqual([])
+  })
+})
+
+describe('buildMealDrivenLines — Screenshot 2 & 3 pantryCovered dedup & text rules', () => {
+  it('regression (Screenshots 2 & 3 — Olive Oil / Oregano): emits strictly ONE pantryCovered line per ingredient even when amounts mix quantified and NULL', () => {
+    const input = baseInput({
+      entries: [
+        { recipeId: 1, assignedDate: null },
+        { recipeId: 2, assignedDate: null },
+        { recipeId: 3, assignedDate: null },
+      ],
+      recipeIngredientsByRecipe: new Map([
+        [1, [{ recipeId: 1, ingredientId: 262, displayText: null, amount: 2, unit: 'tbsp' }]],
+        [2, [{ recipeId: 2, ingredientId: 262, displayText: null, amount: null, unit: null }]],
+        [3, [{ recipeId: 3, ingredientId: 262, displayText: null, amount: null, unit: null }]],
+      ]),
+      ingredientMeta: new Map([[262, meta({ id: 262 })]]),
+      pantry: new Map([[262, { status: 'in_stock', manualOverride: false }]]),
+    })
+    const lines = buildMealDrivenLines(input)
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toMatchObject({
+      ingredientId: 262,
+      pantryCovered: true,
+      quantities: [{ amount: 2, unit: 'tbsp' }, { amount: null, unit: null }],
+    })
+    expect(lines[0].sources).toHaveLength(3)
+  })
+
+  it('applies linkTextRules and splitTextRules to unlinked recipe_ingredients rows during generation', () => {
+    const input = baseInput({
+      entries: [{ recipeId: 1, assignedDate: null }],
+      recipeIngredientsByRecipe: new Map([
+        [
+          1,
+          [
+            { recipeId: 1, ingredientId: null, displayText: 'thinly sliced scallions', amount: 2, unit: 'tbsp' },
+            { recipeId: 1, ingredientId: null, displayText: 'salt and pepper', amount: null, unit: null },
+          ],
+        ],
+      ]),
+      ingredientMeta: new Map([
+        [10, meta({ id: 10 })],
+        [20, meta({ id: 20 })],
+        [30, meta({ id: 30 })],
+      ]),
+      linkTextRules: new Map([['thinly sliced scallions', 10]]),
+      splitTextRules: new Map([['salt and pepper', [20, 30]]]),
+    })
+    const lines = buildMealDrivenLines(input)
+    expect(lines.map((l) => l.ingredientId).sort((a, b) => a! - b!)).toEqual([10, 20, 30])
   })
 })

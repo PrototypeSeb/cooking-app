@@ -32,6 +32,7 @@
  * `.bind()`. `routes/ops.ts` owns the actual `db.batch()` call, same as
  * every other handler in that file.
  */
+import { canonicalIngredientKey, canonicalizeUnit, titleCaseIngredientName } from '../../../../shared/ingredients'
 import { ALLERGENS, type Allergen } from './allergens'
 import { parseSteps } from './steps'
 
@@ -75,13 +76,15 @@ function assertValidStation(station: string | null | undefined): void {
  * thread through even if a real timestamp were wanted here.
  */
 function pantryStateInsertStatement(db: D1Database, name: string): D1PreparedStatement {
+  const displayName = titleCaseIngredientName(name)
+  const canonKey = canonicalIngredientKey(displayName)
   return db
     .prepare(
       `INSERT INTO pantry_state (ingredient_id, status, updated_at)
-       VALUES ((SELECT id FROM ingredients WHERE name = ?), 'out_of_stock', '1970-01-01T00:00:00.000Z')
+       VALUES ((SELECT id FROM ingredients WHERE canonical_key = ? OR LOWER(TRIM(name)) = LOWER(TRIM(?)) LIMIT 1), 'out_of_stock', '1970-01-01T00:00:00.000Z')
        ON CONFLICT(ingredient_id) DO NOTHING;`,
     )
-    .bind(name)
+    .bind(canonKey, displayName)
 }
 
 function assertValidAllergens(tokens: string[] | undefined): void {
@@ -182,7 +185,14 @@ function assertNoEmptyIngredientLines(ingredients: RecipeCreateIngredientLine[])
  */
 function ingredientIdClause(line: RecipeCreateIngredientLine): { sql: string; params: unknown[] } {
   if (line.ingredientId != null) return { sql: '?', params: [line.ingredientId] }
-  if (line.ingredientName != null) return { sql: '(SELECT id FROM ingredients WHERE name = ?)', params: [line.ingredientName] }
+  if (line.ingredientName != null) {
+    const displayName = titleCaseIngredientName(line.ingredientName)
+    const canonKey = canonicalIngredientKey(displayName)
+    return {
+      sql: '(SELECT id FROM ingredients WHERE canonical_key = ? OR LOWER(TRIM(name)) = LOWER(TRIM(?)) LIMIT 1)',
+      params: [canonKey, displayName],
+    }
+  }
   return { sql: 'NULL', params: [] }
 }
 
@@ -242,15 +252,18 @@ export function buildRecipeCreateStatements(db: D1Database, payload: RecipeCreat
   // ON CONFLICT DO NOTHING so a replayed op, or a name someone else already
   // added, doesn't fail the whole batch.
   for (const ing of payload.newIngredients ?? []) {
+    const displayName = titleCaseIngredientName(ing.name)
+    const canonKey = canonicalIngredientKey(displayName)
     statements.push(
       db
         .prepare(
-          `INSERT INTO ingredients (name, contains_allergens, default_store, grocery_location, aliases, substitutes, cooking_roles)
-           VALUES (?, ?, ?, ?, ?, ?, ?)
-           ON CONFLICT(name) DO NOTHING;`,
+          `INSERT INTO ingredients (name, canonical_key, contains_allergens, default_store, grocery_location, aliases, substitutes, cooking_roles)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT DO NOTHING;`,
         )
         .bind(
-          ing.name,
+          displayName,
+          canonKey,
           JSON.stringify(ing.containsAllergens ?? []),
           ing.defaultStore ?? null,
           JSON.stringify(ing.groceryLocation ?? []),
@@ -259,7 +272,7 @@ export function buildRecipeCreateStatements(db: D1Database, payload: RecipeCreat
           '[]',
         ),
     )
-    statements.push(pantryStateInsertStatement(db, ing.name))
+    statements.push(pantryStateInsertStatement(db, displayName))
   }
 
   // 2. The recipe itself. `recipe_verified` is hardcoded to 0 — never taken
@@ -309,7 +322,7 @@ export function buildRecipeCreateStatements(db: D1Database, payload: RecipeCreat
           ...idClause.params,
           resolveDisplayText(line),
           line.amount ?? null,
-          line.unit ?? null,
+          canonicalizeUnit(line.unit ?? null),
           line.prepNote ?? null,
           line.group ?? null,
           line.isOptional ? 1 : 0,
@@ -521,15 +534,18 @@ export function buildRecipeReplaceIngredientsStatements(db: D1Database, payload:
   // 1. New master ingredients first — a line below may need to resolve
   // `ingredientName` against one of these in this same batch.
   for (const ing of payload.newIngredients ?? []) {
+    const displayName = titleCaseIngredientName(ing.name)
+    const canonKey = canonicalIngredientKey(displayName)
     statements.push(
       db
         .prepare(
-          `INSERT INTO ingredients (name, contains_allergens, default_store, grocery_location, aliases, substitutes, cooking_roles)
-           VALUES (?, ?, ?, ?, ?, ?, ?)
-           ON CONFLICT(name) DO NOTHING;`,
+          `INSERT INTO ingredients (name, canonical_key, contains_allergens, default_store, grocery_location, aliases, substitutes, cooking_roles)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT DO NOTHING;`,
         )
         .bind(
-          ing.name,
+          displayName,
+          canonKey,
           JSON.stringify(ing.containsAllergens ?? []),
           ing.defaultStore ?? null,
           JSON.stringify(ing.groceryLocation ?? []),
@@ -538,7 +554,7 @@ export function buildRecipeReplaceIngredientsStatements(db: D1Database, payload:
           '[]',
         ),
     )
-    statements.push(pantryStateInsertStatement(db, ing.name))
+    statements.push(pantryStateInsertStatement(db, displayName))
   }
 
   // 2. Replace the whole list.
@@ -557,7 +573,7 @@ export function buildRecipeReplaceIngredientsStatements(db: D1Database, payload:
           ...idClause.params,
           resolveDisplayText(line),
           line.amount ?? null,
-          line.unit ?? null,
+          canonicalizeUnit(line.unit ?? null),
           line.prepNote ?? null,
           line.group ?? null,
           line.isOptional ? 1 : 0,

@@ -25,7 +25,7 @@
  *      generation time and stored directly on the row (matches the
  *      schema's own store/aisle columns).
  */
-import { aggregateContributions, lineIdentityKey, type Contribution, type GrocerySource } from './aggregate'
+import { aggregateContributions, lineIdentityKey, type Contribution, type GrocerySource, type QuantityBucket } from './aggregate'
 import { resolveAisle, resolveStore } from './routing'
 // The SAME normalizer import/match.ts uses for matching recipe-ingredient
 // text to a master ingredient — deliberately NOT aggregate.ts's weaker
@@ -91,6 +91,16 @@ export interface GenerateInput {
    * `normalizeForMatch(displayText)` — no further normalization here.
    */
   neverPurchaseTexts: Set<string>
+  /**
+   * Phase 2 — `ingredient_text_rules` with action = 'link' (`normalized_text` → `ingredient_id`).
+   * Optional so existing test fixtures remain compatible.
+   */
+  linkTextRules?: Map<string, number>
+  /**
+   * Phase 2 — `ingredient_text_rules` with action = 'split' (`normalized_text` → `ingredient_ids`).
+   * Optional so existing test fixtures remain compatible.
+   */
+  splitTextRules?: Map<string, number[]>
 }
 
 export interface GeneratedLine {
@@ -98,6 +108,7 @@ export interface GeneratedLine {
   displayName: string | null
   amountTotal: number | null
   unit: string | null
+  quantities: QuantityBucket[]
   source: 'from_meal' | 'from_component' | 'staple'
   /**
    * True (2026-09-14) when a planned meal genuinely asked for this line but
@@ -194,6 +205,46 @@ function ingredientRowsToContributions(
   const covered: Contribution[] = []
   for (const row of rows) {
     if (isNeverPurchased(row.ingredientId, row.displayText, input)) continue
+
+    if (row.ingredientId === null && row.displayText !== null) {
+      const key = normalizeForMatch(row.displayText)
+      const linkedId = input.linkTextRules?.get(key)
+      if (linkedId !== undefined) {
+        if (isNeverPurchased(linkedId, null, input)) continue
+        const contribution: Contribution = {
+          recipeId: row.recipeId,
+          source,
+          ingredientId: linkedId,
+          displayName: null,
+          amount: row.amount,
+          unit: row.unit,
+          assignedDate,
+        }
+        if (isPantryExcluded(linkedId, input.pantry)) covered.push(contribution)
+        else needed.push(contribution)
+        continue
+      }
+
+      const splitIds = input.splitTextRules?.get(key)
+      if (splitIds && splitIds.length > 0) {
+        for (const targetId of splitIds) {
+          if (isNeverPurchased(targetId, null, input)) continue
+          const contribution: Contribution = {
+            recipeId: row.recipeId,
+            source,
+            ingredientId: targetId,
+            displayName: null,
+            amount: row.amount,
+            unit: row.unit,
+            assignedDate,
+          }
+          if (isPantryExcluded(targetId, input.pantry)) covered.push(contribution)
+          else needed.push(contribution)
+        }
+        continue
+      }
+    }
+
     const contribution: Contribution = {
       recipeId: row.recipeId,
       source,
@@ -345,6 +396,7 @@ export function buildMealDrivenLines(input: GenerateInput): GeneratedLine[] {
       displayName: line.displayName,
       amountTotal: line.amountTotal,
       unit: line.unit,
+      quantities: line.quantities,
       source: line.source,
       pantryCovered: false,
       ...resolveStoreAisle(line.ingredientId, input.ingredientMeta),
@@ -355,6 +407,7 @@ export function buildMealDrivenLines(input: GenerateInput): GeneratedLine[] {
       displayName: line.displayName,
       amountTotal: line.amountTotal,
       unit: line.unit,
+      quantities: line.quantities,
       source: line.source,
       pantryCovered: true,
       ...resolveStoreAisle(line.ingredientId, input.ingredientMeta),
@@ -384,6 +437,7 @@ export function buildStapleLines(input: GenerateInput): GeneratedLine[] {
       displayName: null,
       amountTotal: null,
       unit: null,
+      quantities: [],
       source: 'staple',
       pantryCovered: false,
       ...resolveStoreAisle(ingredientId, input.ingredientMeta),
@@ -404,7 +458,8 @@ export interface ExistingGroceryItem {
   ingredientId: number | null
   displayName: string | null
   unit: string | null
-  amountTotal: number | null // needed to disambiguate an 'unparsed' row from a 'unit:none' row — see lineIdentityKey
+  amountTotal: number | null
+  quantitiesJson?: string | null
   source: 'from_meal' | 'from_component' | 'manual' | 'staple'
   pantryCovered: boolean
   status: 'needed' | 'bought' | 'skipped'
@@ -487,10 +542,15 @@ function keyKind(source: string, pantryCovered: boolean): 'meal' | 'staple' | 'p
  * in their own namespace (`keyKind`), so in practice this is the staple
  * case — but it is checked, not assumed.
  */
+function serializeQuantities(quantities: QuantityBucket[]): string | null {
+  return quantities.length > 0 ? JSON.stringify(quantities) : null
+}
+
 function isUnchanged(item: ExistingGroceryItem, line: GeneratedLine): boolean {
   return (
     item.amountTotal === line.amountTotal &&
     item.unit === line.unit &&
+    (item.quantitiesJson ?? null) === serializeQuantities(line.quantities) &&
     item.source === line.source &&
     item.pantryCovered === line.pantryCovered &&
     item.store === line.store &&
@@ -500,35 +560,71 @@ function isUnchanged(item: ExistingGroceryItem, line: GeneratedLine): boolean {
   )
 }
 
+function pickSurvivor(candidates: ExistingGroceryItem[]): ExistingGroceryItem | undefined {
+  if (candidates.length === 0) return undefined
+  return [...candidates].sort((a, b) => {
+    const aResolved = a.status !== 'needed' ? 0 : 1
+    const bResolved = b.status !== 'needed' ? 0 : 1
+    if (aResolved !== bResolved) return aResolved - bResolved
+    const aManual = a.source === 'manual' ? 1 : 0
+    const bManual = b.source === 'manual' ? 1 : 0
+    if (aManual !== bManual) return aManual - bManual
+    return a.id - b.id
+  })[0]
+}
+
 export function reconcileGroceryItems(existing: ExistingGroceryItem[], computed: GeneratedLine[]): ReconcileResult {
   const managed = existing.filter((item) => item.source !== 'manual')
-  const byKey = new Map(
-    managed.map((item) => [
-      lineIdentityKey(item.ingredientId, item.displayName, item.unit, keyKind(item.source, item.pantryCovered), item.amountTotal !== null),
-      item,
-    ]),
-  )
+  const manualItems = existing.filter((item) => item.source === 'manual')
+
+  const managedByKey = new Map<string, ExistingGroceryItem[]>()
+  for (const item of managed) {
+    const k = lineIdentityKey(item.ingredientId, item.displayName, keyKind(item.source, item.pantryCovered))
+    if (!managedByKey.has(k)) managedByKey.set(k, [])
+    managedByKey.get(k)!.push(item)
+  }
+
+  const manualByKey = new Map<string, ExistingGroceryItem[]>()
+  for (const item of manualItems) {
+    const k = lineIdentityKey(item.ingredientId, item.displayName, 'meal')
+    if (!manualByKey.has(k)) manualByKey.set(k, [])
+    manualByKey.get(k)!.push(item)
+  }
 
   const toInsert: GeneratedLine[] = []
   const toUpdate: Array<{ id: number; line: GeneratedLine }> = []
   const matchedIds = new Set<number>()
+  const absorbedManualKeys = new Set<string>()
 
   for (const line of computed) {
-    const key = lineIdentityKey(line.ingredientId, line.displayName, line.unit, keyKind(line.source, line.pantryCovered), line.amountTotal !== null)
-    const match = byKey.get(key)
+    const kind = keyKind(line.source, line.pantryCovered)
+    const key = lineIdentityKey(line.ingredientId, line.displayName, kind)
+    const managedMatches = (managedByKey.get(key) ?? []).filter((item) => !matchedIds.has(item.id))
+    const manualMatches = kind === 'meal' ? (manualByKey.get(key) ?? []).filter((item) => !matchedIds.has(item.id)) : []
+    if (kind === 'meal' && manualMatches.length > 0) absorbedManualKeys.add(key)
+
+    const match = pickSurvivor([...managedMatches, ...manualMatches])
     if (match) {
       // Matched counts as matched whether or not it needs rewriting — a
-      // skipped row must never fall through to `toDeleteIds` below.
+      // skipped/bought row must never fall through to `toDeleteIds` below.
       matchedIds.add(match.id)
-      if (!isUnchanged(match, line)) toUpdate.push({ id: match.id, line })
+      if (match.source === 'manual' || !isUnchanged(match, line)) {
+        toUpdate.push({ id: match.id, line })
+      }
     } else {
       toInsert.push(line)
     }
   }
 
-  const toDeleteIds = managed
-    .filter((item) => !matchedIds.has(item.id) && item.status === 'needed')
-    .map((item) => item.id)
+  const toDeleteIds = [
+    ...managed.filter((item) => !matchedIds.has(item.id) && item.status === 'needed').map((item) => item.id),
+    ...manualItems
+      .filter((item) => {
+        if (matchedIds.has(item.id) || item.status !== 'needed') return false
+        return absorbedManualKeys.has(lineIdentityKey(item.ingredientId, item.displayName, 'meal'))
+      })
+      .map((item) => item.id),
+  ]
 
   return { toInsert, toUpdate, toDeleteIds }
 }

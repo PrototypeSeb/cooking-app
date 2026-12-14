@@ -29,7 +29,7 @@ afterEach(() => {
 })
 
 async function typeAndWait(text = 'ses') {
-  fireEvent.change(screen.getByPlaceholderText('Three letters is plenty…'), { target: { value: text } })
+  fireEvent.change(screen.getByPlaceholderText('Two letters is plenty…'), { target: { value: text } })
   return screen.findByText('Toasted Sesame Oil')
 }
 
@@ -65,7 +65,7 @@ describe('QuickAdd — add mode', () => {
     const onAdded = vi.fn()
 
     render(<QuickAdd mode="add" onClose={vi.fn()} onAdded={onAdded} />)
-    fireEvent.change(screen.getByPlaceholderText('Three letters is plenty…'), { target: { value: 'nori sheets' } })
+    fireEvent.change(screen.getByPlaceholderText('Two letters is plenty…'), { target: { value: 'nori sheets' } })
 
     const button = await screen.findByText('Add "nori sheets" to the list')
     fireEvent.click(button)
@@ -81,7 +81,7 @@ describe('QuickAdd — add mode', () => {
     const onAdded = vi.fn()
 
     render(<QuickAdd mode="add" onClose={vi.fn()} onAdded={onAdded} />)
-    fireEvent.change(screen.getByPlaceholderText('Three letters is plenty…'), { target: { value: 'nori sheets' } })
+    fireEvent.change(screen.getByPlaceholderText('Two letters is plenty…'), { target: { value: 'nori sheets' } })
 
     const button = await screen.findByText('Add "nori sheets" to the list')
     fireEvent.click(button)
@@ -133,7 +133,7 @@ describe('QuickAdd — out mode', () => {
     vi.spyOn(api, 'searchIngredients').mockResolvedValue([])
 
     render(<QuickAdd mode="out" onClose={vi.fn()} onAdded={vi.fn()} />)
-    fireEvent.change(screen.getByPlaceholderText('Three letters is plenty…'), { target: { value: 'nori sheets' } })
+    fireEvent.change(screen.getByPlaceholderText('Two letters is plenty…'), { target: { value: 'nori sheets' } })
 
     expect(await screen.findByText('Nothing by that name yet — no bother, add it from the list screen.')).toBeInTheDocument()
     expect(screen.queryByText('Add "nori sheets" to the list')).not.toBeInTheDocument()
@@ -141,13 +141,17 @@ describe('QuickAdd — out mode', () => {
 })
 
 describe('QuickAdd — search threshold', () => {
-  it('waits for three characters before searching', async () => {
+  it('waits for two characters before searching, and searches at 2 characters', async () => {
     const searchIngredients = vi.spyOn(api, 'searchIngredients').mockResolvedValue([ingredient()])
 
     render(<QuickAdd onClose={vi.fn()} onAdded={vi.fn()} />)
-    fireEvent.change(screen.getByPlaceholderText('Three letters is plenty…'), { target: { value: 'se' } })
+    fireEvent.change(screen.getByPlaceholderText('Two letters is plenty…'), { target: { value: 's' } })
 
     expect(await screen.findByText('Keep typing…')).toBeInTheDocument()
     expect(searchIngredients).not.toHaveBeenCalled()
+
+    fireEvent.change(screen.getByPlaceholderText('Two letters is plenty…'), { target: { value: 'se' } })
+    expect(await screen.findByText('Toasted Sesame Oil')).toBeInTheDocument()
+    expect(searchIngredients).toHaveBeenCalledWith('se')
   })
 })

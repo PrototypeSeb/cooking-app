@@ -25,16 +25,97 @@ describe('aggregateContributions', () => {
     ])
   })
 
-  it('splits mismatched units with no shared dimension into separate lines — §5.3\'s own example', () => {
+  it('collapses mismatched units with no shared dimension into ONE line with ordered quantities — §5.3\'s Garlic example', () => {
     // "Garlic — 5 cloves + 1 tbsp minced"
     const lines = aggregateContributions([
       contrib({ recipeId: 1, amount: 2, unit: 'clove' }),
       contrib({ recipeId: 2, amount: 3, unit: 'clove' }),
       contrib({ recipeId: 3, amount: 1, unit: 'tbsp' }),
     ])
-    expect(lines).toHaveLength(2)
-    expect(lines).toContainEqual(expect.objectContaining({ amountTotal: 5, unit: 'clove' }))
-    expect(lines).toContainEqual(expect.objectContaining({ amountTotal: 1, unit: 'tbsp' }))
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toMatchObject({
+      ingredientId: 10,
+      amountTotal: 5,
+      unit: 'clove',
+      quantities: [
+        { amount: 5, unit: 'clove' },
+        { amount: 1, unit: 'tbsp' },
+      ],
+    })
+    expect(lines[0].sources).toHaveLength(3)
+  })
+
+  it('regression (Screenshot 1 — Bell Pepper): collapses bare count + NULL amounts into ONE line with trailing unspecified bucket', () => {
+    const lines = aggregateContributions([
+      contrib({ recipeId: 1, ingredientId: 369, amount: null, unit: null }),
+      contrib({ recipeId: 2, ingredientId: 369, amount: null, unit: null }),
+      contrib({ recipeId: 3, ingredientId: 369, amount: 1, unit: null }),
+    ])
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toMatchObject({
+      ingredientId: 369,
+      amountTotal: 1,
+      unit: null,
+      quantities: [
+        { amount: 1, unit: null },
+        { amount: null, unit: null },
+      ],
+    })
+    expect(lines[0].sources).toHaveLength(3)
+  })
+
+  it('unifies null, each, piece, and whole into one bare-count bucket', () => {
+    const lines = aggregateContributions([
+      contrib({ recipeId: 1, amount: 1, unit: null }),
+      contrib({ recipeId: 2, amount: 2, unit: 'each' }),
+      contrib({ recipeId: 3, amount: 1, unit: 'piece' }),
+    ])
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toMatchObject({
+      amountTotal: 4,
+      unit: null,
+      quantities: [{ amount: 4, unit: null }],
+    })
+  })
+
+  it('canonicalizes unit casing and plural forms during aggregation', () => {
+    const lines = aggregateContributions([
+      contrib({ recipeId: 1, amount: 2, unit: 'Tbsp.' }),
+      contrib({ recipeId: 2, amount: 1, unit: 'tablespoon' }),
+    ])
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toMatchObject({
+      amountTotal: 3,
+      unit: 'tbsp',
+      quantities: [{ amount: 3, unit: 'tbsp' }],
+    })
+  })
+
+  it('fixes toSources same-recipe mixed-unit math: converts ¼ cup + 2 tsp instead of naively adding 0.25 + 2', () => {
+    const lines = aggregateContributions([
+      contrib({ recipeId: 1, amount: 0.25, unit: 'cup' }),
+      contrib({ recipeId: 1, amount: 2, unit: 'tsp' }),
+    ])
+    expect(lines).toHaveLength(1)
+    expect(lines[0].sources).toHaveLength(1)
+    expect(lines[0].sources[0].unit).toBe('tbsp')
+    expect(lines[0].sources[0].amount).toBeCloseTo(4.667, 2)
+  })
+
+  it('preserves distinct-dimension contributions from the same recipe as separate source entries on one unified line', () => {
+    const lines = aggregateContributions([
+      contrib({ recipeId: 1, amount: 3, unit: 'clove' }),
+      contrib({ recipeId: 1, amount: 1, unit: 'tbsp' }),
+    ])
+    expect(lines).toHaveLength(1)
+    expect(lines[0].quantities).toEqual([
+      { amount: 3, unit: 'clove' },
+      { amount: 1, unit: 'tbsp' },
+    ])
+    expect(lines[0].sources).toEqual([
+      { recipeId: 1, amount: 3, unit: 'clove', assignedDate: null },
+      { recipeId: 1, amount: 1, unit: 'tbsp', assignedDate: null },
+    ])
   })
 
   it('converts genuinely mixed units within the same dimension into one combined line, in a shopper-appropriate display unit (volume)', () => {
@@ -82,14 +163,16 @@ describe('aggregateContributions', () => {
     expect(lines[0].amountTotal).toBeCloseTo(1.062, 2)
   })
 
-  it('never merges a mass unit with a volume unit', () => {
+  it('never converts mass to volume — keeps both buckets on one unified line', () => {
     const lines = aggregateContributions([
       contrib({ recipeId: 1, amount: 1, unit: 'lb' }),
       contrib({ recipeId: 2, amount: 1, unit: 'cup' }),
     ])
-    expect(lines).toHaveLength(2)
-    expect(lines).toContainEqual(expect.objectContaining({ unit: 'lb' }))
-    expect(lines).toContainEqual(expect.objectContaining({ unit: 'cup' }))
+    expect(lines).toHaveLength(1)
+    expect(lines[0].quantities).toEqual([
+      { amount: 1, unit: 'lb' },
+      { amount: 1, unit: 'cup' },
+    ])
   })
 
   it('collapses every unparseable-amount contribution for an ingredient into a single name-only line, never dropped', () => {
@@ -103,14 +186,17 @@ describe('aggregateContributions', () => {
     expect(lines[0].sources).toHaveLength(3)
   })
 
-  it('keeps a name-only line separate from a parsed-amount line when from different recipes', () => {
+  it('keeps quantified and unparsed buckets together on ONE line when from different recipes', () => {
     const lines = aggregateContributions([
       contrib({ recipeId: 1, amount: 2, unit: 'tsp' }),
       contrib({ recipeId: 2, amount: null, unit: null }),
     ])
-    expect(lines).toHaveLength(2)
-    expect(lines).toContainEqual(expect.objectContaining({ amountTotal: 2, unit: 'tsp' }))
-    expect(lines).toContainEqual(expect.objectContaining({ amountTotal: null, unit: null }))
+    expect(lines).toHaveLength(1)
+    expect(lines[0].quantities).toEqual([
+      { amount: 2, unit: 'tsp' },
+      { amount: null, unit: null },
+    ])
+    expect(lines[0].sources).toHaveLength(2)
   })
 
   it('discards an unparsed contribution from a recipe if that same recipe already contributes a parsed amount for the ingredient', () => {
@@ -131,11 +217,15 @@ describe('aggregateContributions', () => {
       contrib({ recipeId: 1, amount: null, unit: null }),
       contrib({ recipeId: 2, amount: null, unit: null }),
     ])
-    expect(lines).toHaveLength(2)
-    expect(lines).toContainEqual(expect.objectContaining({ amountTotal: 0.25, unit: 'cup' }))
-    const unparsed = lines.find((l) => l.amountTotal === null)
-    expect(unparsed).toBeDefined()
-    expect(unparsed?.sources).toEqual([{ recipeId: 2, amount: null, unit: null, assignedDate: null }])
+    expect(lines).toHaveLength(1)
+    expect(lines[0].quantities).toEqual([
+      { amount: 0.25, unit: 'cup' },
+      { amount: null, unit: null },
+    ])
+    expect(lines[0].sources).toEqual([
+      { recipeId: 1, amount: 0.25, unit: 'cup', assignedDate: null },
+      { recipeId: 2, amount: null, unit: null, assignedDate: null },
+    ])
   })
 
   it('sums bare no-unit amounts together (e.g. "2 onions" + "1 onion")', () => {
@@ -179,34 +269,31 @@ describe('aggregateContributions', () => {
 
   it('preserves per-recipe attribution in sources for the why-sheet', () => {
     const lines = aggregateContributions([
-      contrib({ recipeId: 1, amount: 0.5, unit: 'piece', assignedDate: '2026-08-11' }),
-      contrib({ recipeId: 2, amount: 1, unit: 'piece', assignedDate: '2026-08-13' }),
+      contrib({ recipeId: 1, amount: 0.5, unit: 'clove', assignedDate: '2026-08-11' }),
+      contrib({ recipeId: 2, amount: 1, unit: 'clove', assignedDate: '2026-08-13' }),
     ])
     expect(lines[0].sources).toEqual([
-      { recipeId: 1, amount: 0.5, unit: 'piece', assignedDate: '2026-08-11' },
-      { recipeId: 2, amount: 1, unit: 'piece', assignedDate: '2026-08-13' },
+      { recipeId: 1, amount: 0.5, unit: 'clove', assignedDate: '2026-08-11' },
+      { recipeId: 2, amount: 1, unit: 'clove', assignedDate: '2026-08-13' },
     ])
   })
 })
 
 describe('lineIdentityKey', () => {
-  // Regression: an ingredient that is simultaneously plan-needed
-  // (unparsed, no unit) AND an Auto-Trigger staple (also no unit)
-  // produced colliding keys before `kind` was added — reconcile then
-  // silently merged the two, orphaning and deleting a real 'needed' row
-  // on the very next rebuild. Caught during Phase 2A's browser
-  // verification (docs/PROGRESS.md).
-  it('never collides a meal-driven line with a staple line for the same ingredient and unit', () => {
-    const mealKey = lineIdentityKey(42, null, null, 'meal')
-    const stapleKey = lineIdentityKey(42, null, null, 'staple')
+  it('never collides a meal-driven line with a staple line or pantry line for the same ingredient', () => {
+    const mealKey = lineIdentityKey(42, null, 'meal')
+    const stapleKey = lineIdentityKey(42, null, 'staple')
+    const pantryKey = lineIdentityKey(42, null, 'pantry')
     expect(mealKey).not.toBe(stapleKey)
+    expect(mealKey).not.toBe(pantryKey)
+    expect(stapleKey).not.toBe(pantryKey)
   })
 
   it('defaults to the meal namespace when kind is omitted', () => {
-    expect(lineIdentityKey(42, null, null)).toBe(lineIdentityKey(42, null, null, 'meal'))
+    expect(lineIdentityKey(42, null)).toBe(lineIdentityKey(42, null, 'meal'))
   })
 
-  it('still matches identically for the same ingredient/unit/kind', () => {
-    expect(lineIdentityKey(42, null, 'cup', 'meal')).toBe(lineIdentityKey(42, null, 'cup', 'meal'))
+  it('normalizes displayName case and whitespace for unlinked lines', () => {
+    expect(lineIdentityKey(null, ' Bell Pepper ', 'meal')).toBe(lineIdentityKey(null, 'bell pepper', 'meal'))
   })
 })

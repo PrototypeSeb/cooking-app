@@ -47,16 +47,21 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import {
   fetchIngredientDetail,
+  fetchIngredientMaster,
   fetchPantry,
   OfflineError,
+  searchIngredients,
   submitOp,
   UnauthorizedError,
   type IngredientCreatePayload,
   type IngredientDetail,
   type IngredientFields,
+  type IngredientMasterItem,
   type IngredientNutrition,
+  type IngredientSearchResult,
   type IngredientUpdatePayload,
 } from '../lib/api'
+import { findSimilarMasterMatch } from '../../shared/ingredient-fuzzy'
 import { STORES as STORE_OPTIONS } from '../lib/stores'
 import { navigate } from '../router'
 
@@ -197,6 +202,40 @@ export function IngredientEditor({
 
   const [busy, setBusy] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
+  const [masterIngredients, setMasterIngredients] = useState<IngredientMasterItem[]>([])
+
+  const [mergeQuery, setMergeQuery] = useState('')
+  const [mergeResults, setMergeResults] = useState<IngredientSearchResult[]>([])
+  const [mergeTarget, setMergeTarget] = useState<IngredientSearchResult | null>(null)
+  const [merging, setMerging] = useState(false)
+
+  useEffect(() => {
+    if (isEdit) return
+    fetchIngredientMaster()
+      .then(setMasterIngredients)
+      .catch(() => {})
+  }, [isEdit])
+
+  useEffect(() => {
+    if (!isEdit || ingredientId === undefined || mergeQuery.trim().length < 2) {
+      setMergeResults([])
+      return
+    }
+    let cancelled = false
+    searchIngredients(mergeQuery)
+      .then((results) => {
+        if (!cancelled) setMergeResults(results.filter((r) => r.id !== ingredientId))
+      })
+      .catch(() => {
+        if (!cancelled) setMergeResults([])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [isEdit, ingredientId, mergeQuery])
+
+  const similarMatch = !isEdit && name.trim().length > 0 ? findSimilarMasterMatch(name, masterIngredients) : null
+  const isExactDuplicate = similarMatch?.kind === 'exact'
 
   // Category suggestions for the free-text field below — not the full
   // ingredient master, just the distinct category names Pantry already
@@ -295,6 +334,16 @@ export function IngredientEditor({
     setUnitWeights((prev) => prev.filter((item) => item.unit !== unitToRemove))
   }
 
+  async function confirmMerge() {
+    if (!isEdit || ingredientId === undefined || !mergeTarget || merging) return
+    setMerging(true)
+    setSaveError(null)
+    const ok = await submitOp('ingredient.merge', { sourceId: ingredientId, targetId: mergeTarget.id })
+    setMerging(false)
+    if (ok) navigate('/pantry')
+    else setSaveError("Couldn't merge right now — check your connection and try again.")
+  }
+
   async function save() {
     const trimmedName = name.trim()
     if (!trimmedName || busy) return
@@ -315,6 +364,10 @@ export function IngredientEditor({
     }
 
     let ok: boolean
+    if (isExactDuplicate) {
+      setBusy(false)
+      return
+    }
     if (ingredientId !== undefined) {
       ok = await submitOp('ingredient.update', {
         ingredientId,
@@ -430,6 +483,23 @@ export function IngredientEditor({
       <Field label="Name">
         <input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Ginger" className={inputClass} />
       </Field>
+
+      {similarMatch && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-accent-300 bg-accent-50 p-3 text-sm text-neutral-800">
+          <span>
+            {similarMatch.kind === 'exact'
+              ? `“${similarMatch.item.name}” already exists — edit it instead of adding a duplicate.`
+              : `Similar to existing “${similarMatch.item.name}” — use that instead?`}
+          </span>
+          <button
+            type="button"
+            onClick={() => navigate(`/ingredients/${similarMatch.item.id}/edit`)}
+            className="rounded-md border border-accent-300 bg-neutral-0 px-3 py-1.5 text-xs font-semibold text-accent-800 hover:border-accent-500"
+          >
+            Open “{similarMatch.item.name}”
+          </button>
+        </div>
+      )}
 
       <Field label="Also called">
         <ChipInput
@@ -700,11 +770,78 @@ export function IngredientEditor({
         </details>
       )}
 
+      {isEdit && (
+        <details className="rounded-lg border border-neutral-200 bg-neutral-50/50 p-4">
+          <summary className="cursor-pointer text-sm font-medium text-neutral-800">
+            Merge into another ingredient
+          </summary>
+          <div className="mt-3 flex flex-col gap-2">
+            <p className="text-xs text-neutral-600">
+              Deletes "{name.trim() || 'this ingredient'}" and repoints its recipes onto the ingredient you pick. Can't be undone.
+            </p>
+            {!mergeTarget ? (
+              <>
+                <input
+                  type="search"
+                  value={mergeQuery}
+                  onChange={(e) => setMergeQuery(e.target.value)}
+                  placeholder="Search for an ingredient…"
+                  className={inputClass}
+                />
+                {mergeQuery.trim().length > 0 && mergeQuery.trim().length < 2 && (
+                  <p className="text-xs text-neutral-600">Keep typing…</p>
+                )}
+                {mergeResults.length > 0 && (
+                  <ul className="flex flex-col divide-y divide-neutral-100 rounded-lg border border-neutral-200 bg-neutral-0 px-3">
+                    {mergeResults.map((r) => (
+                      <li key={r.id}>
+                        <button
+                          type="button"
+                          onClick={() => setMergeTarget(r)}
+                          className="block min-h-11 w-full py-2 text-left text-sm text-neutral-800 hover:bg-neutral-50"
+                        >
+                          {r.name}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </>
+            ) : (
+              <div className="flex flex-col gap-2 rounded-lg border border-accent-200 bg-accent-50 p-3 text-xs text-accent-800">
+                <p>
+                  Merge "{name.trim() || 'this ingredient'}" into "{mergeTarget.name}"? Recipes using{' '}
+                  {name.trim() || 'this ingredient'} keep their amounts but will show "{mergeTarget.name}" instead. This
+                  can't be undone.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setMergeTarget(null)}
+                    className="min-h-11 rounded-md px-3 py-2 text-xs font-medium text-neutral-600 hover:bg-neutral-100"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={merging}
+                    onClick={confirmMerge}
+                    className="min-h-11 rounded-md bg-accent-700 px-3 py-2 text-xs font-medium text-white hover:bg-accent-800 disabled:opacity-50"
+                  >
+                    {merging ? 'Merging…' : "Merge — can't be undone"}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </details>
+      )}
+
       <div className="flex items-center gap-3">
         <button
           type="button"
           onClick={save}
-          disabled={busy || !name.trim()}
+          disabled={busy || !name.trim() || isExactDuplicate}
           className="rounded-lg bg-accent-700 px-4 py-2.5 text-sm font-medium text-white hover:bg-accent-800 disabled:opacity-50"
         >
           {busy ? 'Saving…' : isEdit ? 'Save changes' : 'Add ingredient'}

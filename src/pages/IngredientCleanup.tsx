@@ -243,6 +243,8 @@ function DuplicatePairCard({
   const KIND_LABEL: Record<DuplicateKind, string> = {
     identical: 'Same name',
     contained: 'Same thing, one is more specific',
+    synonym: 'Culinary synonym',
+    typo: 'Possible typo',
   }
 
   if (merged) {
@@ -1094,7 +1096,7 @@ export function IngredientCleanup({ onUnauthorized }: { onUnauthorized: () => vo
   }
 
   const readyGroups = queue.groups.filter(
-    (g) => (g.confidence === 'exact' || g.confidence === 'alias' || g.confidence === 'contained') && !skipped.has(g.normalizedText),
+    (g) => (g.confidence === 'exact' || g.confidence === 'alias' || g.confidence === 'synonym' || g.confidence === 'contained') && !skipped.has(g.normalizedText),
   )
   const decisionGroups = queue.groups.filter(
     (g) => (g.confidence === 'ambiguous' || g.confidence === 'none') && !skipped.has(g.normalizedText),

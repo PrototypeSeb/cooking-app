@@ -28,6 +28,9 @@
  *    already tried and failed lexically.
  */
 
+import { areCulinarySynonyms } from '../../shared/culinary-synonyms'
+import { isBoundedTypoMatch } from '../../shared/ingredient-fuzzy'
+
 /** Minimal structural shape this module needs from an editor ingredient
  * line — deliberately smaller than `EditIngredientLine` in EditRecipe.tsx
  * so this module stays independently testable. `EditIngredientLine` is a
@@ -125,7 +128,9 @@ function similarity(a: string, b: string): number {
     jaccard = union > 0 ? intersection / union : 0
   }
   const substringBonus = na !== '' && nb !== '' && (na.includes(nb) || nb.includes(na)) ? 0.25 : 0
-  return jaccard + substringBonus
+  const synonymBonus = areCulinarySynonyms(a, b) ? 1.0 : 0
+  const typoBonus = synonymBonus === 0 && isBoundedTypoMatch(a, b) ? 0.75 : 0
+  return jaccard + substringBonus + synonymBonus + typoBonus
 }
 
 interface IndexedLine {

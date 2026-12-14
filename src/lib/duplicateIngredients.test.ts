@@ -172,6 +172,28 @@ describe('findDuplicateIngredients — possible-link (the "steamed white rice" c
     const scores = f.candidates.map((c) => c.score)
     expect([...scores]).toEqual([...scores].sort((a, b) => b - a))
   })
+
+  it('ranks culinary synonyms and bounded typos above unrelated candidates', () => {
+    const exactSynLines = [
+      line({ key: 'unrelated', ingredientId: null, name: 'kosher salt' }),
+      line({ key: 'syn', ingredientId: null, name: 'scallions' }),
+      line({ key: 'blank', ingredientId: 343, name: 'Green Onion' }),
+    ]
+    const synFindings = findDuplicateIngredients(exactSynLines)
+    const fSyn = synFindings[0] as { candidates: { unlinkedKey: string; score: number }[] }
+    expect(fSyn.candidates[0].unlinkedKey).toBe('syn')
+    expect(fSyn.candidates[0].score).toBeGreaterThanOrEqual(1)
+
+    const typoLines = [
+      line({ key: 'unrelated', ingredientId: null, name: 'kosher salt' }),
+      line({ key: 'typo', ingredientId: null, name: 'Greek Yoghurt' }),
+      line({ key: 'blank', ingredientId: 108, name: 'Greek Yogurt' }),
+    ]
+    const typoFindings = findDuplicateIngredients(typoLines)
+    const fTypo = typoFindings[0] as { candidates: { unlinkedKey: string; score: number }[] }
+    expect(fTypo.candidates[0].unlinkedKey).toBe('typo')
+    expect(fTypo.candidates[0].score).toBeGreaterThan(0.75)
+  })
 })
 
 describe('findDuplicateIngredients — determinism', () => {

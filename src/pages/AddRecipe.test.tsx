@@ -191,7 +191,73 @@ describe('AddRecipe — saving', () => {
 
     await waitFor(() => expect(submitOp).toHaveBeenCalled())
     const ingredients = submitOp.mock.calls[0][1].ingredients as Array<Record<string, unknown>>
-    expect(ingredients[0].displayText).toBe('angel hair pasta')
+    expect(ingredients[0].displayText).toBe('Angel Hair Pasta')
+  })
+
+  it('warns inline when a proposed new ingredient matches an existing master canonical key and lets the user 1-tap link it', async () => {
+    vi.spyOn(api, 'fetchIngredientMaster').mockResolvedValue([
+      {
+        id: 369,
+        name: 'Bell Pepper',
+        aliases: [],
+        defaultStore: 'Food Lion',
+        groceryLocation: ['Produce'],
+        substitutes: [],
+        neverPurchase: false,
+      },
+    ])
+    vi.spyOn(api, 'importFromUrl').mockResolvedValue(
+      preview({
+        lines: [line({ raw: '2 bell peppers', descriptor: 'bell peppers', ingredientId: null, ingredientName: null, confidence: 'none' })],
+      }),
+    )
+    render(<AddRecipe onUnauthorized={noop} />)
+    await importUrl()
+
+    expect(await screen.findByText(/Already in your pantry as “Bell Pepper”/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Add “Bell Peppers”' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Use Bell Pepper' }))
+    expect(screen.queryByText(/Already in your pantry as/)).not.toBeInTheDocument()
+  })
+
+  it('surfaces non-blocking inline suggestions for culinary synonyms and typos in AddRecipe', async () => {
+    vi.spyOn(api, 'fetchIngredientMaster').mockResolvedValue([
+      {
+        id: 343,
+        name: 'Green Onion',
+        aliases: [],
+        defaultStore: 'Food Lion',
+        groceryLocation: ['Produce'],
+        substitutes: [],
+        neverPurchase: false,
+      },
+      {
+        id: 108,
+        name: 'Greek Yogurt',
+        aliases: [],
+        defaultStore: 'Food Lion',
+        groceryLocation: ['Dairy'],
+        substitutes: [],
+        neverPurchase: false,
+      },
+    ])
+    vi.spyOn(api, 'importFromUrl').mockResolvedValue(
+      preview({
+        lines: [
+          line({ raw: '2 scallions', descriptor: 'scallions', ingredientId: null, ingredientName: null, confidence: 'none' }),
+          line({ raw: '1 cup greek yoghurt', descriptor: 'greek yoghurt', ingredientId: null, ingredientName: null, confidence: 'none' }),
+        ],
+      }),
+    )
+    render(<AddRecipe onUnauthorized={noop} />)
+    await importUrl()
+
+    expect(await screen.findByText(/Similar to existing “Green Onion” — use that instead\?/)).toBeInTheDocument()
+    expect(screen.getByText(/Similar to existing “Greek Yogurt” — use that instead\?/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Add “Scallions”' })).toBeEnabled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Use Green Onion' }))
+    expect(screen.queryByText(/Similar to existing “Green Onion”/)).not.toBeInTheDocument()
   })
 
   it('sends every step with all four timeline fields (§6.12b / D-21)', async () => {

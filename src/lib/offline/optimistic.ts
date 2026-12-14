@@ -18,6 +18,7 @@
  * cache. The op still queues durably and applies for real once online; the
  * plan just won't show it locally until then.
  */
+import { canonicalizeUnit } from '../../../shared/ingredients'
 import type { GroceryItem, GroceryList, IngredientMasterItem, OpType, Plan, PlanEntry } from '../api'
 
 export interface QueuedOpLike {
@@ -56,7 +57,14 @@ function patchItem(item: GroceryItem, op: QueuedOpLike, ingredientMaster: readon
   }
 
   if (op.type === 'grocery.set_amount') {
-    return { ...item, amountTotal: amountTotal ?? null, unit: unit ?? null }
+    const canonUnit = canonicalizeUnit(unit ?? null)
+    const nextAmt = amountTotal ?? null
+    return {
+      ...item,
+      amountTotal: nextAmt,
+      unit: canonUnit,
+      quantities: nextAmt !== null || canonUnit !== null ? [{ amount: nextAmt, unit: canonUnit }] : [],
+    }
   }
 
   return item
@@ -76,24 +84,49 @@ export function applyGroceryOpOptimistically(
     }
 
     case 'grocery.add_manual': {
-      const { ingredientId = null, displayName = null, amountTotal = null, unit = null } = op.payload as {
+      const { ingredientId = null, displayName = null, amountTotal = null, unit: rawUnit = null } = op.payload as {
         ingredientId?: number | null
         displayName?: string | null
         amountTotal?: number | null
         unit?: string | null
       }
+      const unit = canonicalizeUnit(rawUnit)
+      const normDisplay = displayName?.trim().toLowerCase() ?? ''
+      const matchesRow = (row: GroceryItem) => {
+        if (ingredientId !== null) return row.ingredientId === ingredientId
+        return row.ingredientId === null && normDisplay.length > 0 && row.name.trim().toLowerCase() === normDisplay
+      }
+
+      // If an active needed row already exists in items, no-op (prevents duplicates)
+      if (list.items.some((row) => row.status === 'needed' && matchesRow(row))) {
+        return list
+      }
+
+      // If a matching row is currently in pantryCovered, promote it onto items
+      const coveredList = list.pantryCovered ?? []
+      const coveredIdx = coveredList.findIndex((row) => row.status === 'needed' && matchesRow(row))
+      if (coveredIdx !== -1) {
+        const promoted: GroceryItem = { ...coveredList[coveredIdx], pantryCovered: false }
+        return {
+          ...list,
+          items: [...list.items, promoted],
+          pantryCovered: coveredList.filter((_, idx) => idx !== coveredIdx),
+        }
+      }
+
       const master = ingredientId !== null ? ingredientMaster.find((i) => i.id === ingredientId) : undefined
       const newItem: GroceryItem = {
         id: tempId(op.opId),
         ingredientId,
-        name: master?.name ?? displayName ?? 'New item',
+        name: master?.name ?? displayName?.trim() ?? 'New item',
         // The cached ingredient master (/api/ingredients/all) is a lean
-        // payload by design (00a78.4a) and carries no brand, so an item added
+        // payload by design (§8.4a) and carries no brand, so an item added
         // offline shows none until the list round-trips. Honest null beats
         // a guess a shopper might act on in the aisle.
         preferredBrand: null,
         amountTotal,
         unit,
+        quantities: amountTotal !== null || unit !== null ? [{ amount: amountTotal, unit }] : [],
         source: 'manual',
         // Best-effort — the server resolves store/aisle from the ingredient
         // master (workers/api/src/grocery/routing.ts); duplicating that

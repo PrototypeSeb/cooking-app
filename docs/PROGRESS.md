@@ -5771,3 +5771,54 @@ Third phase of `Project Planning/Cooking-App-Expansion/PRD-EXPANSION.md`
   - Added Step 0 "Mise en place" intro screen to Cook Mode (`src/components/CookMode.tsx`): complete scaled ingredients list, interactive servings stepper (`½× / 1× / 2× / 3×`), `oz / g` mass toggle, and per-row weight unit conversion.
   - Guarded left knuckle tap and disabled Back on Step 0; enabled Back on Step 1 to return to Step 0; hidden Amounts drawer on Step 0 and revealed from Step 1 onward.
   - Unified meal planning recommendation box in `Pick.tsx`: eliminated separate Dinners / Other Meals split in favor of a single filtered Suggestions section with scoped reroll, slot badges, and quiet Batch Prep attribution.
+
+---
+
+### Session 21 — Unified Grocery Rows & Canonical Ingredient Identity (Phase 1 + Phase 2, deployed `a0c43d25`)
+
+**Goal:** Permanently eliminate grocery list multi-row unit/precision splits (`Bell Pepper` 2-checkbox clusters, `Extra Virgin Olive Oil` and `Oregano` twin pantry cards) and case/plural/unlinked ingredient drift (`D-43`, `D-44`), while keeping D1 parent tables additive (`C-1`) and IndexedDB `DB_VERSION = 1` intact (`D-26`).
+
+- **Shared canonicalization (`shared/ingredients.ts`):**
+  - Replaced fragile singularizer in `workers/api/src/shared/units.ts` with shared `singularizeWord`, `singularize`, `normalizeIngredientText`, `canonicalIngredientKey`, `canonicalizeUnit`, `isBareCountUnit`, `formatDisplayUnit`, `titleCaseIngredientName`, and `matchesIngredientSearch` (reused identically by client and Worker).
+- **Phase 1 — 1 Ingredient = 1 Grocery Row:**
+  - Added migration `0015_unified_grocery_rows.sql`: additive `grocery_items.quantities_json` (`json_valid`) + safe leaf rebuild of `grocery_item_sources` allowing multi-unit contributions per recipe.
+  - Refactored `workers/api/src/grocery/aggregate.ts`, `generate.ts`, and `routes/grocery.ts` to emit 1 `AggregatedLine` per ingredient identity with ordered `quantities`, unify `null`/`each`/`piece`/`whole` bare counts, keep distinct count units and `mass` vs. `volume` separate (`D-39`), fix `toSources` mixed-unit same-recipe addition via base-unit conversion, deduplicate `pantryCovered` 1 row per `ingredient_id`, and absorb redundant `manual` rows into matching `from_meal` rows on rebuild.
+  - Updated `grocery.add_manual` and `grocery.set_amount` in `workers/api/src/routes/ops.ts` + `src/lib/offline/optimistic.ts` so adding an item already on the needed list is a no-op and adding a `pantry_covered` item promotes it in place.
+  - Updated `src/pages/Grocery.tsx`, `src/lib/grocery-groups.ts`, `src/lib/api.ts`, and `src/blend-preview.tsx`: single 52px row per ingredient with compact pill (`1+`, `5 cloves + 1 tbsp`, `+N` overflow), deduplicated pantry-covered cards, distinct-recipe `AttributionDots`, full `WhyPanel` breakdown, and case-insensitive `clusterByName` fallback.
+- **Phase 2 — Canonical DB Identity & Leak-Proof Entrypoints:**
+  - Created `scripts/audit-ingredient-canonical-keys.ts` (`npm run db:audit-ingredients`) supporting `--local`/`--remote`, `--dry-run`/`--apply` (with `--i-have-a-backup` remote guard). Applied to local D1 (`0015` & `0016` migrated; 21 unlinked recipe rows linked, 207 canonical keys backfilled; verified 0 collisions across 468 local ingredients).
+  - Added migration `0016_ingredient_canonical_identity.sql`: additive `ingredients.canonical_key` + unique indexes `idx_ingredients_canonical_key` and `idx_ingredients_name_nocase`.
+  - Enforced canonical lookup-or-create, Title-Casing, unit canonicalization, and companion `pantry_state` creation across `authoring.ts`, `create-recipe.ts`, and `ops.ts` (`ingredient.update`).
+  - Fixed search (`>=2` chars across `name` + `aliases` in `plans.ts`, `api.ts`, `QuickAdd.tsx`, `Grocery.tsx`) and wired `ingredient_text_rules` (`link` & `split`) into `import.ts` and `generate.ts`, fixing `cleanup.ts` so `decidedKeys` only suppresses `never_purchase`.
+  - Hardened authoring UX in `AddRecipe.tsx`, `EditRecipe.tsx`, and `IngredientEditor.tsx` with canonical duplicate warnings, 1-tap links, searchable suggestions, and canonical unit datalists.
+- **Verification & Rollout:** `npm run test` (`95` test files, `1547` tests passed), `npm run typecheck:scripts`, `npx tsc --noEmit -p workers/api/tsconfig.json`, and `npm run build` passed, plus Chrome visual verification on `blend-preview.html` (`/grocery` at `390x844`). Exported remote backup `backup-pre-0015-0016.sql` (`3,077,730` bytes), merged remote duplicate `#489` (`jalapeños`) → `#222` (`Jalapeño`), applied migrations `0015` & `0016` to remote D1, backfilled `221` `canonical_key` rows (final remote dry-run: `491` master ingredients, `0` collisions, `0` remaining backfills), and deployed `cooking-app-api` version `a0c43d25-fd0c-4535-be92-42cbf9a7013c`.
+
+
+---
+
+### Session 22 — Curated Culinary Synonym Lexicon & Bounded Fuzzy Duplicate Detector (Phase 3, Verified Locally — Pending Deploy)
+
+**Goal:** Complete Phase 3 of the grocery duplication & ingredient identity overhaul (`D-45`) without bloating the household's `ingredients` table or adding any D1/IndexedDB migrations (`C-1`, `D-26`).
+
+- **Curated static culinary synonym lexicon (`shared/culinary-synonyms.ts` & `shared/culinary-synonyms.test.ts`):**
+  - Authored a zero-dependency lexicon across 13 culinary categories (~160+ curated groups, >400 canonicalized terms) covering US/UK/regional names, abbreviations, and culinary equivalents (`Green Onion`/`Scallion`/`Spring Onion`, `Cilantro`/`Fresh Coriander`, `Chickpeas`/`Garbanzo Beans`, `Bell Pepper`/`Sweet Pepper`/`Capsicum`, `Powdered Sugar`/`Confectioners' Sugar`/`Icing Sugar`, `Heavy Cream`/`Heavy Whipping Cream`/`Double Cream`, `Arugula`/`Rocket`, `Zucchini`/`Courgette`, `Eggplant`/`Aubergine`, `Baking Soda`/`Bicarbonate of Soda`, `Cornstarch`/`Cornflour`, `Soy Sauce`/`Shoyu`, `Bok Choy`/`Pak Choi`, `Roma Tomato`/`Plum Tomato`, `Jalapeño`/`Jalapeno Pepper`, `Annatto Powder (Bija)`/`Powdered Annatto`, `Black Vinegar`/`Chinkiang`, etc.).
+  - Enforced strict negative precision invariants (`Black Pepper` ≠ `Bell Pepper`, `Red Onion` ≠ `Green Onion`, `White Vinegar` ≠ `Rice Vinegar`, `Chicken Breast` ≠ `Chicken Thigh`, `Heavy Cream` ≠ `Sour Cream`, `Cilantro` ≠ `Culantro`, `Basil` ≠ `Thai Basil`, `Soy Sauce` ≠ `Dark Soy Sauce`, `Sesame Oil` ≠ `Toasted Sesame Oil`) and safe parenthetical resolution (reordered `<inner> <base>` and dual-matching bilingual parentheticals only).
+  - Exported `getSynonymGroupId`, `getSynonymGroup`, `areCulinarySynonyms`, `expandSynonymTerms` (with `>= 3` char prefix expansion), and `matchesIngredientSearchWithSynonyms`.
+- **Bounded fuzzy duplicate detector (`shared/ingredient-fuzzy.ts` & `shared/ingredient-fuzzy.test.ts`):**
+  - Implemented `damerauLevenshtein`, `isBoundedTypoMatch` (concatenation match `>= 6` chars or single differing token with `minLen >= 5` → dist `<= 1`, `minLen >= 9` → dist `<= 2`, blocked on `DIFFERENTIATOR_WORDS`, `DISTINCT_WORD_PAIRS`, and differing parentheticals), `classifyIngredientPair` (`identical` > `contained` > `synonym` > `typo`), and `findSimilarMasterMatch`.
+- **Worker & API integration:**
+  - `workers/api/src/import/match.ts` & `routes/cleanup.ts`: added `'synonym'` confidence tier (ranked below `exact`/`alias`, above `contained`, preserving ambiguous ties and `ingredient_text_rules` overrides).
+  - `workers/api/src/routes/plans.ts` & `src/lib/api.ts`: wired `matchesIngredientSearchWithSynonyms` into both online search and offline master fallback.
+  - `workers/api/src/routes/duplicates.ts`: delegated `classifyPair` to `classifyIngredientPair`, excluded already-surfaced duplicate pairs from `vague`, added `synonym` & `typo` totals, and ensured `ingredient_duplicate_dismissals` filters all tiers.
+  - `src/lib/duplicateIngredients.ts`: boosted `possible-link` ranking for culinary synonyms and bounded typos.
+- **UI authoring warnings, cleanup labels & Pantry merge:**
+  - `src/pages/IngredientCleanup.tsx`: added `"Culinary synonym"` and `"Possible typo"` labels and included `'synonym'` confidence in `"Ready to link"`.
+  - `src/pages/AddRecipe.tsx`, `src/pages/EditRecipe.tsx`, `src/pages/IngredientEditor.tsx`: surfaced non-blocking `"Similar to existing \"X\" — use that instead?"` inline suggestions with 1-tap link/open for culinary synonyms and bounded typos while preserving hard duplicate blocking on exact canonical collisions.
+  - `src/pages/IngredientEditor.tsx`: exposed `"Merge into another ingredient"` in edit mode (reached from Pantry) using the two-step confirm flow and `ingredient.merge` op.
+- **Real-catalog dry-run calibration (`scripts/audit-duplicate-candidates.ts`, `npm run db:audit-duplicates`):**
+  - Read-only `--local` (`468` ingredients, `0` dismissals): `0` active pairs surfaced; `16` raw near-edit-distance false positives blocked.
+  - Read-only `--remote` (`491` ingredients, `14` stored dismissals): `3` high-signal synonym pairs surfaced (`#59 Annatto Powder (Bija)` ↔ `#483 Powdered Annatto`, `#284 Black Vinegar` ↔ `#479 Chinkiang`, `#297 Distilled White Vinegar` ↔ `#475 White Vinegar`), `0` false positives, and `16` raw near-edit-distance false positives blocked.
+- **Verification (pending deploy approval):**
+  - `npm run test`: `97` test files, `1653` tests passed.
+  - `npx tsc --noEmit -p workers/api/tsconfig.json`, `npm run typecheck:scripts`, and `npm run build` passed cleanly (`0` errors); `npx oxlint` across all `25` Phase 3 files reported `0` errors (`6` pre-existing `react-hooks/rules-of-hooks` errors remain in untouched `src/pages/Pick.tsx`).
+  - Zero D1 migrations, zero `--remote` writes, and Worker NOT deployed yet awaiting approval.
