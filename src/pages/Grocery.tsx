@@ -20,6 +20,9 @@ import { formatDisplayUnit, type QuantityBucket } from '../../shared/ingredients
 import { useVisualViewport } from '../lib/useVisualViewport'
 import { useWakeLock } from '../lib/useWakeLock'
 import { Link } from '../router'
+import { AnimatedNumber } from '../components/AnimatedNumber'
+import { CategoryGrid } from '../components/CategoryGrid'
+import { StaplesDrawer } from '../components/StaplesDrawer'
 import { IconCheck, IconClose, IconPlus, IconRows, IconStore } from '../components/BlendIcons'
 import { QuickAdd } from '../components/QuickAdd'
 import { SkeletonBlock, SkeletonText } from '../components/Skeleton'
@@ -598,6 +601,7 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [ingredientModalId, setIngredientModalId] = useState<number | null>(null)
   const [quickAddOpen, setQuickAddOpen] = useState(false)
   const [stapleOpen, setStapleOpen] = useState(false)
+  const [openStapleCategory, setOpenStapleCategory] = useState<string | null>(null)
   const [coveredOpen, setCoveredOpen] = useState(false)
   const [cartOpen, setCartOpen] = useState(false)
   const [shopModeStores, setShopModeStores] = useState<Set<string> | null>(null)
@@ -841,6 +845,47 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
 
   const neededStaples = list.staples.filter((i) => i.status === 'needed' || animatingIds.has(i.id))
   const resolvedStaples = list.staples.filter((i) => i.status !== 'needed' && !animatingIds.has(i.id))
+  const activeNeededStaples = neededStaples.filter((i) => !animatingIds.has(i.id))
+
+  const staplesByCategory = new Map<string, GroceryItem[]>()
+  for (const staple of activeNeededStaples) {
+    const cat = staple.ingredientType ?? staple.aisle ?? 'Other'
+    if (!staplesByCategory.has(cat)) staplesByCategory.set(cat, [])
+    staplesByCategory.get(cat)!.push(staple)
+  }
+  const stapleCategoryItems = [...staplesByCategory.entries()].map(([name, catItems]) => ({
+    name,
+    count: catItems.length,
+  }))
+  const openStapleItems = openStapleCategory ? (staplesByCategory.get(openStapleCategory) ?? []) : []
+
+  const handleStapleHaveIt = (item: GroceryItem) => {
+    void submitOp('grocery.set_status', {
+      itemId: item.id,
+      status: 'skipped',
+      skipReason: 'have_it',
+    }).then((ok) => {
+      if (ok) {
+        if (openStapleCategory && (staplesByCategory.get(openStapleCategory)?.length ?? 0) <= 1) {
+          setOpenStapleCategory(null)
+        }
+        flash(`${item.name} marked have it`, {
+          action: {
+            label: 'Undo',
+            onClick: () => {
+              void Promise.all([
+                submitOp('grocery.set_status', { itemId: item.id, status: 'needed' }),
+                item.ingredientId !== null
+                  ? submitOp('pantry.set_status', { ingredientId: item.ingredientId, status: 'out_of_stock' })
+                  : Promise.resolve(true),
+              ]).then(() => load())
+            },
+          },
+        })
+        load()
+      }
+    })
+  }
 
   const cartItems = [
     ...filteredItems.filter((i) => i.status !== 'needed' && !animatingIds.has(i.id)),
@@ -860,8 +905,8 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
       <div className="flex items-center justify-between gap-2.5">
         <div className="min-w-0">
           <h1 className="text-[27px] leading-[1.05]">Grocery list</h1>
-          <p className="mt-1 text-[13px] font-semibold text-neutral-700">
-            {doneCount} of {totalTracked} in the cart
+          <p className="mt-1 text-[13px] font-semibold text-neutral-700 tabular-nums">
+            <AnimatedNumber value={doneCount} /> of <AnimatedNumber value={totalTracked} /> in the cart
           </p>
           {keepScreenOn && wakeLock.status === 'held' && (
             <p className="mt-0.5 text-[11.5px] font-semibold text-neutral-600">Screen stays on</p>
@@ -1145,32 +1190,50 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
             type="button"
             onClick={() => setStapleOpen((v) => !v)}
             aria-expanded={stapleOpen}
-            className="flex items-center justify-between gap-2 px-4 py-4 text-left text-[18px] hover:bg-neutral-50"
+            className="flex min-h-11 items-center justify-between gap-2 px-4 py-4 text-left text-[18px] hover:bg-neutral-50"
           >
-            <h2 className="text-[18px]">Staples you may be out of ({neededStaples.filter((i) => !animatingIds.has(i.id)).length})</h2>
+            <h2 className="text-[18px]">Staples you may be out of ({activeNeededStaples.length})</h2>
             <span aria-hidden className="text-[17px] text-neutral-700">
               {stapleOpen ? '−' : '+'}
             </span>
           </button>
           {stapleOpen && (
-            <ul className="flex flex-col gap-2 px-3 pb-3.5">
-              {neededStaples.map((item) => (
-                <ItemRow
-                  key={item.id}
-                  item={item}
-                  onCheckOff={handleCheckOff}
-                  onUncheck={handleUncheck}
-                  onSkipped={handleSkipped}
-                  expanded={expandedId === item.id}
-                  onToggleExpand={() => toggleExpand(item.id)}
-                  onShowIngredient={(id) => setIngredientModalId(id)}
-                  animationPhase={animatingIds.get(item.id)}
-                />
-              ))}
-            </ul>
+            <div className="flex flex-col gap-3 px-3 pb-3.5">
+              <CategoryGrid
+                ariaLabel="Staple categories"
+                categories={stapleCategoryItems}
+                selected={openStapleCategory}
+                onSelect={(name) => setOpenStapleCategory(name)}
+              />
+              <div className="flex items-center justify-between px-1 pt-0.5">
+                <p className="text-[12px] font-semibold text-neutral-600">
+                  Tap a category to check off or mark items you already have.
+                </p>
+                <Link to="/staples" className="shrink-0 text-[12px] font-bold text-accent-800 hover:underline">
+                  Full audit →
+                </Link>
+              </div>
+            </div>
           )}
         </section>
       )}
+
+      <StaplesDrawer
+        categoryName={openStapleCategory}
+        items={openStapleItems}
+        onClose={() => setOpenStapleCategory(null)}
+        onCheckOff={(item) => {
+          if (openStapleCategory && openStapleItems.length <= 1) {
+            setOpenStapleCategory(null)
+          }
+          handleCheckOff(item)
+        }}
+        onHaveIt={handleStapleHaveIt}
+        onShowIngredient={(id) => {
+          setOpenStapleCategory(null)
+          setIngredientModalId(id)
+        }}
+      />
 
       {coveredItems.length > 0 && (
         <section className="flex flex-col overflow-hidden rounded-[30px] bg-neutral-0 shadow-sm shadow-neutral-900/8">

@@ -14,6 +14,7 @@ import { NewPlanPrompt } from './components/NewPlanPrompt'
 import { PlusMenu } from './components/PlusMenu'
 import { QuickAdd, type QuickAddMode } from './components/QuickAdd'
 import { Toast, useToast } from './components/Toast'
+import { Toaster } from 'sonner'
 import { useIsDesktop } from './lib/useIsDesktop'
 
 // Phase 5 hardening: `Home` is the default landing route and stays eager
@@ -318,6 +319,20 @@ function AppShell({ onUnauthorized }: { onUnauthorized: () => void }) {
         />
       )}
       <Toast message={message} />
+      <Toaster
+        position="bottom-center"
+        offset="calc(env(safe-area-inset-bottom) + 88px)"
+        toastOptions={{
+          unstyled: true,
+          classNames: {
+            toast:
+              'flex w-fit max-w-[calc(100vw-24px)] items-center gap-3 rounded-full bg-neutral-800 px-5 py-3 text-sm font-semibold text-white shadow-lg shadow-neutral-900/25',
+            actionButton:
+              'ml-1 inline-flex min-h-8 shrink-0 items-center rounded-full bg-sage-700 px-3 text-xs font-bold text-white hover:bg-sage-600',
+            title: 'leading-snug',
+          },
+        }}
+      />
     </>
   )
 }

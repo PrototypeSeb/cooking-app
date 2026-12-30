@@ -1094,3 +1094,47 @@ describe('Grocery — UX refinements (checkbox sizing & WhyPanel redesign)', () 
     expect(screen.getByText('amount not specified')).toBeInTheDocument()
   })
 })
+
+describe('Grocery — Staples companion CategoryGrid & StaplesDrawer', () => {
+  it('groups needed staples by ingredientType in CategoryGrid, opens StaplesDrawer sorted A-Z, and marks Have it', async () => {
+    const base = makeList().items[0]
+    const list = makeList({
+      items: [],
+      staples: [
+        { ...base, id: 201, ingredientId: 501, name: 'Paprika', source: 'staple', ingredientType: 'Spices', aisle: 'Middle Aisles', status: 'needed' },
+        { ...base, id: 202, ingredientId: 502, name: 'Cumin', source: 'staple', ingredientType: 'Spices', aisle: 'Middle Aisles', status: 'needed' },
+        { ...base, id: 203, ingredientId: 503, name: 'Olive Oil', source: 'staple', ingredientType: 'Flavors', aisle: 'Middle Aisles', status: 'needed' },
+      ],
+    })
+    vi.spyOn(api, 'fetchGroceryList').mockResolvedValue(list)
+    const submitOp = vi.spyOn(api, 'submitOp').mockResolvedValue(true)
+
+    render(<Grocery onUnauthorized={vi.fn()} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: /Staples you may be out of \(3\)/ }))
+
+    // CategoryGrid tiles visible with counts
+    const spicesTile = await screen.findByRole('button', { name: /Spices/ })
+    const flavorsTile = screen.getByRole('button', { name: /Flavors/ })
+    expect(spicesTile).toHaveTextContent('2')
+    expect(flavorsTile).toHaveTextContent('1')
+    expect(screen.getByRole('link', { name: /Full audit/ })).toHaveAttribute('href', '/staples')
+
+    // Opening Spices tile opens the Base UI Drawer sorted A-Z
+    fireEvent.click(spicesTile)
+    expect(await screen.findByRole('heading', { name: 'Spices' })).toBeInTheDocument()
+    const cumin = await screen.findByText('Cumin')
+    const paprika = screen.getByText('Paprika')
+    expect(cumin.compareDocumentPosition(paprika) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+    // One-tap "Have it" skips with have_it reason (updates pantry_state)
+    fireEvent.click(screen.getByRole('button', { name: 'Have it — Cumin' }))
+    await waitFor(() =>
+      expect(submitOp).toHaveBeenCalledWith('grocery.set_status', {
+        itemId: 202,
+        status: 'skipped',
+        skipReason: 'have_it',
+      }),
+    )
+  })
+})

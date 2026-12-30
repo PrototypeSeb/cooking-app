@@ -224,6 +224,21 @@ export function looksLikeNonPhoto(url: string, mimeType?: string | null): boolea
   return false
 }
 
+const NOISE_PREFIX_RE = /\b(blackstone|nutri\s*ninja|air\s*fryer|slow\s*cooker|instant\s*pot|sheet[- ]pan|one[- ]pot|leftover|leftovers|quick|easy|homemade|simple|high[- ]protein|big\s*boy|weeknight|crispy\s*style|batch)\b/gi
+
+/** Cleans recipe title down to its core dish name for stock-photo search
+ * (e.g. "Blackstone Chicken Shawarma Plate" -> "Chicken Shawarma Plate").
+ * Returns null if stripping changes nothing or empties the string. */
+export function buildDishCoreQuery(title: string): string | null {
+  const cleaned = title
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(NOISE_PREFIX_RE, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!cleaned || cleaned.toLowerCase() === title.trim().toLowerCase()) return null
+  return cleaned
+}
+
 /** Recipe title with any word shared with its cuisine string removed —
  * the "fallback with cuisine words stripped" search query. Returns null
  * when there's no cuisine or stripping changes nothing. */
@@ -292,7 +307,7 @@ function extFromUrl(url: string): string {
 
 type MissingRecipe = { id: number; slug: string; title: string; cuisine: string | null; source_url: string | null }
 
-type SourceKind = 'og' | 'commons' | 'openverse'
+type SourceKind = 'og' | 'commons' | 'openverse' | 'pexels' | 'unsplash'
 
 type Candidate = {
   sourceKind: SourceKind
@@ -464,10 +479,74 @@ async function searchOpenverse(query: string, titleTokens: string[]): Promise<Ca
   return out
 }
 
+async function searchPexels(query: string, titleTokens: string[], apiKey: string): Promise<Candidate[]> {
+  const url = `https://api.pexels.com/v1/search?per_page=6&query=${encodeURIComponent(query)}`
+  const res = await politeFetch(url, { headers: { Authorization: apiKey } })
+  if (!res.ok) return []
+  const data = (await res.json()) as { photos?: Array<{ id?: number; url?: string; width?: number; height?: number; photographer?: string; alt?: string; src?: { large2x?: string; large?: string; original?: string } }> }
+  const out: Candidate[] = []
+  for (const p of data.photos ?? []) {
+    const directUrl = p.src?.large2x ?? p.src?.large ?? p.src?.original
+    if (!directUrl) continue
+    const vetted = await downloadAndVet(directUrl, p.width ?? null, p.height ?? null)
+    if (!vetted) continue
+    out.push({
+      sourceKind: 'pexels',
+      pageUrl: p.url ?? directUrl,
+      directUrl,
+      license: 'Pexels License',
+      licenseUrl: 'https://www.pexels.com/license/',
+      attribution: `${p.photographer || 'Unknown'} via Pexels (${p.url ?? directUrl})`,
+      licenseNote: 'Pexels License — free for personal and commercial use.',
+      width: vetted.width,
+      height: vetted.height,
+      score: scoreCandidate(titleTokens, `${p.alt ?? ''}`),
+      bytes: vetted.bytes,
+      ext: vetted.ext,
+    })
+  }
+  return out
+}
+
+async function searchUnsplash(query: string, titleTokens: string[], accessKey: string): Promise<Candidate[]> {
+  const url = `https://api.unsplash.com/search/photos?per_page=6&query=${encodeURIComponent(query)}`
+  const res = await politeFetch(url, { headers: { Authorization: `Client-ID ${accessKey}` } })
+  if (!res.ok) return []
+  const data = (await res.json()) as { results?: Array<{ width?: number; height?: number; alt_description?: string; description?: string; links?: { html?: string }; user?: { name?: string }; urls?: { regular?: string; full?: string } }> }
+  const out: Candidate[] = []
+  for (const r of data.results ?? []) {
+    const directUrl = r.urls?.regular ?? r.urls?.full
+    if (!directUrl) continue
+    const vetted = await downloadAndVet(directUrl, r.width ?? null, r.height ?? null)
+    if (!vetted) continue
+    const pageUrl = r.links?.html ?? directUrl
+    out.push({
+      sourceKind: 'unsplash',
+      pageUrl,
+      directUrl,
+      license: 'Unsplash License',
+      licenseUrl: 'https://unsplash.com/license',
+      attribution: `${r.user?.name || 'Unknown'} via Unsplash (${pageUrl})`,
+      licenseNote: 'Unsplash License — free real photography.',
+      width: vetted.width,
+      height: vetted.height,
+      score: scoreCandidate(titleTokens, `${r.alt_description ?? ''} ${r.description ?? ''}`),
+      bytes: vetted.bytes,
+      ext: vetted.ext,
+    })
+  }
+  return out
+}
+
 type RecipeCandidates = { recipeId: number; slug: string; title: string; candidates: SavedCandidate[] }
 
 async function cmdFetch(): Promise<void> {
   await mkdir(CANDIDATES_DIR, { recursive: true })
+  const pexelsKey = process.env.PEXELS_API_KEY?.trim() || ''
+  const unsplashKey = process.env.UNSPLASH_ACCESS_KEY?.trim() || ''
+  if (pexelsKey) console.log('Pexels API adapter enabled.')
+  if (unsplashKey) console.log('Unsplash API adapter enabled.')
+  if (!pexelsKey && !unsplashKey) console.log('Using Wikimedia Commons + Openverse (set PEXELS_API_KEY / UNSPLASH_ACCESS_KEY in .env for broader real food photography).')
 
   console.log('Querying remote D1 for recipes with no images row...')
   const json = await run([
@@ -481,7 +560,7 @@ async function cmdFetch(): Promise<void> {
   console.log(`${rows.length} recipes have no hero image.\n`)
 
   const allCandidates: RecipeCandidates[] = []
-  const bySourceKind: Record<SourceKind, number> = { og: 0, commons: 0, openverse: 0 }
+  const bySourceKind: Record<SourceKind, number> = { og: 0, commons: 0, openverse: 0, pexels: 0, unsplash: 0 }
   const hopeless: Array<{ slug: string; title: string; reason: string }> = []
 
   for (const [idx, recipe] of rows.entries()) {
@@ -499,10 +578,31 @@ async function cmdFetch(): Promise<void> {
       await sleep(150)
     }
 
-    const queries = [recipe.title, buildFallbackQuery(recipe.title, recipe.cuisine)].filter(
-      (q): q is string => q !== null,
-    )
+    const coreQuery = buildDishCoreQuery(recipe.title)
+    const queries = [...new Set([
+      recipe.title,
+      coreQuery,
+      buildFallbackQuery(coreQuery ?? recipe.title, recipe.cuisine),
+    ].filter((q): q is string => q !== null))]
     for (const query of queries) {
+      if (pexelsKey) {
+        try {
+          found.push(...(await searchPexels(query, titleTokens, pexelsKey)))
+        } catch (err) {
+          console.warn(`[pexels failed: ${(err as Error).message}] `)
+        }
+        await sleep(250)
+      }
+
+      if (unsplashKey) {
+        try {
+          found.push(...(await searchUnsplash(query, titleTokens, unsplashKey)))
+        } catch (err) {
+          console.warn(`[unsplash failed: ${(err as Error).message}] `)
+        }
+        await sleep(250)
+      }
+
       try {
         found.push(...(await searchCommons(query, titleTokens)))
       } catch (err) {
@@ -517,10 +617,9 @@ async function cmdFetch(): Promise<void> {
       }
       await sleep(300)
 
-      // A first query that already found something from both stock
-      // sources is enough — the fallback query exists to rescue recipes
-      // the primary query whiffed on, not to double every search.
-      if (found.some((c) => c.sourceKind === 'commons') && found.some((c) => c.sourceKind === 'openverse')) break
+      // A first query that already found multiple candidates across sources
+      // is enough — fallback queries exist to rescue whiffs.
+      if (found.length >= 4) break
     }
 
     found.sort((a, b) => b.score - a.score)
@@ -558,7 +657,7 @@ async function cmdFetch(): Promise<void> {
 
   console.log(`\n✅ Wrote ${CANDIDATES_JSON}`)
   console.log(`   ${allCandidates.length}/${rows.length} recipes got at least one candidate.`)
-  console.log(`   By source: og=${bySourceKind.og}, commons=${bySourceKind.commons}, openverse=${bySourceKind.openverse} (a recipe can count in more than one).`)
+  console.log(`   By source: og=${bySourceKind.og}, commons=${bySourceKind.commons}, openverse=${bySourceKind.openverse}, pexels=${bySourceKind.pexels}, unsplash=${bySourceKind.unsplash} (a recipe can count in more than one).`)
   console.log(`   ${hopeless.length} recipes got nothing — see the array below (also derivable from candidates.json's gaps).`)
   if (hopeless.length > 0) {
     console.log(JSON.stringify(hopeless, null, 2))
@@ -621,6 +720,8 @@ async function cmdReview(): Promise<void> {
   .kind-og { color: #2a7a3f; }
   .kind-commons { color: #1a5fb4; }
   .kind-openverse { color: #9b3fa0; }
+  .kind-pexels { color: #059669; }
+  .kind-unsplash { color: #374151; }
   .card .license { color: #665; word-break: break-word; }
   .card input[type=checkbox] { position: absolute; top: 4px; right: 4px; width: 16px; height: 16px; }
   #toolbar { position: fixed; bottom: 0; left: 0; right: 0; background: #1c1a17; color: #fff; padding: 10px 16px; display: flex; gap: 10px; align-items: center; }

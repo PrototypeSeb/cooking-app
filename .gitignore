@@ -30,6 +30,9 @@ data/images-processed/
 data/images-sourced/
 !data/images-sourced/approved.json
 
+# Meal Prep Manual bulk import working files (scraped JSON, downloaded images, contact sheet)
+data/mpm-import/
+
 # OS / editor
 .DS_Store
 Thumbs.db

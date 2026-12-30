@@ -51,7 +51,7 @@ export interface GroupModeOption<K extends string> {
 /** Filters only — the trigger badge adds sort and grouping on top. */
 export function countActiveFilters(f: RecipeFilters): number {
   let n = 0
-  if (f.mealType) n++
+  if (f.mealTypes.length > 0) n += f.mealTypes.length
   if (f.cuisine) n++
   if (f.maxCookTime !== null) n++
   if (f.attributes.length > 0) n++
@@ -289,18 +289,26 @@ export function RecipeControlsMenu<K extends string>({
           {mealTypes.length > 0 && (
             <Section title="Meal type">
               <div className="flex flex-wrap gap-2">
-                <Pill on={filters.mealType === null} onClick={() => onFiltersChange({ ...filters, mealType: null })}>
+                <Pill on={filters.mealTypes.length === 0} onClick={() => onFiltersChange({ ...filters, mealTypes: [] })}>
                   Any
                 </Pill>
-                {mealTypes.map((mt) => (
-                  <Pill
-                    key={mt}
-                    on={filters.mealType === mt}
-                    onClick={() => onFiltersChange({ ...filters, mealType: filters.mealType === mt ? null : mt })}
-                  >
-                    {mt}
-                  </Pill>
-                ))}
+                {mealTypes.map((mt) => {
+                  const on = filters.mealTypes.includes(mt)
+                  return (
+                    <Pill
+                      key={mt}
+                      on={on}
+                      onClick={() =>
+                        onFiltersChange({
+                          ...filters,
+                          mealTypes: on ? filters.mealTypes.filter((v) => v !== mt) : [...filters.mealTypes, mt],
+                        })
+                      }
+                    >
+                      {mt}
+                    </Pill>
+                  )
+                })}
               </div>
             </Section>
           )}

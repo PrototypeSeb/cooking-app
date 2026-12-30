@@ -290,3 +290,40 @@ describe('maxCookTime — the cook-time ceiling', () => {
     expect(rejectionReason(quickAndPeanutty, ctx({ rules: [PEANUT_BAN], maxCookTime: 30 }))).toBe('never_recommend')
   })
 })
+
+describe('mealTypes — dish-style filter', () => {
+  it('filters non-component slots to selected dish styles', () => {
+    const soup = candidate({ recipeId: 1, mealType: 'Soup' })
+    const pasta = candidate({ recipeId: 2, mealType: 'Pasta/Noodle' })
+    const sandwich = candidate({ recipeId: 3, mealType: 'Sandwich/Wrap' })
+    const eligible = eligibleCandidates([soup, pasta, sandwich], ctx({ slot: 'dinner', mealTypes: ['Soup', 'Pasta/Noodle'] }))
+    expect(eligible.map((c) => c.recipeId)).toEqual([1, 2])
+  })
+
+  it('does not filter batch_prep components by dish style', () => {
+    const comp = candidate({ recipeId: 10, isComponent: true, mealType: 'Side' })
+    expect(rejectionReason(comp, ctx({ slot: 'batch_prep', mealTypes: ['Soup'] }))).toBeNull()
+  })
+
+  it('keeps dietary hard rules higher priority than mealTypes', () => {
+    const peanutSoup = candidate({ recipeId: 9, mealType: 'Soup', ingredients: [{ id: 101, containsAllergens: ['peanuts'] }] })
+    expect(rejectionReason(peanutSoup, ctx({ rules: [PEANUT_BAN], mealTypes: ['Soup'] }))).toBe('never_recommend')
+  })
+
+  it('drops mealTypes under surprise-me while keeping hard rules enforced', () => {
+    const main = candidate({ recipeId: 1, mealType: 'Main' })
+    const peanutSoup = candidate({ recipeId: 9, mealType: 'Soup', ingredients: [{ id: 101, containsAllergens: ['peanuts'] }] })
+    const result = buildShortlist({
+      candidates: [main, peanutSoup],
+      rules: [PEANUT_BAN],
+      inputs: { ...DEFAULT_INPUTS, dinners: 1, lunches: 0, batchPrep: 0, mealTypes: ['Soup'] },
+      alreadyPlanned: [],
+      locked: [],
+      exclude: [],
+      seed: 1,
+      now: new Date('2026-08-07T12:00:00Z'),
+      surprise: true,
+    })
+    expect(result.cards.map((c) => c.candidate.recipeId)).toEqual([1])
+  })
+})

@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { fetchPantry, submitOp, UnauthorizedError, type Pantry, type PantryItem } from '../lib/api'
+import { locationTint } from '../lib/grocery-groups'
 import { Link } from '../router'
-import { IconRefresh } from '../components/BlendIcons'
+import { AnimatedNumber } from '../components/AnimatedNumber'
+import { CategoryGrid } from '../components/CategoryGrid'
+import { getCategoryIcon, IconRefresh } from '../components/BlendIcons'
 import { SkeletonBlock, SkeletonText } from '../components/Skeleton'
 import { Toast, useToast } from '../components/Toast'
 
@@ -80,6 +83,7 @@ export function StaplesPass({ onUnauthorized }: { onUnauthorized: () => void }) 
   const [error, setError] = useState(false)
   const [busy, setBusy] = useState(false)
   const [openCategory, setOpenCategory] = useState<string | null>(null)
+  const panelRef = useRef<HTMLDivElement | null>(null)
   const { message, flash } = useToast()
   /**
    * Ids marked during THIS sitting, so a row disappears the moment it is
@@ -112,13 +116,26 @@ export function StaplesPass({ onUnauthorized }: { onUnauthorized: () => void }) 
     return pantry.categories
       .map((c) => ({
         name: c.name,
-        items: c.items.filter((i) => isUnauditedStaple(i) && !doneIds.has(i.ingredientId)),
+        items: c.items
+          .filter((i) => isUnauditedStaple(i) && !doneIds.has(i.ingredientId))
+          .sort((a, b) => a.name.localeCompare(b.name)),
       }))
       .filter((g) => g.items.length > 0)
       .sort((a, b) => b.items.length - a.items.length || a.name.localeCompare(b.name))
   }, [pantry, doneIds])
 
+  const activeGroup = groups.find((g) => g.name === openCategory) ?? null
   const remaining = groups.reduce((n, g) => n + g.items.length, 0)
+
+  function handleSelectCategory(name: string) {
+    const next = openCategory === name ? null : name
+    setOpenCategory(next)
+    if (next && typeof window !== 'undefined') {
+      requestAnimationFrame(() => {
+        panelRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })
+      })
+    }
+  }
 
   async function markOne(item: PantryItem) {
     setBusy(true)
@@ -126,24 +143,55 @@ export function StaplesPass({ onUnauthorized }: { onUnauthorized: () => void }) 
     setBusy(false)
     if (ok) {
       setDoneIds((prev) => new Set(prev).add(item.ingredientId))
-      flash(`${item.name} — got it`)
+      flash(`${item.name} — got it`, {
+        action: {
+          label: 'Undo',
+          onClick: () => {
+            void submitOp('pantry.set_status', { ingredientId: item.ingredientId, status: 'out_of_stock' }).then((undone) => {
+              if (undone) {
+                setDoneIds((prev) => {
+                  const next = new Set(prev)
+                  next.delete(item.ingredientId)
+                  return next
+                })
+              }
+            })
+          },
+        },
+      })
     }
   }
 
   async function markGroup(name: string, items: PantryItem[]) {
+    const ids = items.map((i) => i.ingredientId)
     setBusy(true)
     const ok = await submitOp('pantry.bulk_set_status', {
-      ingredientIds: items.map((i) => i.ingredientId),
+      ingredientIds: ids,
       status: 'in_stock',
     })
     setBusy(false)
     if (ok) {
       setDoneIds((prev) => {
         const next = new Set(prev)
-        for (const i of items) next.add(i.ingredientId)
+        for (const id of ids) next.add(id)
         return next
       })
-      flash(`Marked ${items.length} in ${name}`)
+      flash(`Marked ${items.length} in ${name}`, {
+        action: {
+          label: 'Undo',
+          onClick: () => {
+            void submitOp('pantry.bulk_set_status', { ingredientIds: ids, status: 'out_of_stock' }).then((undone) => {
+              if (undone) {
+                setDoneIds((prev) => {
+                  const next = new Set(prev)
+                  for (const id of ids) next.delete(id)
+                  return next
+                })
+              }
+            })
+          },
+        },
+      })
     }
   }
 
@@ -191,10 +239,14 @@ export function StaplesPass({ onUnauthorized }: { onUnauthorized: () => void }) 
         </div>
       </div>
 
-      <p className="text-[13px] leading-[1.5] font-semibold text-neutral-700">
-        {remaining === 0
-          ? 'Nothing left — every staple has been looked at.'
-          : `${remaining} staples are marked out of stock and keep appearing on the list.`}
+      <p className="text-[13px] leading-[1.5] font-semibold text-neutral-700 tabular-nums">
+        {remaining === 0 ? (
+          'Nothing left — every staple has been looked at.'
+        ) : (
+          <>
+            <AnimatedNumber value={remaining} /> staples are marked out of stock and keep appearing on the list.
+          </>
+        )}
       </p>
 
       {remaining > 0 && (
@@ -204,43 +256,51 @@ export function StaplesPass({ onUnauthorized }: { onUnauthorized: () => void }) 
         </p>
       )}
 
-      {groups.map((group) => {
-        const open = openCategory === group.name
-        return (
-          <section key={group.name} className="flex flex-col overflow-hidden rounded-[26px] bg-neutral-0 shadow-sm shadow-neutral-900/8">
-            <button
-              type="button"
-              onClick={() => setOpenCategory(open ? null : group.name)}
-              aria-expanded={open}
-              className="flex min-h-11 items-center justify-between gap-2 px-4 py-3.5 text-left hover:bg-neutral-50"
-            >
-              <h2 className="text-[17px]">
-                {group.name} ({group.items.length})
-              </h2>
-              <span aria-hidden className="text-[17px] text-neutral-700">
-                {open ? '−' : '+'}
+      {groups.length > 0 && (
+        <CategoryGrid
+          ariaLabel="Staple categories"
+          categories={groups.map((g) => ({ name: g.name, count: g.items.length }))}
+          selected={openCategory}
+          onSelect={handleSelectCategory}
+        />
+      )}
+
+      <div ref={panelRef}>
+        {activeGroup && (
+          <section className="flex flex-col overflow-hidden rounded-[26px] bg-neutral-0 shadow-sm shadow-neutral-900/8">
+            <div className="flex items-center gap-2.5 px-4 pt-4 pb-2">
+              <span
+                aria-hidden="true"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full"
+                style={{
+                  backgroundColor: `${locationTint(activeGroup.name)}20`,
+                  color: locationTint(activeGroup.name),
+                }}
+              >
+                {getCategoryIcon(activeGroup.name, { size: 17, strokeWidth: 2.2 })}
               </span>
-            </button>
-            {open && (
-              <div className="flex flex-col gap-2 px-3 pb-3.5">
-                <button
-                  type="button"
-                  onClick={() => markGroup(group.name, group.items)}
-                  disabled={busy}
-                  className="inline-flex min-h-11 items-center justify-center rounded-full bg-neutral-200 px-4 text-[12.5px] font-bold text-neutral-900 hover:bg-neutral-300 disabled:opacity-50"
-                >
-                  I have all {group.items.length} of these
-                </button>
-                <ul className="flex flex-col gap-2">
-                  {group.items.map((item) => (
-                    <StapleRow key={item.ingredientId} item={item} busy={busy} onHaveIt={() => markOne(item)} />
-                  ))}
-                </ul>
-              </div>
-            )}
+              <h2 className="text-[17px]">
+                {activeGroup.name} ({activeGroup.items.length})
+              </h2>
+            </div>
+            <div className="flex flex-col gap-2 px-3 pb-3.5">
+              <button
+                type="button"
+                onClick={() => markGroup(activeGroup.name, activeGroup.items)}
+                disabled={busy}
+                className="inline-flex min-h-11 items-center justify-center rounded-full bg-neutral-200 px-4 text-[12.5px] font-bold text-neutral-900 hover:bg-neutral-300 disabled:opacity-50"
+              >
+                I have all {activeGroup.items.length} of these
+              </button>
+              <ul className="flex flex-col gap-2">
+                {activeGroup.items.map((item) => (
+                  <StapleRow key={item.ingredientId} item={item} busy={busy} onHaveIt={() => markOne(item)} />
+                ))}
+              </ul>
+            </div>
           </section>
-        )
-      })}
+        )}
+      </div>
 
       {remaining === 0 && (
         <p className="rounded-[26px] bg-neutral-0 p-6 text-center text-[13px] font-semibold text-neutral-700 shadow-sm shadow-neutral-900/8">

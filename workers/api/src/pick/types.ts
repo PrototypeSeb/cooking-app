@@ -59,6 +59,8 @@ export interface PickInputs {
   snacks: number
   /** Multi-select chips. Empty = no cuisine preference at all, NOT "exclude everything". */
   cuisines: string[]
+  /** Multi-select dish-style filter (`recipes.meal_type`: Soup, Sandwich/Wrap, Pasta/Noodle, etc.). Empty = any dish style. */
+  mealTypes: string[]
   /** §6.4 input 3 — a composition target for the shortlist, not a per-recipe preference. */
   effortMix: { low: number; project: number } | null
   /** Ingredient ids to use up (leftovers) and on special — scored identically, sourced differently. */
@@ -80,6 +82,7 @@ export const DEFAULT_INPUTS: PickInputs = {
   breakfasts: 0,
   snacks: 0,
   cuisines: [],
+  mealTypes: [],
   effortMix: null,
   useUp: [],
   onSpecial: [],

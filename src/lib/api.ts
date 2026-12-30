@@ -544,6 +544,9 @@ export interface GroceryItem {
   /** Session 9: `ingredients.preferred_brand`, resolved through the join.
    * Null for a free-text line, which has no ingredient to carry one. */
   preferredBrand: string | null
+  /** Canonical pantry category (`ingredients.ingredient_type`), used to
+   * group staples in Grocery's companion CategoryGrid + StaplesDrawer. */
+  ingredientType?: string | null
   // §8.4: "pantry state for anything on the list" — Phase 2B addition.
   pantryStatus: PantryStatus | null
   sources: GrocerySourceView[]
@@ -1063,6 +1066,7 @@ export interface PickRequest {
   /** Snack-, dessert- and side-shaped recipes for the Snacks & Extras section. */
   snacks?: number
   cuisines?: string[]
+  mealTypes?: string[]
   effortMix?: { low: number; project: number } | null
   useUp?: number[]
   onSpecial?: number[]
@@ -1080,6 +1084,7 @@ export interface PickRequest {
 
 export interface PickOptions {
   cuisines: { name: string; count: number }[]
+  mealTypes?: { name: string; count: number }[]
   equipment: { name: string; count: number }[]
   effortCounts: Record<EffortTier, number>
 }

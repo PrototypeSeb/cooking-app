@@ -70,8 +70,8 @@ describe('countActiveControls', () => {
   })
 
   it('sums filters, sort and grouping together', () => {
-    const filters: RecipeFilters = { ...DEFAULT_FILTERS, mealType: 'Main', cuisine: 'Thai', attributes: ['Fast'] }
-    expect(countActiveControls(filters, 'az', true)).toBe(5)
+    const filters: RecipeFilters = { ...DEFAULT_FILTERS, mealTypes: ['Main', 'Soup'], cuisine: 'Thai', attributes: ['Fast'] }
+    expect(countActiveControls(filters, 'az', true)).toBe(6)
   })
 })
 
@@ -108,16 +108,16 @@ describe('RecipeControlsMenu', () => {
     expect(props.onGroupChange).toHaveBeenCalledWith(null)
   })
 
-  it('applies a meal-type filter', () => {
+  it('applies a meal-type filter (multi-select)', () => {
     const props = setup()
     fireEvent.click(screen.getByRole('button', { name: 'Snack' }))
-    expect(props.onFiltersChange).toHaveBeenCalledWith(expect.objectContaining({ mealType: 'Snack' }))
+    expect(props.onFiltersChange).toHaveBeenCalledWith(expect.objectContaining({ mealTypes: ['Snack'] }))
   })
 
   it('clears a meal-type filter when the active chip is tapped again', () => {
-    const props = setup({ filters: { ...DEFAULT_FILTERS, mealType: 'Snack' } })
+    const props = setup({ filters: { ...DEFAULT_FILTERS, mealTypes: ['Snack'] } })
     fireEvent.click(screen.getByRole('button', { name: 'Snack' }))
-    expect(props.onFiltersChange).toHaveBeenCalledWith(expect.objectContaining({ mealType: null }))
+    expect(props.onFiltersChange).toHaveBeenCalledWith(expect.objectContaining({ mealTypes: [] }))
   })
 
   it('offers cook time as discrete chips rather than a range slider', () => {

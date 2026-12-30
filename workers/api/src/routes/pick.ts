@@ -229,6 +229,7 @@ export async function postPick(db: D1Database, body: PickRequestBody, now = new 
     // same clamp-rather-than-reject reasoning as the three above.
     breakfasts: clamp(body.breakfasts ?? DEFAULT_INPUTS.breakfasts, 0, 14),
     snacks: clamp(body.snacks ?? DEFAULT_INPUTS.snacks, 0, 14),
+    mealTypes: Array.isArray(body.mealTypes) ? body.mealTypes.filter((v): v is string => typeof v === 'string') : [],
     // Explicit rather than left to the spread above: a body that carries
     // the key with an `undefined` value would otherwise overwrite the
     // default with `undefined`, and every downstream check is `!== null`.
@@ -318,10 +319,13 @@ function clamp(n: number, min: number, max: number): number {
  * hardcoded chip list would reintroduce exactly that drift.
  */
 export async function getPickOptions(db: D1Database): Promise<Response> {
-  const [cuisines, equipment, recipes] = await Promise.all([
+  const [cuisines, mealTypes, equipment, recipes] = await Promise.all([
     db
       .prepare(`SELECT cuisine, COUNT(*) AS n FROM recipes WHERE is_component = 0 AND cuisine IS NOT NULL GROUP BY cuisine ORDER BY n DESC;`)
       .all<{ cuisine: string; n: number }>(),
+    db
+      .prepare(`SELECT meal_type, COUNT(*) AS n FROM recipes WHERE is_component = 0 AND meal_type IS NOT NULL GROUP BY meal_type ORDER BY n DESC;`)
+      .all<{ meal_type: string; n: number }>(),
     db.prepare(`SELECT equipment FROM recipes WHERE is_component = 0;`).all<{ equipment: string }>(),
     db
       .prepare(`SELECT attributes, cook_time_minutes FROM recipes WHERE is_component = 0;`)
@@ -345,6 +349,7 @@ export async function getPickOptions(db: D1Database): Promise<Response> {
 
   return Response.json({
     cuisines: cuisines.results.map((c) => ({ name: c.cuisine, count: c.n })),
+    mealTypes: mealTypes.results.map((m) => ({ name: m.meal_type, count: m.n })),
     equipment: [...equipmentCounts.entries()].sort((a, b) => b[1] - a[1]).map(([name, count]) => ({ name, count })),
     effortCounts,
     slots: ['dinner', 'lunch', 'batch_prep', 'breakfast', 'snack'] satisfies Slot[],

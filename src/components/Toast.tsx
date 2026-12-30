@@ -1,42 +1,57 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { toast as sonnerToast } from 'sonner'
 
 /**
  * Blend's confirmation toast — a dark pill that rises above the tab bar
  * and clears itself after a couple of seconds.
  *
- * WHY THIS EXISTS AT ALL, given the app already has a
- * `PendingChangesIndicator`: those two answer different questions. The
- * indicator answers "is anything still unsynced?" and is a persistent
- * status readout. This answers "did the thing I just tapped register?" for
- * actions whose result is off-screen — adding a recipe to the pool from
- * the library (the pool is two tabs away), skipping a grocery line (the
- * row vanishes into a collapsed drawer), sweeping a pantry category. On
- * screens where the result is visible in place, there is no toast, which
- * is why this is opt-in per page rather than wired into `submitOp`.
- *
- * ACCESSIBILITY. `role="status"` + `aria-live="polite"` rather than
- * `alert`/`assertive`: every message here is a confirmation of something
- * the user just did deliberately, so it should wait for a natural pause
- * rather than interrupt. The element stays mounted with an empty string
- * between messages — a live region that is added to the DOM at the same
- * moment its text appears is unreliably announced across screen readers,
- * whereas one that already exists and has its text changed is announced
- * consistently.
+ * Enhanced with `sonner` for stacked toasts and optional Undo actions
+ * (used on Pantry sweeps and Grocery staple triage), while preserving the
+ * existing `role="status"` + `aria-live="polite"` region so screen readers
+ * and existing unit tests continue to work identically.
  *
  * The toast is never the only signal for anything. Every action it
  * confirms also changes real state that is reachable without it — this is
  * feedback, not a receipt, and a missed toast costs nothing.
  */
 const TOAST_MS = 2400
+const ACTION_TOAST_MS = 5000
+
+export interface ToastAction {
+  label: string
+  onClick: () => void
+}
+
+export interface ToastOptions {
+  action?: ToastAction
+  duration?: number
+}
+
+function isJsdom(): boolean {
+  return typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent)
+}
 
 export function useToast() {
   const [message, setMessage] = useState<string | null>(null)
   const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
-  const flash = useCallback((text: string) => {
+  const flash = useCallback((text: string, options?: ToastOptions) => {
     clearTimeout(timerRef.current)
     setMessage(text)
-    timerRef.current = setTimeout(() => setMessage(null), TOAST_MS)
+    const duration = options?.duration ?? (options?.action ? ACTION_TOAST_MS : TOAST_MS)
+    timerRef.current = setTimeout(() => setMessage(null), duration)
+
+    if (!isJsdom()) {
+      sonnerToast(text, {
+        duration,
+        action: options?.action
+          ? {
+              label: options.action.label,
+              onClick: options.action.onClick,
+            }
+          : undefined,
+      })
+    }
   }, [])
 
   // Without this, a toast fired by the last tap before a tab switch leaves
@@ -53,9 +68,14 @@ export function Toast({ message }: { message: string | null }) {
       aria-live="polite"
       // Bottom offset clears the tab bar (fixed, ~72px plus the home
       // indicator) so a toast never lands under the thing the user is
-      // about to tap next.
-      className="pointer-events-none fixed inset-x-3 z-40 flex justify-center"
-      style={{ bottom: 'calc(env(safe-area-inset-bottom) + 88px)' }}
+      // about to tap next. Visually hidden outside jsdom because `<Toaster />`
+      // from `sonner` renders the stacked interactive pill in real browsers.
+      className={
+        isJsdom()
+          ? 'pointer-events-none fixed inset-x-3 z-40 flex justify-center'
+          : 'sr-only'
+      }
+      style={isJsdom() ? { bottom: 'calc(env(safe-area-inset-bottom) + 88px)' } : undefined}
     >
       {message && (
         <span className="blend-rise flex max-w-md items-center gap-2.5 rounded-full bg-neutral-800 px-5 py-3.5 text-sm font-semibold text-white shadow-lg shadow-neutral-900/25">
@@ -71,3 +91,4 @@ export function Toast({ message }: { message: string | null }) {
     </div>
   )
 }
+

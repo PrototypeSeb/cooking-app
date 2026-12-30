@@ -59,13 +59,16 @@ describe('applyFilters', () => {
     expect(applyFilters(recipes, { ...DEFAULT_FILTERS, query: 'chicken' }).map((r) => r.id)).toEqual([3])
   })
 
-  it('filters by meal type and cuisine', () => {
+  it('filters by meal types (multi-select OR) and cuisine', () => {
     const recipes = [
       recipe({ id: 1, mealType: 'Breakfast', cuisine: 'American' }),
-      recipe({ id: 2, mealType: 'Main', cuisine: 'Mexican' }),
+      recipe({ id: 2, mealType: 'Soup', cuisine: 'Mexican' }),
+      recipe({ id: 3, mealType: 'Sandwich/Wrap', cuisine: 'American' }),
+      recipe({ id: 4, mealType: 'Main', cuisine: 'Mexican' }),
     ]
-    expect(applyFilters(recipes, { ...DEFAULT_FILTERS, mealType: 'Breakfast' }).map((r) => r.id)).toEqual([1])
-    expect(applyFilters(recipes, { ...DEFAULT_FILTERS, cuisine: 'Mexican' }).map((r) => r.id)).toEqual([2])
+    expect(applyFilters(recipes, { ...DEFAULT_FILTERS, mealTypes: ['Breakfast'] }).map((r) => r.id)).toEqual([1])
+    expect(applyFilters(recipes, { ...DEFAULT_FILTERS, mealTypes: ['Soup', 'Sandwich/Wrap'] }).map((r) => r.id)).toEqual([2, 3])
+    expect(applyFilters(recipes, { ...DEFAULT_FILTERS, cuisine: 'Mexican' }).map((r) => r.id)).toEqual([2, 4])
   })
 
   it('includes unknown-cook-time recipes by default under a max-time filter', () => {

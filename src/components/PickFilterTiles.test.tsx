@@ -80,7 +80,7 @@ describe('PickFilterTiles — Cuisine / Meal Type / Time apply immediately', () 
     }
   })
 
-  it('picking a meal-type chip calls onToggleSlot with the slot value, not the display label', () => {
+  it('picking a meal-type slot chip calls onToggleSlot with the slot value, not the display label', () => {
     const onToggleSlot = vi.fn()
     render(<PickFilterTiles {...baseProps({ onToggleSlot })} />)
 
@@ -88,6 +88,30 @@ describe('PickFilterTiles — Cuisine / Meal Type / Time apply immediately', () 
     fireEvent.click(screen.getByRole('button', { name: 'Lunch' }))
 
     expect(onToggleSlot).toHaveBeenCalledWith('lunch')
+  })
+
+  it('shows Dish Style chips (Soup, Sandwich/Wrap, Pasta/Noodle, etc.) and calls onToggleMealType', () => {
+    const onToggleMealType = vi.fn()
+    render(
+      <PickFilterTiles
+        {...baseProps({
+          mealTypeOptions: [
+            { name: 'Soup', count: 11 },
+            { name: 'Sandwich/Wrap', count: 31 },
+            { name: 'Pasta/Noodle', count: 22 },
+          ],
+          mealTypes: ['Soup'],
+          onToggleMealType,
+        })}
+      />,
+    )
+
+    expect(screen.getByRole('button', { name: 'Meal Type — 1 selected' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Meal Type — 1 selected' }))
+    expect(screen.getByText('DISH STYLE')).toBeInTheDocument()
+    expect(screen.getByText('MEAL SLOT')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Pasta\/Noodle/ }))
+    expect(onToggleMealType).toHaveBeenCalledWith('Pasta/Noodle')
   })
 
   it('tapping Time opens the time chips and picking one calls onPickTime with the minute value', () => {

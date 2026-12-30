@@ -6,7 +6,18 @@ building a feature. Do not re-derive decisions already logged there (§13).
 The Cooking App Expansion has been fully promoted into `docs/PRD.md` as the
 single source of truth.
 
-## Current state (2026-12-14, Session 22 — Culinary Synonym Lexicon & Fuzzy Duplicate Detector, deployed `5309646a`)
+## Current state (2026-12-30, Session 23 — Meal Type Filter, CategoryGrid & Staples Drawer, UI Libraries, and 369 Meal Prep Manual Recipes, deployed `17cf83f6`)
+
+Read the newest `docs/PROGRESS.md` entry ("Session 23 — Meal Type Filter, Pantry CategoryGrid, Grocery Staples Drawer & Meal Prep Manual Bulk Import").
+Session 23 shipped with **zero D1 migrations** and **zero IndexedDB schema changes**, deployed Worker version `17cf83f6-23da-4863-88b3-40e7a97bab73`, and loaded 369 Meal Prep Manual recipes (368 hero images in R2) into live production D1:
+- **Approved UI libraries added (`package.json`):** `@base-ui/react` (`1.10.0`, Drawers), `sonner` (stacked Undo toasts), `@number-flow/react` (wrapped in `src/components/AnimatedNumber.tsx` with bare text fallback in SSR/jsdom/reduced-motion).
+- **Comprehensive Meal Type filter (Pick + Recipes):** Dish-style filter (`mealTypes: string[]` across all 11 canonical `recipes.meal_type` values) wired into `workers/api/src/pick/{types,constraints,shortlist}.ts` and `routes/pick.ts` (pre-scoring filter, `batch_prep` exempt, dropped under `surprise: true`, dietary hard rules first), `PickFilterTiles.tsx` (Dish Style + Meal Slot sections), `Pick.tsx` (smart slot auto-scoping so picking `Soup` targets Dinner/Lunch only; `pickSession.ts` bumped to `v5`), and multi-select `mealTypes` parity in `RecipeFilters` / `RecipeControlsMenu.tsx` / `RecipeLibrary.tsx`.
+- **Shared `CategoryGrid` + Pantry (Option A) + Grocery Staples Companion + `StaplesPass`:** Created `src/components/CategoryGrid.tsx` (3-col mobile / 4-col sm / 6-col lg, kitchen-zone order, icon + `locationTint` coding, WCAG AA light-ground labels). Upgraded `Pantry.tsx` (grid + inline panel below + `All/Out/Have` chips + Undo bulk sweeps), `routes/grocery.ts` (`ingredientType`), `StaplesDrawer.tsx` (`@base-ui/react/drawer` swipeable bottom sheet, A–Z sorted, checkbox + `"Have it"` with Undo toast), `Grocery.tsx` (`CategoryGrid` + `StaplesDrawer` + `Full audit →`), and `StaplesPass.tsx`.
+- **Real-photo upgrades (`D-6` / `D-32`, strictly real photos only):** Added inline `"Paste URL"` form in `PhotoStrip.tsx` (reusing SSRF-hardened `uploadRecipePhoto`). Upgraded `scripts/source-images.ts` with optional `PEXELS_API_KEY` / `UNSPLASH_ACCESS_KEY` adapters and `buildDishCoreQuery()`.
+- **Meal Prep Manual bulk import (`scripts/import-mealprepmanual.ts` + `npm run import:mpm`):** Robots.txt-compliant HTML archive crawler (never `/wp-json/`), WPRM `\u2063` Unicode stripping, `matchDescriptor` reuse (**84% auto-match** across 5,081 lines), `>= 5` uses threshold for new master rows (38 new master ingredients created, all with companion `pantry_state` rows), D6 peanut auto-exclusion (32 excluded) & pork allergen tagging (8 pork-tagged new rows; `Turkey Kielbasa Sausage` excluded from pork tag), `Buffet Prep` → 6 `is_component = 1` rows (`keeps_days = 5`), 354 `Freezer Friendly` recipes preserved with `Batch Prep` attributes and yield/freezer/reheating notes.
+- **Live remote D1 totals:** **622 recipes** (577 meals + 45 components), **491 / 622 with hero photos (79% coverage)**, 0 components missing `component_stock`, 529 ingredients (4 pre-existing legacy rows `#390–393` without `pantry_state`; 0 missing from new import).
+
+### Earlier state — Session 22 (2026-12-14, Culinary Synonym Lexicon & Fuzzy Duplicate Detector, deployed `5309646a`)
 
 Read the newest `docs/PROGRESS.md` entry ("Session 22 — Curated Culinary Synonym Lexicon & Bounded Fuzzy Duplicate Detector").
 Session 22 shipped Phase 3 (`D-45`) with zero D1 migrations and zero IndexedDB schema changes, and deployed Worker version `5309646a-6190-48d8-8cd0-13dd3f4fcfd7`:

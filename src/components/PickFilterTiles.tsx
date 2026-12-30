@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import type { PickSlot } from '../lib/api'
+import { MEAL_TYPES } from '../lib/mealTypes'
 import { SLOT_LABELS, SLOT_ORDER } from '../lib/slots'
 import { IconClock, IconCutlery, IconFlag } from './BlendIcons'
 import { IngredientMultiSelect } from './IngredientMultiSelect'
@@ -81,6 +82,9 @@ export function PickFilterTiles({
   cuisineOptions,
   cuisines,
   onToggleCuisine,
+  mealTypeOptions = [],
+  mealTypes = [],
+  onToggleMealType,
   slots,
   onToggleSlot,
   maxCookTime,
@@ -96,6 +100,9 @@ export function PickFilterTiles({
   cuisineOptions: { name: string; count: number }[]
   cuisines: string[]
   onToggleCuisine: (name: string) => void
+  mealTypeOptions?: { name: string; count: number }[]
+  mealTypes?: string[]
+  onToggleMealType?: (name: string) => void
   slots: PickSlot[]
   onToggleSlot: (slot: PickSlot) => void
   maxCookTime: number | null
@@ -112,9 +119,12 @@ export function PickFilterTiles({
 }) {
   const [open, setOpen] = useState<Facet | null>(null)
 
+  const dishStyleOptions =
+    mealTypeOptions.length > 0 ? mealTypeOptions : MEAL_TYPES.map((name) => ({ name, count: 0 }))
+
   const tiles: Array<{ key: Facet; label: string; icon: ReactNode; count: number }> = [
     { key: 'cuisine', label: 'Cuisine', icon: <IconFlag size={20} />, count: cuisines.length },
-    { key: 'mealType', label: 'Meal Type', icon: <IconCutlery size={20} />, count: slots.length },
+    { key: 'mealType', label: 'Meal Type', icon: <IconCutlery size={20} />, count: slots.length + mealTypes.length },
     { key: 'time', label: 'Time', icon: <IconClock size={20} />, count: maxCookTime !== null ? 1 : 0 },
     { key: 'useUp', label: 'Use Up', icon: <IconUseUp size={20} />, count: useUp.length },
     { key: 'onSpecial', label: 'On Special', icon: <IconOnSpecial size={20} />, count: onSpecial.length },
@@ -173,12 +183,47 @@ export function PickFilterTiles({
           )}
 
           {open === 'mealType' && (
-            <div className="flex flex-wrap gap-1.5">
-              {SLOT_ORDER.map((slot) => (
-                <button key={slot} type="button" aria-pressed={slots.includes(slot)} onClick={() => onToggleSlot(slot)} className={chipClass(slots.includes(slot))}>
-                  {SLOT_LABELS[slot]}
-                </button>
-              ))}
+            <div className="flex flex-col gap-3">
+              {onToggleMealType && (
+                <div className="flex flex-col gap-1.5">
+                  <span className="px-0.5 text-[10px] font-extrabold tracking-[0.1em] text-neutral-600">DISH STYLE</span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {dishStyleOptions.map((mt) => {
+                      const on = mealTypes.includes(mt.name)
+                      return (
+                        <button
+                          key={mt.name}
+                          type="button"
+                          aria-pressed={on}
+                          onClick={() => onToggleMealType(mt.name)}
+                          className={chipClass(on)}
+                        >
+                          <span>{mt.name}</span>
+                          {mt.count > 0 && (
+                            <span
+                              className={`ml-1.5 text-[11px] font-bold tabular-nums ${
+                                on ? 'text-sage-100' : 'text-neutral-600'
+                              }`}
+                            >
+                              {mt.count}
+                            </span>
+                          )}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
+              <div className="flex flex-col gap-1.5">
+                <span className="px-0.5 text-[10px] font-extrabold tracking-[0.1em] text-neutral-600">MEAL SLOT</span>
+                <div className="flex flex-wrap gap-1.5">
+                  {SLOT_ORDER.map((slot) => (
+                    <button key={slot} type="button" aria-pressed={slots.includes(slot)} onClick={() => onToggleSlot(slot)} className={chipClass(slots.includes(slot))}>
+                      {SLOT_LABELS[slot]}
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
           )}
 

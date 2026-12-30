@@ -165,9 +165,15 @@ function loadStoredFilters(): RecipeFilters {
   try {
     const raw = sessionStorage.getItem(FILTERS_STORAGE_KEY)
     if (!raw) return DEFAULT_FILTERS
+    const parsed = JSON.parse(raw) as Partial<RecipeFilters> & { mealType?: string | null }
+    const migratedMealTypes = Array.isArray(parsed.mealTypes)
+      ? parsed.mealTypes
+      : typeof parsed.mealType === 'string' && parsed.mealType
+        ? [parsed.mealType]
+        : []
     // Spread over DEFAULT_FILTERS, not just the parsed value — a future
     // field added to RecipeFilters shouldn't crash on a stale stored shape.
-    return { ...DEFAULT_FILTERS, ...JSON.parse(raw) }
+    return { ...DEFAULT_FILTERS, ...parsed, mealTypes: migratedMealTypes }
   } catch {
     return DEFAULT_FILTERS
   }

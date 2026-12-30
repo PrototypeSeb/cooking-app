@@ -18,6 +18,8 @@ export function PhotoStrip({ slug, onHeroChanged }: { slug: string; onHeroChange
   const [photos, setPhotos] = useState<RecipePhoto[] | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [urlOpen, setUrlOpen] = useState(false)
+  const [imageUrlInput, setImageUrlInput] = useState('')
 
   async function refresh() {
     try {
@@ -47,6 +49,24 @@ export function PhotoStrip({ slug, onHeroChanged }: { slug: string; onHeroChange
     setBusy(false)
   }
 
+  async function handlePasteUrl(e: React.FormEvent) {
+    e.preventDefault()
+    const trimmed = imageUrlInput.trim()
+    if (!trimmed) return
+    setBusy(true)
+    setError(null)
+    try {
+      await uploadRecipePhoto(slug, { imageUrl: trimmed })
+      setImageUrlInput('')
+      setUrlOpen(false)
+      await refresh()
+      onHeroChanged()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't save that photo URL.")
+    }
+    setBusy(false)
+  }
+
   async function promote(photo: RecipePhoto) {
     if (photo.isHero) return
     setBusy(true)
@@ -60,26 +80,61 @@ export function PhotoStrip({ slug, onHeroChanged }: { slug: string; onHeroChange
 
   return (
     <section className="flex flex-col gap-2">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-sm font-medium text-neutral-700">Photos</h2>
-        <label className="cursor-pointer text-sm font-medium text-accent-800 hover:underline">
-          {busy ? 'Working…' : 'Add photo'}
-          <input
-            type="file"
-            accept="image/*"
-            // `capture` asks a phone for the camera directly rather than the
-            // roll. Desktop browsers ignore it and show a file picker, which
-            // is the right fallback — §6.3 asks for "camera or roll".
-            capture="environment"
-            className="hidden"
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
             disabled={busy}
-            onChange={(e) => {
-              void handleFile(e.target.files?.[0])
-              e.target.value = ''
+            onClick={() => {
+              setError(null)
+              setUrlOpen((open) => !open)
             }}
-          />
-        </label>
+            className="inline-flex min-h-11 items-center text-sm font-medium text-neutral-700 hover:text-neutral-900 hover:underline disabled:opacity-50"
+          >
+            {urlOpen ? 'Cancel' : 'Paste URL'}
+          </button>
+          <label className="inline-flex min-h-11 cursor-pointer items-center text-sm font-medium text-accent-800 hover:underline">
+            {busy ? 'Working…' : 'Add photo'}
+            <input
+              type="file"
+              accept="image/*"
+              // `capture` asks a phone for the camera directly rather than the
+              // roll. Desktop browsers ignore it and show a file picker, which
+              // is the right fallback — §6.3 asks for "camera or roll".
+              capture="environment"
+              className="hidden"
+              disabled={busy}
+              onChange={(e) => {
+                void handleFile(e.target.files?.[0])
+                e.target.value = ''
+              }}
+            />
+          </label>
+        </div>
       </div>
+
+      {urlOpen && (
+        <form onSubmit={(e) => void handlePasteUrl(e)} className="flex items-center gap-2">
+          <input
+            type="url"
+            inputMode="url"
+            placeholder="https://…/photo.jpg"
+            aria-label="Image URL"
+            value={imageUrlInput}
+            onChange={(e) => setImageUrlInput(e.target.value)}
+            disabled={busy}
+            className="min-h-11 min-w-0 flex-1 rounded-full border border-neutral-300 bg-neutral-0 px-4 text-sm font-semibold outline-none focus:border-accent-600 focus:ring-2 focus:ring-accent-200"
+          />
+          <button
+            type="submit"
+            disabled={busy || !imageUrlInput.trim()}
+            className="inline-flex min-h-11 shrink-0 items-center rounded-full bg-accent-700 px-4 text-sm font-bold text-white hover:bg-accent-800 disabled:opacity-50"
+          >
+            Add
+          </button>
+        </form>
+      )}
 
       {error && <p className="text-sm text-neutral-600">{error}</p>}
 

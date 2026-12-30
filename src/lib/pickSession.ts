@@ -15,10 +15,10 @@
  * just to ask one question about a storage key.
  */
 
-// Bumped to v4 (2026-09-14) when `addedSnackIds` left the shape along with
-// the pantry-snack list. Pick.tsx imports this constant rather than
-// declaring its own — one key, one place.
-export const PICK_SESSION_STORAGE_KEY = 'cooking-app:pick-session:v4'
+// Bumped to v5 (2026-12-30) when `mealTypes` dish-style filter joined the
+// session shape alongside `slots`. Pick.tsx imports this constant rather
+// than declaring its own — one key, one place.
+export const PICK_SESSION_STORAGE_KEY = 'cooking-app:pick-session:v5'
 
 export interface PickSessionSummary {
   /** Recipes added to the pool during the session so far. */

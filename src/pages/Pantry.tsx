@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   fetchPantry,
   OfflineError,
@@ -13,10 +13,12 @@ import { shortDateLabel } from '../lib/format'
 import { formatStoreName } from '../lib/demo'
 import { locationTint } from '../lib/grocery-groups'
 import { Link } from '../router'
+import { AnimatedNumber } from '../components/AnimatedNumber'
+import { CategoryGrid } from '../components/CategoryGrid'
 import { getCategoryIcon, IconArrowRight, IconCheck, IconCircle, IconSearch } from '../components/BlendIcons'
 import { QuickAdd } from '../components/QuickAdd'
 import { RecipeBlob } from '../components/RecipePlaceholderArt'
-import { Toast, useToast } from '../components/Toast'
+import { Toast, useToast, type ToastOptions } from '../components/Toast'
 
 /**
  * §6.6 — the pantry, as a category-by-category sweep rather than a 389-row
@@ -322,59 +324,34 @@ function StatusColumnHeaders() {
  * dot, which is where the "pop of color" comes from; the text sits on
  * neutral-0 above it so contrast never depends on the tint.
  */
-function CategoryPill({
+type StatusFilter = 'all' | 'out' | 'have'
+
+function CategoryPanel({
   category,
-  active,
-  onToggle,
+  onChanged,
+  onSwept,
 }: {
   category: PantryCategory
-  active: boolean
-  onToggle: () => void
+  onChanged: () => void
+  onSwept: (msg: string, options?: ToastOptions) => void
 }) {
-  const tint = locationTint(category.name)
-  const count = category.items.length
-
-  return (
-    <button
-      type="button"
-      onClick={onToggle}
-      aria-pressed={active}
-      aria-expanded={active}
-      className={`group flex shrink-0 items-center gap-2 rounded-full px-3.5 py-2 text-xs font-bold transition-all ${FOCUS_RING} ${
-        active
-          ? 'text-white shadow-sm'
-          : 'border border-neutral-200 bg-neutral-0 text-neutral-700 hover:bg-neutral-50'
-      }`}
-      style={active ? { backgroundColor: tint, borderColor: tint } : undefined}
-    >
-      <span className="flex shrink-0 items-center justify-center">
-        {getCategoryIcon(category.name, {
-          size: 16,
-          strokeWidth: 2.2,
-          className: active ? 'text-white' : 'text-neutral-500 group-hover:text-neutral-700',
-        })}
-      </span>
-      <span className="whitespace-nowrap">{category.name}</span>
-      <span
-        className={`rounded-full px-1.5 py-0.5 text-[10.5px] font-extrabold tabular-nums ${
-          active ? 'bg-black/20 text-white' : 'bg-neutral-100 text-neutral-600 group-hover:bg-neutral-200'
-        }`}
-      >
-        {count}
-      </span>
-    </button>
-  )
-}
-
-function CategoryPanel({ category, onChanged, onSwept }: { category: PantryCategory; onChanged: () => void; onSwept: (msg: string) => void }) {
   const [busy, setBusy] = useState(false)
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
   // "Mark all out" can silently zero out coverage for an entire category
   // (Vegetable alone is 76 items) in one tap — this is a confirm step, not
   // a second queued write, so the sweep is still the single op §6.6 wants.
   const [confirmingSweepOut, setConfirmingSweepOut] = useState(false)
+  const tint = locationTint(category.name)
 
-  /** §6.6's "one-tap sweep": one op with one op_id, not N queued writes. */
+  const outItems = category.items.filter((i) => displayStatus(i.status) === 'out_of_stock')
+  const haveItems = category.items.filter((i) => displayStatus(i.status) === 'in_stock')
+  const visibleItems =
+    statusFilter === 'out' ? outItems : statusFilter === 'have' ? haveItems : category.items
+
+  /** §6.6's "one-tap sweep": one op with one op_id, plus an Undo toast that restores prior statuses. */
   async function sweep(status: PantryItem['status']) {
+    const prevHaveIds = haveItems.map((i) => i.ingredientId)
+    const prevOutIds = outItems.map((i) => i.ingredientId)
     setBusy(true)
     setConfirmingSweepOut(false)
     const ok = await submitOp('pantry.bulk_set_status', {
@@ -383,7 +360,24 @@ function CategoryPanel({ category, onChanged, onSwept }: { category: PantryCateg
     })
     setBusy(false)
     if (ok) {
-      onSwept(`${category.name} — all marked ${status === 'in_stock' ? 'have' : 'out'}`)
+      onSwept(`${category.name} — all marked ${status === 'in_stock' ? 'have' : 'out'}`, {
+        action: {
+          label: 'Undo',
+          onClick: () => {
+            void (async () => {
+              const ops: Promise<boolean>[] = []
+              if (prevHaveIds.length > 0 && status !== 'in_stock') {
+                ops.push(submitOp('pantry.bulk_set_status', { ingredientIds: prevHaveIds, status: 'in_stock' }))
+              }
+              if (prevOutIds.length > 0 && status !== 'out_of_stock') {
+                ops.push(submitOp('pantry.bulk_set_status', { ingredientIds: prevOutIds, status: 'out_of_stock' }))
+              }
+              await Promise.all(ops)
+              onChanged()
+            })()
+          },
+        },
+      })
       onChanged()
     }
   }
@@ -393,12 +387,46 @@ function CategoryPanel({ category, onChanged, onSwept }: { category: PantryCateg
       aria-label={category.name}
       className={`flex flex-col overflow-hidden rounded-[30px] bg-neutral-0 shadow-sm shadow-neutral-900/8 ${busy ? 'opacity-60' : ''}`}
     >
-      <div className="flex items-center gap-2.5 px-4 pt-4 pb-1">
-        <span aria-hidden className="h-[13px] w-[13px] shrink-0 rounded-full" style={{ background: locationTint(category.name) }} />
+      <div className="flex items-center gap-2.5 px-4 pt-4 pb-2">
+        <span
+          aria-hidden="true"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full"
+          style={{ backgroundColor: `${tint}20`, color: tint }}
+        >
+          {getCategoryIcon(category.name, { size: 17, strokeWidth: 2.2 })}
+        </span>
         <h2 className="min-w-0 text-[18px] [overflow-wrap:anywhere]">{category.name}</h2>
       </div>
-        <div className="flex flex-col gap-2 px-3 pb-3.5">
-          {confirmingSweepOut ? (
+      <div className="flex flex-col gap-2 px-3 pb-3.5">
+        <div className="flex flex-wrap gap-1.5 px-0.5" role="group" aria-label={`Filter ${category.name}`}>
+          {(
+            [
+              { key: 'all', label: 'All', count: category.items.length },
+              { key: 'out', label: 'Out', count: outItems.length },
+              { key: 'have', label: 'Have', count: haveItems.length },
+            ] as const
+          ).map((chip) => {
+            const on = statusFilter === chip.key
+            return (
+              <button
+                key={chip.key}
+                type="button"
+                aria-pressed={on}
+                aria-label={`Show ${chip.key} items (${chip.count})`}
+                onClick={() => setStatusFilter(chip.key)}
+                className={`inline-flex min-h-9 items-center gap-1 rounded-full px-3 text-[12px] font-bold transition-colors ${FOCUS_RING} ${
+                  on
+                    ? 'bg-neutral-900 text-white'
+                    : 'bg-neutral-100 text-neutral-700 hover:bg-neutral-200'
+                }`}
+              >
+                {chip.label}
+                <span className={`tabular-nums ${on ? 'text-neutral-300' : 'text-neutral-600'}`}>{chip.count}</span>
+              </button>
+            )
+          })}
+        </div>
+        {confirmingSweepOut ? (
             <div className="flex flex-col gap-2 rounded-[22px] bg-accent-100 p-3.5 text-xs font-semibold text-accent-900">
               <p>
                 Mark all {category.items.length} items in {category.name} as out? Anything actually in stock will need re-marking one at a
@@ -447,21 +475,23 @@ function CategoryPanel({ category, onChanged, onSwept }: { category: PantryCateg
           )}
           <div className="lg:grid lg:grid-cols-2 lg:gap-2">
             <StatusColumnHeaders />
-            {category.items.length > 1 && (
+            {visibleItems.length > 1 && (
               <div className="hidden lg:block" aria-hidden>
                 <StatusColumnHeaders />
               </div>
             )}
           </div>
-          {/* Two columns at `lg:` — a dense ingredient library reads as a single
-              very wide, mostly-empty row otherwise once the page widens past a
-              phone. Each column gets its own status legend on desktop so the
-              left column's buttons stay clearly labelled. */}
-          <ul className="flex flex-col gap-2 lg:grid lg:grid-cols-2 lg:gap-2">
-            {category.items.map((item) => (
-              <ItemRow key={item.ingredientId} item={item} onChanged={onChanged} />
-            ))}
-          </ul>
+          {visibleItems.length === 0 ? (
+            <p className="rounded-[22px] bg-neutral-50 px-4 py-5 text-center text-[13px] font-semibold text-neutral-600">
+              No items marked {statusFilter === 'out' ? 'out' : 'have'} in {category.name}.
+            </p>
+          ) : (
+            <ul className="flex flex-col gap-2 lg:grid lg:grid-cols-2 lg:gap-2">
+              {visibleItems.map((item) => (
+                <ItemRow key={item.ingredientId} item={item} onChanged={onChanged} />
+              ))}
+            </ul>
+          )}
         </div>
     </section>
   )
@@ -475,7 +505,18 @@ export function Pantry({ onUnauthorized }: { onUnauthorized: () => void }) {
   /** Which category tile is expanded, by name. Null means none — the grid
    * alone, which is the resting state. */
   const [openCategory, setOpenCategory] = useState<string | null>(null)
+  const panelRef = useRef<HTMLDivElement | null>(null)
   const { message, flash } = useToast()
+
+  function handleSelectCategory(name: string) {
+    const next = openCategory === name ? null : name
+    setOpenCategory(next)
+    if (next && typeof window !== 'undefined') {
+      requestAnimationFrame(() => {
+        panelRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })
+      })
+    }
+  }
 
   const load = useCallback(() => {
     setOffline(false)
@@ -521,13 +562,14 @@ export function Pantry({ onUnauthorized }: { onUnauthorized: () => void }) {
   const stockedComponents = pantry.components.filter((c) => c.inStock)
   const expiredComponents = pantry.components.filter((c) => c.expired)
   const totalItems = pantry.categories.reduce((n, c) => n + c.items.length, 0)
-  const summary = `${totalItems} ingredients · ${pantry.overdue.length} probably out`
 
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-3.5 px-3.5 pt-1.5 pb-28 sm:px-6 lg:max-w-5xl lg:pt-8 lg:pb-10">
       <div>
         <h1 className="text-[27px] leading-[1.05]">Pantry</h1>
-        <p className="mt-1 text-[13px] font-semibold text-neutral-700">{summary}</p>
+        <p className="mt-1 text-[13px] font-semibold text-neutral-700 tabular-nums">
+          <AnimatedNumber value={totalItems} /> ingredients · <AnimatedNumber value={pantry.overdue.length} /> probably out
+        </p>
       </div>
 
       {/* Search, not a chip list.
@@ -598,28 +640,29 @@ export function Pantry({ onUnauthorized }: { onUnauthorized: () => void }) {
           Single-select rather than multi: two open categories put two
           389-row-scale lists on one screen and the tile grid scrolls out of
           reach, which is the problem this replaced. */}
-      {/* Category Pills Bar:
-          Sticky, swipeable horizontal category pill bar replacing the legacy
-          2-up tile grid. Categories are one swipe/tap away, and content renders
-          immediately below without vertical scroll jumping. */}
-      <div className="sticky top-[calc(env(safe-area-inset-top)+56px)] z-20 -mx-3.5 flex gap-2 overflow-x-auto no-scrollbar border-b border-neutral-200 bg-neutral-0/95 px-4 py-2.5 backdrop-blur-sm sm:-mx-6 sm:px-6 lg:static lg:mx-0 lg:flex-wrap lg:overflow-visible lg:rounded-[24px] lg:border lg:border-neutral-200 lg:bg-neutral-0 lg:px-3 lg:py-3 lg:backdrop-blur-none">
-        {pantry.categories.map((category) => (
-          <CategoryPill
-            key={category.name}
-            category={category}
-            active={openCategory === category.name}
-            onToggle={() => setOpenCategory(openCategory === category.name ? null : category.name)}
-          />
-        ))}
-      </div>
+      <CategoryGrid
+        ariaLabel="Pantry categories"
+        categories={pantry.categories.map((c) => {
+          const outCount = c.items.filter((i) => displayStatus(i.status) === 'out_of_stock').length
+          return {
+            name: c.name,
+            count: c.items.length,
+            sublabel: outCount > 0 ? `${outCount} out` : undefined,
+          }
+        })}
+        selected={openCategory}
+        onSelect={handleSelectCategory}
+      />
 
-      {openCategoryData ? (
-        <CategoryPanel category={openCategoryData} onChanged={load} onSwept={flash} />
-      ) : (
-        <div className="rounded-[24px] border border-dashed border-neutral-200 p-8 text-center text-sm font-semibold text-neutral-600">
-          Select a category above to view and sweep items.
-        </div>
-      )}
+      <div ref={panelRef}>
+        {openCategoryData ? (
+          <CategoryPanel key={openCategoryData.name} category={openCategoryData} onChanged={load} onSwept={flash} />
+        ) : (
+          <div className="rounded-[24px] border border-dashed border-neutral-300 p-8 text-center text-sm font-semibold text-neutral-600">
+            Tap a category above to view and sweep items.
+          </div>
+        )}
+      </div>
 
       {markOutOpen && (
         <QuickAdd

@@ -1,5 +1,38 @@
 # Progress
 
+## Session 23 — Meal Type Filter, Pantry CategoryGrid, Grocery Staples Drawer & Meal Prep Manual Bulk Import (2026-12-30, deployed `17cf83f6`)
+
+### Shipped
+
+- **UI libraries (`package.json`):** Installed `@base-ui/react` (`1.10.0`), `sonner`, and `@number-flow/react`.
+  - `src/components/AnimatedNumber.tsx`: rolling numeric counter in real browsers; renders bare text node in SSR/jsdom/`prefers-reduced-motion` so text assertions remain intact.
+  - `src/components/Toast.tsx` & `src/App.tsx`: mounted `<Toaster />` from `sonner` with stacked Undo action pills while retaining the `role="status"` polite live region for accessibility and existing unit tests.
+- **Comprehensive Meal Type filter (Pick + Recipes):**
+  - `workers/api/src/pick/types.ts`, `constraints.ts`, `shortlist.ts`, `routes/pick.ts`: added `mealTypes: string[]` as a pre-scoring filter (dietary hard rules always checked first, `batch_prep` exempt, dropped under `surprise: true`) and live `mealTypes` counts on `GET /api/pick/options`.
+  - `src/components/PickFilterTiles.tsx`, `src/pages/Pick.tsx`, `src/lib/pickSession.ts` (`v5`): split the `Meal Type` tile panel into **Dish Style** (`Soup`, `Sandwich/Wrap`, `Pasta/Noodle`, `Bowl`, `Salad`, `Pizza`, `Main`, `Breakfast`, `Snack`, `Side`, `Dessert`) and **Meal Slot**, with smart slot auto-scoping so picking dish styles without explicit slots avoids bogus Breakfast/Snack shortfalls.
+  - `src/lib/recipe-filters.ts`, `src/components/RecipeControlsMenu.tsx`, `src/pages/RecipeLibrary.tsx`: upgraded `mealType` to multi-select `mealTypes: string[]` with graceful migration from older single-select `sessionStorage`.
+- **Shared `CategoryGrid` + Pantry (Option A) + Grocery Staples Companion + `StaplesPass`:**
+  - `src/components/CategoryGrid.tsx`: responsive 3-col mobile / 4-col sm / 6-col lg selector ordered by kitchen zone with category icons, `locationTint` coding, WCAG AA light-ground labels, and `AnimatedNumber` counts.
+  - `src/pages/Pantry.tsx`: replaced horizontal scrolling pill bar with `CategoryGrid` + inline panel below + `All / Out / Have` filter chips + Undo toasts on bulk sweeps.
+  - `workers/api/src/routes/grocery.ts`, `src/components/StaplesDrawer.tsx` (`@base-ui/react/drawer`), `src/pages/Grocery.tsx`: added `ingredientType` to `GET /api/grocery-list`; Grocery's collapsed `"Staples you may be out of (N)"` now opens a `CategoryGrid` and taps into a swipeable A–Z `StaplesDrawer` with checkbox + one-tap `"Have it"` (with Undo toast) + `Full audit →` link. Header counter, offline check-off, and `allDone` invariants preserved.
+  - `src/pages/StaplesPass.tsx`: upgraded accordion list to the same shared `CategoryGrid` + inline panel + Undo toasts.
+- **Real-photo sourcing upgrades (`D-6` / `D-32`, strictly real photos only):**
+  - `src/components/PhotoStrip.tsx`: added inline `"Paste URL"` form calling existing SSRF-hardened `uploadRecipePhoto(slug, { imageUrl })`.
+  - `scripts/source-images.ts` & `scripts/source-images.test.ts`: added optional `PEXELS_API_KEY` and `UNSPLASH_ACCESS_KEY` adapters plus `buildDishCoreQuery()` stripping equipment/marketing prefixes, keeping the human approval gate intact.
+- **Meal Prep Manual bulk import (`scripts/import-mealprepmanual.ts` + `scripts/import-mealprepmanual.test.ts`, `npm run import:mpm`):**
+  - Robots.txt-compliant HTML archive crawler (never hits disallowed `/wp-json/`). Reuses `workers/api/src/import/steps.ts`, `match.ts`, and `shared/units.ts` (updated relative `.ts` extensions in `steps.ts` and `match.ts` for Node/scripts typechecking).
+  - Stripped WPRM `\u2063` invisible Unicode chars, split `"Salt and pepper"` compound lines, reused `matchDescriptor` with qualifier fallback (**84% auto-matched**: 4,249 / 5,081 lines), promoted unmatched non-pork rows only at `>= 5` uses (**38 new master ingredients**, all with companion `pantry_state` rows).
+  - Enforced D6 safety: auto-excluded 32 peanut recipes; tagged 8 genuine pork new master ingredients with `contains_allergens: ['pork']` (`Turkey Kielbasa Sausage` excluded via updated `NON_PORK_SUBSTITUTE_RE`).
+  - Classified 6 `Buffet Prep` recipes as `is_component = 1` (`keeps_days = 5`, `component_stock` rows created); kept 354 `Freezer Friendly` meals/snacks as `is_component = 0` with `Freezer Friendly` / `Batch Prep` attributes and yield/freezer/reheat notes.
+  - **Applied live to remote R2 + D1:** 368/369 WebP hero image sets uploaded to R2 first, then 9,746 SQL statements executed in 39 chunks with 0 errors.
+- **Deployed:** Worker version `17cf83f6-23da-4863-88b3-40e7a97bab73` (`cooking-app-api`).
+- **Verification:** `npm run check` passed (101/101 test files, 1,702/1,702 tests, 0 TS errors across client/worker/scripts, 0 lint errors). Live remote D1 audit: **622 recipes** (577 meals + 45 components), **491 / 622 hero photos (79% coverage)**, 0 components missing `component_stock`, 529 ingredients (4 pre-existing legacy rows `#390–393` lack `pantry_state`; 0 missing from new import).
+
+### Note / Follow-up
+
+- `npm run images:source -- fetch` (without Pexels/Unsplash keys) stalled after item 10/131 on Openverse/Wikimedia backoff (`data/images-sourced/candidates.json` from Session 9 remains intact). Recommend adding a free `PEXELS_API_KEY` or `UNSPLASH_ACCESS_KEY` to `.env` and adding a per-recipe timeout before re-running `images:source -- fetch`.
+- Optional follow-up: clean up the 4 pre-existing legacy `ingredients` rows (`#390–393`: `". ground coriander"`, `"yellow onion"`, `"fresh red chiles"`, `"c. tomato puree"`) missing `pantry_state`.
+
 ## Phase 0 — Foundation (2026-08-06)
 
 ### Shipped

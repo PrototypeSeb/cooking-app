@@ -5,6 +5,7 @@ import {
   isAcceptableLicense,
   extractImageFromHtml,
   looksLikeNonPhoto,
+  buildDishCoreQuery,
   buildFallbackQuery,
 } from './source-images.ts'
 
@@ -178,6 +179,17 @@ describe('looksLikeNonPhoto', () => {
 
   it('accepts an ordinary photo url', () => {
     expect(looksLikeNonPhoto('https://example.com/cacio-e-pepe.jpg', 'image/jpeg')).toBe(false)
+  })
+})
+
+describe('buildDishCoreQuery', () => {
+  it('strips equipment and marketing prefixes to isolate the core dish name', () => {
+    expect(buildDishCoreQuery('Blackstone Chicken Shawarma Plate')).toBe('Chicken Shawarma Plate')
+    expect(buildDishCoreQuery('High Protein Big Boy Beef Bowls (Freezer Friendly)')).toBe('Beef Bowls')
+  })
+
+  it('returns null when nothing is stripped', () => {
+    expect(buildDishCoreQuery('Cacio e Pepe')).toBeNull()
   })
 })
 

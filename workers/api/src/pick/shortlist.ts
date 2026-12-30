@@ -250,6 +250,7 @@ function selectForSlot(
     // §6.4 calls it a "pure randomizer, NO INPUTS", and a cook-time ceiling
     // is an input. The hard rules two lines up are not, and stay.
     maxCookTime: request.surprise ? null : request.inputs.maxCookTime,
+    mealTypes: request.surprise ? [] : (request.inputs.mealTypes ?? []),
   }
 
   const eligible = eligibleCandidates(request.candidates, ctx)

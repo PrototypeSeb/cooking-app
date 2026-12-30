@@ -46,7 +46,7 @@ import type { Candidate, Slot } from './types'
  * regardless, same as always — this table only ever governs what the
  * MACHINE proposes.
  */
-const SLOT_MEAL_TYPES: Record<Exclude<Slot, 'batch_prep'>, readonly string[]> = {
+export const SLOT_MEAL_TYPES: Record<Exclude<Slot, 'batch_prep'>, readonly string[]> = {
   breakfast: ['Breakfast'],
   lunch: ['Sandwich/Wrap', 'Pasta/Noodle', 'Soup', 'Salad', 'Bowl', 'Pizza', 'Main'],
   dinner: ['Sandwich/Wrap', 'Pasta/Noodle', 'Soup', 'Salad', 'Bowl', 'Pizza', 'Main'],
@@ -124,6 +124,8 @@ export interface EligibilityContext {
    * resolves it to `medium` rather than guessing either extreme.
    */
   maxCookTime: number | null
+  /** Optional dish-style filter (`recipes.meal_type`). Empty/omitted = any dish style. */
+  mealTypes?: string[]
 }
 
 /** Every reason a candidate can be rejected, in the order they are checked. */
@@ -134,6 +136,14 @@ export function rejectionReason(candidate: Candidate, ctx: EligibilityContext): 
   if (ctx.alreadyPlanned.includes(candidate.recipeId)) return 'already_planned'
   if (ctx.exclude.includes(candidate.recipeId)) return 'excluded'
   if (ctx.avoid.length > 0 && candidate.ingredients.some((i) => ctx.avoid.includes(i.id))) return 'avoided'
+  if (
+    ctx.slot !== 'batch_prep' &&
+    ctx.mealTypes &&
+    ctx.mealTypes.length > 0 &&
+    (candidate.mealType === null || !ctx.mealTypes.includes(candidate.mealType))
+  ) {
+    return 'meal_type_filtered'
+  }
   // Null cook time is deliberately kept — see `maxCookTime`'s docblock.
   if (ctx.maxCookTime !== null && candidate.cookTimeMinutes !== null && candidate.cookTimeMinutes > ctx.maxCookTime) return 'too_long'
   return null

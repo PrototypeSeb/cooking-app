@@ -12,7 +12,8 @@ import type { RecipeSummary } from './api'
 
 export interface RecipeFilters {
   query: string
-  mealType: string | null
+  /** Multi-select dish styles (`recipes.meal_type`). Empty = any meal type. */
+  mealTypes: string[]
   cuisine: string | null
   /** null = no cap. In minutes. */
   maxCookTime: number | null
@@ -37,7 +38,7 @@ export interface RecipeFilters {
 
 export const DEFAULT_FILTERS: RecipeFilters = {
   query: '',
-  mealType: null,
+  mealTypes: [],
   cuisine: null,
   maxCookTime: null,
   includeUnknownTime: true,
@@ -72,7 +73,7 @@ export function applyFilters(recipes: RecipeSummary[], filters: RecipeFilters): 
   return recipes.filter((r) => {
     if (!filters.showComponents && r.isComponent) return false
     if (!matchesSearch(r, filters.query)) return false
-    if (filters.mealType && r.mealType !== filters.mealType) return false
+    if (filters.mealTypes.length > 0 && (!r.mealType || !filters.mealTypes.includes(r.mealType))) return false
     if (filters.cuisine && r.cuisine !== filters.cuisine) return false
     if (filters.maxCookTime !== null) {
       if (r.cookTimeMinutes === null) {

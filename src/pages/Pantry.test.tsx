@@ -223,8 +223,8 @@ describe('Pantry — reaching the ingredient editor', () => {
     expect(screen.getByRole('link', { name: 'Edit ingredient' })).toHaveAttribute('href', '/ingredients/88/edit')
   })
 })
-describe('Pantry — sticky horizontal category pill bar', () => {
-  it('renders category pills with count badges and highlights active pill with location tint', async () => {
+describe('Pantry — CategoryGrid selector and status filter chips', () => {
+  it('renders category tiles with count badges, highlights active tile border with location tint, and filters inline panel by status', async () => {
     const pantryData: PantryData = {
       categories: [
         {
@@ -256,28 +256,34 @@ describe('Pantry — sticky horizontal category pill bar', () => {
 
     render(<Pantry onUnauthorized={vi.fn()} />)
 
-    const bakeryPill = await screen.findByRole('button', { name: /Bakery/ })
-    const vegPill = screen.getByRole('button', { name: /Vegetable/ })
+    const bakeryTile = await screen.findByRole('button', { name: /Bakery/ })
+    const vegTile = screen.getByRole('button', { name: /Vegetable/ })
 
-    expect(bakeryPill).toBeInTheDocument()
-    expect(bakeryPill).toHaveTextContent('3')
-    expect(vegPill).toHaveTextContent('1')
+    expect(bakeryTile).toBeInTheDocument()
+    expect(bakeryTile).toHaveTextContent('3')
+    expect(bakeryTile).toHaveTextContent('1 out')
+    expect(vegTile).toHaveTextContent('1')
 
-    expect(bakeryPill).toHaveAttribute('aria-pressed', 'false')
+    expect(bakeryTile).toHaveAttribute('aria-pressed', 'false')
 
-    fireEvent.click(bakeryPill)
-    expect(bakeryPill).toHaveAttribute('aria-pressed', 'true')
-    expect(bakeryPill).toHaveStyle({ backgroundColor: '#b2622d' })
+    fireEvent.click(bakeryTile)
+    expect(bakeryTile).toHaveAttribute('aria-pressed', 'true')
+    expect(bakeryTile).toHaveStyle({ borderColor: '#b2622d' })
 
     expect(screen.getByRole('heading', { level: 2, name: 'Bakery' })).toBeInTheDocument()
     expect(screen.getByText('Sourdough')).toBeInTheDocument()
     expect(screen.getByText('Brioche')).toBeInTheDocument()
     expect(screen.getByText('Pita')).toBeInTheDocument()
 
-    fireEvent.click(vegPill)
-    expect(bakeryPill).toHaveAttribute('aria-pressed', 'false')
-    expect(vegPill).toHaveAttribute('aria-pressed', 'true')
-    expect(vegPill).toHaveStyle({ backgroundColor: '#7a8a5e' })
+    // Status filter chips narrow the inline list to only out-of-stock items
+    fireEvent.click(screen.getByRole('button', { name: 'Show out items (1)' }))
+    expect(screen.getByText('Pita')).toBeInTheDocument()
+    expect(screen.queryByText('Sourdough')).not.toBeInTheDocument()
+
+    fireEvent.click(vegTile)
+    expect(bakeryTile).toHaveAttribute('aria-pressed', 'false')
+    expect(vegTile).toHaveAttribute('aria-pressed', 'true')
+    expect(vegTile).toHaveStyle({ borderColor: '#7a8a5e' })
     expect(screen.getByRole('heading', { level: 2, name: 'Vegetable' })).toBeInTheDocument()
     expect(screen.getByText('Carrot')).toBeInTheDocument()
   })

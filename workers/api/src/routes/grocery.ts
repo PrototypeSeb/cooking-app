@@ -338,6 +338,7 @@ interface ItemRow {
   // in the aisle, not just in the ingredient popup. NULL for a manual/
   // unlinked line, same as every other ingredient-joined field here.
   preferred_brand: string | null
+  ingredient_type: string | null
 }
 
 interface SourceRow {
@@ -360,7 +361,7 @@ export async function getGroceryList(db: D1Database): Promise<Response> {
       .prepare(
         `SELECT gi.id, gi.ingredient_id, gi.display_name, i.name AS ingredient_name,
                 gi.amount_total, gi.unit, gi.quantities_json, gi.source, gi.pantry_covered, gi.store, gi.aisle, gi.status, gi.skip_reason,
-                gi.substituted_ingredient_id, si.name AS substituted_ingredient_name, i.preferred_brand
+                gi.substituted_ingredient_id, si.name AS substituted_ingredient_name, i.preferred_brand, i.ingredient_type
            FROM grocery_items gi
            LEFT JOIN ingredients i ON i.id = gi.ingredient_id
            LEFT JOIN ingredients si ON si.id = gi.substituted_ingredient_id
@@ -486,6 +487,7 @@ export async function getGroceryList(db: D1Database): Promise<Response> {
     skipReason: r.skip_reason,
     substitutedIngredientName: r.substituted_ingredient_name,
     preferredBrand: r.preferred_brand,
+    ingredientType: r.ingredient_type,
     pantryStatus: r.ingredient_id !== null ? (pantryByIngredient.get(r.ingredient_id) ?? null) : null,
     sources: (sourcesByItem.get(r.id) ?? []).map((s) => ({
       recipeId: s.recipe_id,

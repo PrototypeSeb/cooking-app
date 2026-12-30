@@ -19,7 +19,7 @@ import type { Plan, PickCard, PickOptions, PickResult, RecipeSummary } from '../
  */
 
 // Must match PICK_SESSION_STORAGE_KEY in Pick.tsx.
-const PICK_SESSION_KEY = 'cooking-app:pick-session:v4'
+const PICK_SESSION_KEY = 'cooking-app:pick-session:v5'
 
 function card(overrides: Partial<PickCard> = {}): PickCard {
   return {
@@ -353,6 +353,31 @@ describe('Pick — the filter tiles map to real request fields', () => {
     const request = requestPick.mock.calls[1][0]
     expect(request.lunches).toBe(4)
     expect(request.dinners).toBe(0)
+    expect(request.breakfasts).toBe(0)
+    expect(request.snacks).toBe(0)
+    expect(request.batchPrep).toBe(0)
+  })
+
+  it('selecting a dish style (Soup) sends mealTypes and auto-scopes to compatible slots (Dinner/Lunch)', async () => {
+    const requestPick = await renderBoard(
+      [cardA],
+      makeOptions({
+        mealTypes: [
+          { name: 'Soup', count: 11 },
+          { name: 'Pasta/Noodle', count: 22 },
+        ],
+      }),
+    )
+
+    requestPick.mockResolvedValueOnce(makeResult([cardB]))
+    fireEvent.click(screen.getByRole('button', { name: 'Meal Type' }))
+    fireEvent.click(screen.getByRole('button', { name: /Soup/ }))
+
+    await waitFor(() => expect(requestPick).toHaveBeenCalledTimes(2))
+    const request = requestPick.mock.calls[1][0]
+    expect(request.mealTypes).toEqual(['Soup'])
+    expect(request.dinners).toBe(6)
+    expect(request.lunches).toBe(4)
     expect(request.breakfasts).toBe(0)
     expect(request.snacks).toBe(0)
     expect(request.batchPrep).toBe(0)

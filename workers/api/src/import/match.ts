@@ -42,7 +42,7 @@
  */
 import { areCulinarySynonyms, getSynonymGroup } from '../../../../shared/culinary-synonyms.ts'
 import { canonicalIngredientKey } from '../../../../shared/ingredients.ts'
-import { normalizeForMatch, parseIngredientLine, singularize } from '../shared/units'
+import { normalizeForMatch, parseIngredientLine, singularize } from '../shared/units.ts'
 
 export interface MasterIngredient {
   id: number

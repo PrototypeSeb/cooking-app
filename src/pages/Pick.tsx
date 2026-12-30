@@ -158,8 +158,23 @@ const EFFORT_LABELS: Record<string, string> = { low: 'Quick', medium: 'Medium', 
 // Takis is a grocery item, and the inline "Anything else for the list?"
 // search at the bottom of this screen is where it belongs now.
 
+const MEAL_TYPE_SLOTS: Record<string, readonly PickSlot[]> = {
+  Breakfast: ['breakfast'],
+  'Sandwich/Wrap': ['dinner', 'lunch'],
+  'Pasta/Noodle': ['dinner', 'lunch'],
+  Soup: ['dinner', 'lunch'],
+  Salad: ['dinner', 'lunch'],
+  Bowl: ['dinner', 'lunch'],
+  Pizza: ['dinner', 'lunch'],
+  Main: ['dinner', 'lunch'],
+  Snack: ['snack'],
+  Dessert: ['snack'],
+  Side: ['snack'],
+}
+
 type PersistedPickSession = {
   cuisines: string[]
+  mealTypes: string[]
   slots: PickSlot[]
   maxCookTime: number | null
   useUp: number[]
@@ -179,6 +194,7 @@ type PersistedPickSession = {
 
 const DEFAULT_PICK_SESSION: PersistedPickSession = {
   cuisines: [],
+  mealTypes: [],
   slots: [],
   maxCookTime: null,
   useUp: [],
@@ -479,6 +495,7 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [boardView, setBoardView] = useState<'grid' | 'list'>('grid')
 
   const [cuisines, setCuisines] = useState<string[]>(initialSession.cuisines)
+  const [mealTypes, setMealTypes] = useState<string[]>(initialSession.mealTypes)
   const [slots, setSlots] = useState<PickSlot[]>(initialSession.slots)
   const [maxCookTime, setMaxCookTime] = useState<number | null>(initialSession.maxCookTime)
   const [useUp, setUseUp] = useState<number[]>(initialSession.useUp)
@@ -539,6 +556,7 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
     try {
       const session: PersistedPickSession = {
         cuisines,
+        mealTypes,
         slots,
         maxCookTime,
         useUp,
@@ -557,7 +575,7 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
       // broken screen; losing persistence for this session is a minor
       // regression, not a crash.
     }
-  }, [cuisines, slots, maxCookTime, useUp, onSpecial, avoid, result, excluded, added, addedEntries, acceptedNudge, nudgeDismissed])
+  }, [cuisines, mealTypes, slots, maxCookTime, useUp, onSpecial, avoid, result, excluded, added, addedEntries, acceptedNudge, nudgeDismissed])
 
   const loadOptions = useCallback(() => {
     setError(null)
@@ -589,13 +607,27 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
 
   /**
    * Turns the meal-type tile's selection into the five slot counts the API
-   * takes. No slots selected → every section gets its own default count
-   * (`SECTION_COUNTS`). One or more selected → only those sections get
-   * suggestions at all; everything else is zeroed rather than proportioned,
-   * since sections are independent now instead of sharing one board size.
+   * takes. No slots selected and no dish styles selected → every section gets
+   * its default count. Dish styles selected with no explicit slot → auto-scope
+   * to compatible slots (e.g. choosing `Soup` requests Dinner + Lunch, never
+   * producing bogus Breakfast/Snack shortfalls).
    */
-  const slotCounts = useCallback((selected: PickSlot[]) => {
-    const active = selected.length === 0 ? SLOT_ORDER : selected
+  const slotCounts = useCallback((selectedSlots: PickSlot[], selectedMealTypes: string[] = mealTypes) => {
+    let active: PickSlot[]
+    if (selectedSlots.length > 0) {
+      active = selectedSlots
+    } else if (selectedMealTypes.length > 0) {
+      const compatible = new Set<PickSlot>()
+      for (const mt of selectedMealTypes) {
+        const mapped = MEAL_TYPE_SLOTS[mt]
+        if (mapped) {
+          for (const s of mapped) compatible.add(s)
+        }
+      }
+      active = compatible.size > 0 ? SLOT_ORDER.filter((s) => compatible.has(s)) : SLOT_ORDER
+    } else {
+      active = SLOT_ORDER
+    }
     const counts: Record<PickSlot, number> = { dinner: 0, lunch: 0, breakfast: 0, snack: 0, batch_prep: 0 }
     for (const slot of active) counts[slot] = SECTION_COUNTS[slot]
     return {
@@ -605,10 +637,10 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
       snacks: counts.snack,
       batchPrep: counts.batch_prep,
     }
-  }, [])
+  }, [mealTypes])
 
   function requestedCountFor(slot: PickSlot): number {
-    const counts = slotCounts(slots)
+    const counts = slotCounts(slots, mealTypes)
     if (slot === 'dinner') return counts.dinners
     if (slot === 'lunch') return counts.lunches
     if (slot === 'breakfast') return counts.breakfasts
@@ -617,12 +649,13 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
   }
 
   const run = useCallback(
-    async (overrides: Partial<PickRequest> = {}, nextSlots: PickSlot[] = slots) => {
+    async (overrides: Partial<PickRequest> = {}, nextSlots: PickSlot[] = slots, nextMealTypes: string[] = mealTypes) => {
       setBusy(true)
       setError(null)
       const request: PickRequest = {
-        ...slotCounts(nextSlots),
+        ...slotCounts(nextSlots, nextMealTypes),
         cuisines,
+        mealTypes: nextMealTypes,
         maxCookTime,
         effortMix: null,
         useUp,
@@ -642,7 +675,7 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
         setBusy(false)
       }
     },
-    [slots, slotCounts, cuisines, maxCookTime, useUp, onSpecial, avoid, excluded, onUnauthorized],
+    [slots, mealTypes, slotCounts, cuisines, maxCookTime, useUp, onSpecial, avoid, excluded, onUnauthorized],
   )
 
   // The suggestions are the screen — there's nothing to look at until they
@@ -821,7 +854,13 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
   function toggleSlot(slot: PickSlot) {
     const next = slots.includes(slot) ? slots.filter((s) => s !== slot) : [...slots, slot]
     setSlots(next)
-    void run({ ...slotCounts(next), locked: [], seed: Math.floor(Math.random() * 1_000_000) }, next)
+    void run({ ...slotCounts(next, mealTypes), locked: [], seed: Math.floor(Math.random() * 1_000_000) }, next, mealTypes)
+  }
+
+  function toggleMealType(name: string) {
+    const next = mealTypes.includes(name) ? mealTypes.filter((m) => m !== name) : [...mealTypes, name]
+    setMealTypes(next)
+    void run({ mealTypes: next, ...slotCounts(slots, next), locked: [], seed: Math.floor(Math.random() * 1_000_000) }, slots, next)
   }
 
   function pickTime(value: number | null) {
@@ -835,13 +874,15 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
 
   function clearFilters() {
     setCuisines([])
+    setMealTypes([])
     setSlots([])
     setMaxCookTime(null)
     setUseUp([])
     setOnSpecial([])
     setAvoid([])
     void run(
-      { cuisines: [], maxCookTime: null, useUp: [], onSpecial: [], avoid: [], ...slotCounts([]), locked: [], seed: Math.floor(Math.random() * 1_000_000) },
+      { cuisines: [], mealTypes: [], maxCookTime: null, useUp: [], onSpecial: [], avoid: [], ...slotCounts([], []), locked: [], seed: Math.floor(Math.random() * 1_000_000) },
+      [],
       [],
     )
   }
@@ -880,7 +921,7 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
     )
   }
 
-  const filterCount = cuisines.length + slots.length + (maxCookTime !== null ? 1 : 0) + useUp.length + onSpecial.length + avoid.length
+  const filterCount = cuisines.length + mealTypes.length + slots.length + (maxCookTime !== null ? 1 : 0) + useUp.length + onSpecial.length + avoid.length
   const totalAdded = added.length
 
   /**
@@ -1090,6 +1131,9 @@ export function Pick({ onUnauthorized }: { onUnauthorized: () => void }) {
           cuisineOptions={options?.cuisines ?? []}
           cuisines={cuisines}
           onToggleCuisine={toggleCuisine}
+          mealTypeOptions={options?.mealTypes ?? []}
+          mealTypes={mealTypes}
+          onToggleMealType={toggleMealType}
           slots={slots}
           onToggleSlot={toggleSlot}
           maxCookTime={maxCookTime}

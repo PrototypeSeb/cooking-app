@@ -58,7 +58,7 @@ export function parsePartHeader(line: string): string | null {
 // Shared with the client (Expansion §2.4.5): `shared/durations.ts` owns the
 // duration regexes, `parseDurationMinutes` (upper-bound scheduling rule for
 // timelines), and `detectTimerSpans` (lower-bound alarm rule for Cook Mode).
-import { parseDurationMinutes } from '../../../../shared/durations'
+import { parseDurationMinutes } from '../../../../shared/durations.ts'
 
 // ── word matching ──────────────────────────────────────────────────────
 //
