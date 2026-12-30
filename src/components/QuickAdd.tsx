@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { Drawer } from '@base-ui/react/drawer'
 import { formatStoreName } from '../lib/demo'
 import { searchIngredients, submitOp, type IngredientSearchResult } from '../lib/api'
 import { useVisualViewport } from '../lib/useVisualViewport'
@@ -225,32 +226,42 @@ export function QuickAdd({
   const outMode = mode === 'out'
 
   return (
-    <div
-      className="fixed inset-x-0 z-40 flex flex-col justify-end bg-neutral-900/40 sm:items-center sm:justify-center"
-      style={{ top: viewportOffsetTop, height: viewportHeight }}
-      onClick={onClose}
-      role="dialog"
-      aria-modal="true"
-      aria-label={outMode ? 'Mark out of stock' : 'Quick add'}
+    <Drawer.Root
+      open
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) onClose()
+      }}
+      swipeDirection="down"
     >
-      <div
-        className="blend-rise flex w-full flex-col rounded-t-[34px] bg-neutral-50 pb-6 sm:max-w-md sm:rounded-[34px]"
-        style={{ maxHeight: viewportHeight * 0.8 }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between gap-2.5 px-4 pt-4 pb-2.5">
-          <h2 className="text-[22px]">{outMode ? 'Mark out of stock' : 'Quick add'}</h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close"
-            className="flex h-11 w-11 items-center justify-center rounded-full bg-neutral-200 text-neutral-700"
+      <Drawer.Portal>
+        <Drawer.Backdrop className="fixed inset-0 z-40 bg-neutral-900/40 backdrop-blur-[1px] transition-opacity duration-200 data-[ending-style]:opacity-0 data-[starting-style]:opacity-0" />
+        <Drawer.Viewport
+          className="fixed inset-x-0 z-50 flex items-end justify-center sm:items-center"
+          style={{ top: viewportOffsetTop, height: viewportHeight }}
+        >
+          <Drawer.Popup
+            aria-label={outMode ? 'Mark out of stock' : 'Quick add'}
+            className="flex w-full flex-col overflow-hidden rounded-t-[30px] bg-neutral-50 pb-6 shadow-2xl shadow-neutral-900/25 outline-none transition-transform duration-200 data-[ending-style]:translate-y-full data-[starting-style]:translate-y-full sm:max-w-md sm:rounded-[30px]"
+            style={{ maxHeight: viewportHeight * 0.85 }}
           >
-            <IconClose />
-          </button>
-        </div>
-        <QuickAddSearch mode={mode} autoFocus onAdded={onAdded} />
-      </div>
-    </div>
+            <div className="flex justify-center pt-2.5 pb-1 sm:hidden" aria-hidden="true">
+              <span className="h-1.5 w-10 rounded-full bg-neutral-300" />
+            </div>
+            <div className="flex items-center justify-between gap-2.5 px-4 pt-2 pb-2.5 sm:pt-4">
+              <Drawer.Title className="font-display text-[22px] font-bold">
+                {outMode ? 'Mark out of stock' : 'Quick add'}
+              </Drawer.Title>
+              <Drawer.Close
+                aria-label="Close"
+                className="flex h-11 w-11 items-center justify-center rounded-full bg-neutral-200 text-neutral-700 hover:bg-neutral-300"
+              >
+                <IconClose />
+              </Drawer.Close>
+            </div>
+            <QuickAddSearch mode={mode} autoFocus onAdded={onAdded} />
+          </Drawer.Popup>
+        </Drawer.Viewport>
+      </Drawer.Portal>
+    </Drawer.Root>
   )
 }

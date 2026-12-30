@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { Drawer } from '@base-ui/react/drawer'
 import {
   fetchGroceryList,
   rebuildGroceryList as rebuildGroceryListApi,
@@ -160,52 +161,65 @@ function SubstitutePicker({ onPick, onClose }: { onPick: (ingredient: Ingredient
   }, [query])
 
   return (
-    <div
-      className="fixed inset-x-0 z-40 flex flex-col justify-end bg-neutral-900/40 sm:items-center sm:justify-center"
-      style={{ top: viewportOffsetTop, height: viewportHeight }}
-      onClick={onClose}
+    <Drawer.Root
+      open
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) onClose()
+      }}
+      swipeDirection="down"
     >
-      <div
-        className="blend-rise flex w-full flex-col rounded-t-[34px] bg-neutral-50 pb-6 sm:max-w-sm sm:rounded-[34px]"
-        style={{ maxHeight: viewportHeight * 0.7 }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between gap-2.5 px-4 pt-4 pb-2.5">
-          <h2 className="text-[20px]">Substituting with…</h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Cancel"
-            className="flex h-11 w-11 items-center justify-center rounded-full bg-neutral-200 text-neutral-700 hover:bg-neutral-300"
+      <Drawer.Portal>
+        <Drawer.Backdrop className="fixed inset-0 z-40 bg-neutral-900/40 backdrop-blur-[1px] transition-opacity duration-200 data-[ending-style]:opacity-0 data-[starting-style]:opacity-0" />
+        <Drawer.Viewport
+          className="fixed inset-x-0 z-50 flex items-end justify-center sm:items-center"
+          style={{ top: viewportOffsetTop, height: viewportHeight }}
+        >
+          <Drawer.Popup
+            aria-label="Substituting with…"
+            className="flex w-full flex-col overflow-hidden rounded-t-[30px] bg-neutral-50 pb-6 shadow-2xl shadow-neutral-900/25 outline-none transition-transform duration-200 data-[ending-style]:translate-y-full data-[starting-style]:translate-y-full sm:max-w-sm sm:rounded-[30px]"
+            style={{ maxHeight: viewportHeight * 0.75 }}
           >
-            <IconClose />
-          </button>
-        </div>
-        <div className="px-4 pb-3">
-          <input
-            autoFocus
-            type="search"
-            placeholder="Two letters is plenty…"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            className="w-full rounded-full border border-neutral-900/15 bg-neutral-0 px-4.5 py-3.5 text-base font-semibold outline-none focus:border-accent-600 focus:ring-2 focus:ring-accent-200"
-          />
-        </div>
-        <ul className="flex flex-1 flex-col gap-2 overflow-y-auto px-3">
-          {results.map((r) => (
-            <li key={r.id}>
-              <button
-                type="button"
-                onClick={() => onPick(r)}
-                className="w-full rounded-[24px] bg-neutral-0 px-4 py-3.5 text-left text-[14.5px] font-bold hover:bg-neutral-50"
+            <div className="flex justify-center pt-2.5 pb-1 sm:hidden" aria-hidden="true">
+              <span className="h-1.5 w-10 rounded-full bg-neutral-300" />
+            </div>
+            <div className="flex items-center justify-between gap-2.5 px-4 pt-2 pb-2.5 sm:pt-4">
+              <Drawer.Title className="font-display text-[20px] font-bold">Substituting with…</Drawer.Title>
+              <Drawer.Close
+                aria-label="Cancel"
+                className="flex h-11 w-11 items-center justify-center rounded-full bg-neutral-200 text-neutral-700 hover:bg-neutral-300"
               >
-                {r.name}
-              </button>
-            </li>
-          ))}
-        </ul>
-      </div>
-    </div>
+                <IconClose />
+              </Drawer.Close>
+            </div>
+            <div className="px-4 pb-3">
+              <input
+                autoFocus
+                type="search"
+                placeholder="Two letters is plenty…"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                className="w-full rounded-full border border-neutral-900/15 bg-neutral-0 px-4.5 py-3.5 text-base font-semibold outline-none focus:border-accent-600 focus:ring-2 focus:ring-accent-200"
+              />
+            </div>
+            <Drawer.Content className="flex-1 overflow-y-auto">
+              <ul className="flex flex-col gap-2 px-3">
+                {results.map((r) => (
+                  <li key={r.id}>
+                    <button
+                      type="button"
+                      onClick={() => onPick(r)}
+                      className="w-full rounded-[24px] bg-neutral-0 px-4 py-3.5 text-left text-[14.5px] font-bold hover:bg-neutral-50"
+                    >
+                      {r.name}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </Drawer.Content>
+          </Drawer.Popup>
+        </Drawer.Viewport>
+      </Drawer.Portal>
+    </Drawer.Root>
   )
 }
 
@@ -1099,7 +1113,7 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
                 </h2>
                 <span className="flex shrink-0 items-center gap-2">
                   <span className="inline-flex min-w-[22px] items-center justify-center rounded-full bg-neutral-100 px-2 py-0.5 text-xs font-bold tabular-nums text-neutral-700">
-                    {uncheckedStoreCount}
+                    <AnimatedNumber value={uncheckedStoreCount} />
                   </span>
                   <span aria-hidden className="text-[17px] text-neutral-700">
                     {collapsed ? '+' : '−'}
@@ -1112,7 +1126,7 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
                     <div className="flex items-center justify-between px-1">
                       <p className="text-[10.5px] font-extrabold tracking-[0.1em] text-neutral-600">{aisleGroup.aisle.toUpperCase()}</p>
                       <span className="inline-flex min-w-[18px] items-center justify-center rounded-full bg-neutral-100 px-1.5 py-0.2 text-[10.5px] font-bold tabular-nums text-neutral-600">
-                        {aisleGroup.items.filter((i) => !animatingIds.has(i.id)).length}
+                        <AnimatedNumber value={aisleGroup.items.filter((i) => !animatingIds.has(i.id)).length} />
                       </span>
                     </div>
                     <ul className="flex flex-col gap-2">
@@ -1152,7 +1166,7 @@ export function Grocery({ onUnauthorized }: { onUnauthorized: () => void }) {
                 </h2>
                 <span className="flex shrink-0 items-center gap-2">
                   <span className="inline-flex min-w-[22px] items-center justify-center rounded-full bg-neutral-100 px-2 py-0.5 text-xs font-bold tabular-nums text-neutral-700">
-                    {uncheckedAisleCount}
+                    <AnimatedNumber value={uncheckedAisleCount} />
                   </span>
                   <span aria-hidden className="text-[17px] text-neutral-700">
                     {collapsed ? '+' : '−'}

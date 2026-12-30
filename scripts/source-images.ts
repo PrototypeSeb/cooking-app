@@ -53,6 +53,16 @@ const PROCESSED_DIR = path.join(OUT_DIR, 'processed')
 const USER_AGENT = 'cooking-app-image-sourcer/1.0 (household meal planner; contact@sebastianmoronta.com)'
 const MIN_SHORT_EDGE = 640
 const MAX_CANDIDATES_PER_RECIPE = 4
+const FETCH_DEADLINE_MS = 12_000
+const PER_RECIPE_TIMEOUT_MS = 25_000
+const CHECKPOINT_EVERY = 15
+
+try {
+  // Node 22+/24 built-in .env loader (no-op if .env is absent; never prints values).
+  ;(process as { loadEnvFile?: (path?: string) => void }).loadEnvFile?.('.env')
+} catch {
+  // No .env file present
+}
 
 // ── copied from scripts/images.ts (unexported there — see header) ─────
 
@@ -266,19 +276,66 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-/** Fetches with a descriptive UA, retrying 429s with backoff (honoring
+export function withTimeout<T>(promise: Promise<T>, ms: number, label = 'operation'): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms)
+  })
+  return Promise.race([promise, timeout]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer)
+  })
+}
+
+async function cancelBody(res: Response): Promise<void> {
+  try {
+    await res.body?.cancel()
+  } catch {
+    // Ignore cancellation errors on already-closed streams
+  }
+}
+
+async function readTextBounded(res: Response, ms = FETCH_DEADLINE_MS): Promise<string> {
+  try {
+    return await withTimeout(res.text(), ms, 'response text read')
+  } catch (err) {
+    await cancelBody(res)
+    throw err
+  }
+}
+
+async function readJsonBounded<T = unknown>(res: Response, ms = FETCH_DEADLINE_MS): Promise<T> {
+  try {
+    return (await withTimeout(res.json(), ms, 'response json read')) as T
+  } catch (err) {
+    await cancelBody(res)
+    throw err
+  }
+}
+
+async function readBufferBounded(res: Response, ms = FETCH_DEADLINE_MS): Promise<Buffer> {
+  try {
+    const ab = await withTimeout(res.arrayBuffer(), ms, 'image download')
+    return Buffer.from(ab)
+  } catch (err) {
+    await cancelBody(res)
+    throw err
+  }
+}
+
+/** Fetches with a descriptive UA, `Connection: close` (prevents Node 24
+ * undici keep-alive stalls), retrying 429s with backoff (honoring
  * Retry-After when present). Never throws on a non-OK response — callers
- * check `res.ok` — so one dead source_url or one throttled search can't
- * abort the whole batch. */
+ * check `res.ok` and cancel unused bodies. */
 async function politeFetch(url: string, init: RequestInit = {}, retries = 3): Promise<Response> {
   let lastRes: Response | undefined
   for (let attempt = 0; attempt <= retries; attempt++) {
     const res = await fetch(url, {
       ...init,
-      headers: { 'User-Agent': USER_AGENT, ...(init.headers ?? {}) },
-      signal: AbortSignal.timeout(15_000),
+      headers: { 'User-Agent': USER_AGENT, Connection: 'close', ...(init.headers ?? {}) },
+      signal: AbortSignal.timeout(FETCH_DEADLINE_MS),
     })
     if (res.status !== 429 || attempt === retries) return res
+    await cancelBody(res)
     lastRes = res
     const retryAfter = Number(res.headers.get('retry-after'))
     await sleep((Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : 2 ** attempt) * 1000)
@@ -336,10 +393,16 @@ async function downloadAndVet(
   declaredHeight: number | null,
 ): Promise<{ bytes: Buffer; ext: string; width: number; height: number } | null> {
   const res = await politeFetch(directUrl)
-  if (!res.ok) return null
+  if (!res.ok) {
+    await cancelBody(res)
+    return null
+  }
   const contentType = res.headers.get('content-type')
-  if (looksLikeNonPhoto(directUrl, contentType)) return null
-  const bytes = Buffer.from(await res.arrayBuffer())
+  if (looksLikeNonPhoto(directUrl, contentType)) {
+    await cancelBody(res)
+    return null
+  }
+  const bytes = await readBufferBounded(res)
 
   let width = declaredWidth ?? 0
   let height = declaredHeight ?? 0
@@ -361,8 +424,11 @@ async function downloadAndVet(
 async function tryOgCandidate(recipe: MissingRecipe, titleTokens: string[]): Promise<Candidate | null> {
   if (!recipe.source_url) return null
   const pageRes = await politeFetch(recipe.source_url)
-  if (!pageRes.ok) return null
-  const html = await pageRes.text()
+  if (!pageRes.ok) {
+    await cancelBody(pageRes)
+    return null
+  }
+  const html = await readTextBounded(pageRes)
   const extracted = extractImageFromHtml(html)
   const imageUrl = extracted.jsonLdImage ?? extracted.ogImage ?? extracted.twitterImage
   if (!imageUrl) return null
@@ -402,8 +468,11 @@ async function searchCommons(query: string, titleTokens: string[]): Promise<Cand
     '&prop=imageinfo&iiprop=url|extmetadata|size&format=json&origin=*' +
     `&gsrsearch=${encodeURIComponent(query)}`
   const res = await politeFetch(url)
-  if (!res.ok) return []
-  const data = (await res.json()) as any
+  if (!res.ok) {
+    await cancelBody(res)
+    return []
+  }
+  const data = await readJsonBounded<any>(res)
   const pages = data?.query?.pages
   if (!pages) return []
 
@@ -446,8 +515,11 @@ async function searchCommons(query: string, titleTokens: string[]): Promise<Cand
 async function searchOpenverse(query: string, titleTokens: string[]): Promise<Candidate[]> {
   const url = `https://api.openverse.org/v1/images/?license=cc0,by,by-sa&page_size=6&q=${encodeURIComponent(query)}`
   const res = await politeFetch(url)
-  if (!res.ok) return []
-  const data = (await res.json()) as any
+  if (!res.ok) {
+    await cancelBody(res)
+    return []
+  }
+  const data = await readJsonBounded<any>(res)
   const results: any[] = data?.results ?? []
 
   const out: Candidate[] = []
@@ -482,8 +554,11 @@ async function searchOpenverse(query: string, titleTokens: string[]): Promise<Ca
 async function searchPexels(query: string, titleTokens: string[], apiKey: string): Promise<Candidate[]> {
   const url = `https://api.pexels.com/v1/search?per_page=6&query=${encodeURIComponent(query)}`
   const res = await politeFetch(url, { headers: { Authorization: apiKey } })
-  if (!res.ok) return []
-  const data = (await res.json()) as { photos?: Array<{ id?: number; url?: string; width?: number; height?: number; photographer?: string; alt?: string; src?: { large2x?: string; large?: string; original?: string } }> }
+  if (!res.ok) {
+    await cancelBody(res)
+    return []
+  }
+  const data = await readJsonBounded<{ photos?: Array<{ id?: number; url?: string; width?: number; height?: number; photographer?: string; alt?: string; src?: { large2x?: string; large?: string; original?: string } }> }>(res)
   const out: Candidate[] = []
   for (const p of data.photos ?? []) {
     const directUrl = p.src?.large2x ?? p.src?.large ?? p.src?.original
@@ -511,8 +586,11 @@ async function searchPexels(query: string, titleTokens: string[], apiKey: string
 async function searchUnsplash(query: string, titleTokens: string[], accessKey: string): Promise<Candidate[]> {
   const url = `https://api.unsplash.com/search/photos?per_page=6&query=${encodeURIComponent(query)}`
   const res = await politeFetch(url, { headers: { Authorization: `Client-ID ${accessKey}` } })
-  if (!res.ok) return []
-  const data = (await res.json()) as { results?: Array<{ width?: number; height?: number; alt_description?: string; description?: string; links?: { html?: string }; user?: { name?: string }; urls?: { regular?: string; full?: string } }> }
+  if (!res.ok) {
+    await cancelBody(res)
+    return []
+  }
+  const data = await readJsonBounded<{ results?: Array<{ width?: number; height?: number; alt_description?: string; description?: string; links?: { html?: string }; user?: { name?: string }; urls?: { regular?: string; full?: string } }> }>(res)
   const out: Candidate[] = []
   for (const r of data.results ?? []) {
     const directUrl = r.urls?.regular ?? r.urls?.full
@@ -566,60 +644,71 @@ async function cmdFetch(): Promise<void> {
   for (const [idx, recipe] of rows.entries()) {
     process.stdout.write(`  [${idx + 1}/${rows.length}] ${recipe.title}... `)
     const titleTokens = tokenizeTitle(recipe.title)
-    const found: Candidate[] = []
-
-    if (recipe.source_url) {
-      try {
-        const og = await tryOgCandidate(recipe, titleTokens)
-        if (og) found.push(og)
-      } catch (err) {
-        console.warn(`[source_url failed: ${(err as Error).message}] `)
+    const gatherForRecipe = async (): Promise<Candidate[]> => {
+      const found: Candidate[] = []
+      if (recipe.source_url) {
+        try {
+          const og = await tryOgCandidate(recipe, titleTokens)
+          if (og) found.push(og)
+        } catch (err) {
+          console.warn(`[source_url failed: ${(err as Error).message}] `)
+        }
+        await sleep(150)
       }
-      await sleep(150)
+
+      const coreQuery = buildDishCoreQuery(recipe.title)
+      const queries = [...new Set([
+        recipe.title,
+        coreQuery,
+        buildFallbackQuery(coreQuery ?? recipe.title, recipe.cuisine),
+      ].filter((q): q is string => q !== null))]
+      for (const query of queries) {
+        if (pexelsKey) {
+          try {
+            found.push(...(await searchPexels(query, titleTokens, pexelsKey)))
+          } catch (err) {
+            console.warn(`[pexels failed: ${(err as Error).message}] `)
+          }
+          await sleep(250)
+        }
+
+        if (unsplashKey) {
+          try {
+            found.push(...(await searchUnsplash(query, titleTokens, unsplashKey)))
+          } catch (err) {
+            console.warn(`[unsplash failed: ${(err as Error).message}] `)
+          }
+          await sleep(250)
+        }
+
+        try {
+          found.push(...(await searchCommons(query, titleTokens)))
+        } catch (err) {
+          console.warn(`[commons failed: ${(err as Error).message}] `)
+        }
+        await sleep(300)
+
+        try {
+          found.push(...(await searchOpenverse(query, titleTokens)))
+        } catch (err) {
+          console.warn(`[openverse failed: ${(err as Error).message}] `)
+        }
+        await sleep(300)
+
+        // A first query that already found multiple candidates across sources
+        // is enough — fallback queries exist to rescue whiffs.
+        if (found.length >= 4) break
+      }
+      return found
     }
 
-    const coreQuery = buildDishCoreQuery(recipe.title)
-    const queries = [...new Set([
-      recipe.title,
-      coreQuery,
-      buildFallbackQuery(coreQuery ?? recipe.title, recipe.cuisine),
-    ].filter((q): q is string => q !== null))]
-    for (const query of queries) {
-      if (pexelsKey) {
-        try {
-          found.push(...(await searchPexels(query, titleTokens, pexelsKey)))
-        } catch (err) {
-          console.warn(`[pexels failed: ${(err as Error).message}] `)
-        }
-        await sleep(250)
-      }
-
-      if (unsplashKey) {
-        try {
-          found.push(...(await searchUnsplash(query, titleTokens, unsplashKey)))
-        } catch (err) {
-          console.warn(`[unsplash failed: ${(err as Error).message}] `)
-        }
-        await sleep(250)
-      }
-
-      try {
-        found.push(...(await searchCommons(query, titleTokens)))
-      } catch (err) {
-        console.warn(`[commons failed: ${(err as Error).message}] `)
-      }
-      await sleep(300)
-
-      try {
-        found.push(...(await searchOpenverse(query, titleTokens)))
-      } catch (err) {
-        console.warn(`[openverse failed: ${(err as Error).message}] `)
-      }
-      await sleep(300)
-
-      // A first query that already found multiple candidates across sources
-      // is enough — fallback queries exist to rescue whiffs.
-      if (found.length >= 4) break
+    let found: Candidate[] = []
+    let timedOut = false
+    try {
+      found = await withTimeout(gatherForRecipe(), PER_RECIPE_TIMEOUT_MS, recipe.title)
+    } catch (err) {
+      timedOut = true
+      console.warn(`[timeout/error: ${(err as Error).message}] `)
     }
 
     found.sort((a, b) => b.score - a.score)
@@ -629,11 +718,16 @@ async function cmdFetch(): Promise<void> {
       hopeless.push({
         slug: recipe.slug,
         title: recipe.title,
-        reason: recipe.source_url
-          ? 'source_url set but no usable image extracted, or nothing else cleared the license/resolution/photo filters'
-          : 'no Commons/Openverse result cleared the license, resolution, or non-photo filters',
+        reason: timedOut
+          ? `per-recipe watchdog (${PER_RECIPE_TIMEOUT_MS}ms) expired before usable candidates returned`
+          : recipe.source_url
+            ? 'source_url set but no usable image extracted, or nothing else cleared the license/resolution/photo filters'
+            : 'no Commons/Openverse result cleared the license, resolution, or non-photo filters',
       })
-      console.log('0 candidates')
+      console.log(timedOut ? '0 candidates (timed out)' : '0 candidates')
+      if ((idx + 1) % CHECKPOINT_EVERY === 0) {
+        await writeFile(CANDIDATES_JSON, JSON.stringify(allCandidates, null, 2))
+      }
       continue
     }
 
@@ -650,6 +744,9 @@ async function cmdFetch(): Promise<void> {
       saved.push({ ...rest, file: path.relative(OUT_DIR, file).split(path.sep).join('/') })
     }
     allCandidates.push({ recipeId: recipe.id, slug: recipe.slug, title: recipe.title, candidates: saved })
+    if ((idx + 1) % CHECKPOINT_EVERY === 0) {
+      await writeFile(CANDIDATES_JSON, JSON.stringify(allCandidates, null, 2))
+    }
     console.log(`${top.length} candidate(s) [${[...kinds].join(', ')}]`)
   }
 

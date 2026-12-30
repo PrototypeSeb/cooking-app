@@ -592,6 +592,7 @@ export function CookMode({
       if (e.key === 'ArrowRight') goNext()
       else if (e.key === 'ArrowLeft') goPrevious()
       else if (e.key === 'Escape') {
+        if (e.defaultPrevented) return
         if (amountsOpen) setAmountsOpen(false)
         else if (overviewOpen) setOverviewOpen(false)
         else requestClose()
@@ -844,6 +845,7 @@ export function CookMode({
 
   const content = (
     <div
+      data-cook-mode="true"
       className="fixed inset-0 z-50 flex flex-col bg-neutral-0"
       role="dialog"
       aria-modal="true"

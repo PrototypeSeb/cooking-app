@@ -6,7 +6,17 @@ building a feature. Do not re-derive decisions already logged there (§13).
 The Cooking App Expansion has been fully promoted into `docs/PRD.md` as the
 single source of truth.
 
-## Current state (2026-12-30, Session 23 — Meal Type Filter, CategoryGrid & Staples Drawer, UI Libraries, and 369 Meal Prep Manual Recipes, deployed `17cf83f6`)
+## Current state (2026-12-30, Session 24 — App-Wide `@base-ui/react` Drawer/Dialog Rollout, Grocery `AnimatedNumber` Counters & Photo-Sourcing Hardening, deployed `1b33bcd1`)
+
+Read the newest `docs/PROGRESS.md` entry ("Session 24 — App-Wide Base UI Drawer/Dialog Rollout & Real-Photo Sourcing Hardening").
+Session 24 shipped with **zero D1 migrations** and **zero IndexedDB schema changes**, and deployed Worker version `1b33bcd1-97eb-4442-925a-7a5ac1b55470` (`101/101` test files, `1,705/1,705` tests passing):
+- **7 bottom sheets upgraded to `@base-ui/react/drawer`:** `src/components/PlusMenu.tsx`, `src/components/AddToPlanSheet.tsx`, `src/components/MeasurementsDrawer.tsx` (also wired `<AnimatedNumber />` on plain integer servings), `src/components/NutritionGapsSheet.tsx` (kept `<h2>` so `aria-label="Nutrition data and gaps"` is preserved), `src/components/QuickAdd.tsx` (preserving `useVisualViewport`), `src/components/IngredientDetailModal.tsx` (preserving `useVisualViewport` + `window` Escape listener), and `SubstitutePicker` in `src/pages/Grocery.tsx` (preserving `useVisualViewport`).
+- **Desktop Recipe Peek upgraded to `@base-ui/react/dialog` (`src/App.tsx`):** Added focus trapping, scroll locking, and Escape-to-close while preserving `lg:left-60` and history-back close behavior. Added `data-cook-mode="true"` and `if (e.defaultPrevented) return` in `src/components/CookMode.tsx` so Escape closes Cook Mode (or its inner drawer/overview) first without dismissing the peek dialog underneath.
+- **Grocery live counters:** Wired `<AnimatedNumber />` on store, aisle, and nested aisle unchecked count badges in `src/pages/Grocery.tsx`.
+- **Real-photo sourcing hardened (`scripts/source-images.ts` & `scripts/source-images.test.ts`):** Added `.env` auto-loading, `withTimeout` export (2 new tests), `Connection: 'close'`, response body cancellation on non-2xx/disqualified/429 paths, bounded text/json/buffer reads, 25s per-recipe watchdog, and checkpointing to `data/images-sourced/candidates.json` every 15 recipes. Human approval gate (`review.html` → `approved.json`) preserved strictly (`D-6` / `D-32`).
+- **Legacy ingredients cleaned up (remote D1):** Fixed `#390–393` in place (`Ground Coriander`, `Yellow Onion`, `Fresh Red Chiles`, `Tomato Puree` — canonical keys, `ingredient_type`, `default_store`, `grocery_location`) and backfilled companion `pantry_state` rows (`out_of_stock`); **`0` ingredients missing `pantry_state` across all `529` master ingredients**.
+
+### Earlier state — Session 23 (2026-12-30, Meal Type Filter, CategoryGrid & Staples Drawer, UI Libraries, and 369 Meal Prep Manual Recipes, deployed `17cf83f6`, committed `ab070e8`)
 
 Read the newest `docs/PROGRESS.md` entry ("Session 23 — Meal Type Filter, Pantry CategoryGrid, Grocery Staples Drawer & Meal Prep Manual Bulk Import").
 Session 23 shipped with **zero D1 migrations** and **zero IndexedDB schema changes**, deployed Worker version `17cf83f6-23da-4863-88b3-40e7a97bab73`, and loaded 369 Meal Prep Manual recipes (368 hero images in R2) into live production D1:
@@ -424,6 +434,8 @@ specific follow-up; the rest still hold from the pass underneath it.
   AddToPlanSheet's own key handling, unaudited this pass. Backdrop-click
   and the now-always-visible `BackButton` (no longer `lg:hidden`) are the
   only close affordances. Real gap if it matters for keyboard/SR use.
+  *(Resolved in Session 24: upgraded to `@base-ui/react/dialog` with focus
+  trap and `CookMode`-aware Escape handling.)*
 - **Meal type can finally be edited.** `recipe.update`'s server side
   already accepted `mealType` — `EditRecipe.tsx` just never had a control
   for it, which is why Chicken Tikka Masala (`meal_type IS NULL`) rendered

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Drawer } from '@base-ui/react/drawer'
 import { isMassUnit, type MassDisplaySystem } from '../../shared/convert'
 import {
   formatCulinaryFraction,
@@ -7,6 +8,7 @@ import {
   SCALE_PRESETS,
 } from '../../shared/scale'
 import type { RecipeIngredientView, RecipeNutrition } from '../lib/api'
+import { AnimatedNumber } from './AnimatedNumber'
 
 export const MASS_DISPLAY_STORAGE_KEY = 'mass-display'
 
@@ -106,31 +108,35 @@ export function MeasurementsDrawer({
     setRowOverrides((prev) => ({ ...prev, [rowIndex]: flipped }))
   }
 
-  return (
-    <div
-      className="fixed inset-0 z-50 flex flex-col justify-end bg-neutral-900/40"
-      onClick={onClose}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Amounts"
-        onClick={(e) => e.stopPropagation()}
-        className="mx-auto flex max-h-[82vh] w-full max-w-2xl flex-col rounded-t-2xl bg-neutral-0 p-5 shadow-xl"
-      >
-        <div className="mx-auto mb-2 h-1 w-10 shrink-0 rounded-full bg-neutral-300" aria-hidden="true" />
+  const roundedTargetServings = Math.round(targetServings * 100) / 100
+  const isIntegerTargetServings = Number.isInteger(roundedTargetServings)
 
-        <div className="flex items-center justify-between border-b border-neutral-200 pb-3">
-          <h2 className="text-base font-semibold text-neutral-900">Amounts</h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close amounts"
-            className="min-h-11 rounded-lg px-3 py-2 text-sm font-medium text-neutral-600 hover:bg-neutral-100"
+  return (
+    <Drawer.Root
+      open
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) onClose()
+      }}
+      swipeDirection="down"
+    >
+      <Drawer.Portal>
+        <Drawer.Backdrop className="fixed inset-0 z-50 bg-neutral-900/40 backdrop-blur-[1px] transition-opacity duration-200 data-[ending-style]:opacity-0 data-[starting-style]:opacity-0" />
+        <Drawer.Viewport className="fixed inset-0 z-50 flex items-end justify-center">
+          <Drawer.Popup
+            aria-label="Amounts"
+            className="mx-auto flex max-h-[82vh] w-full max-w-2xl flex-col rounded-t-[30px] bg-neutral-0 px-5 pt-2.5 pb-[calc(env(safe-area-inset-bottom)+20px)] shadow-xl outline-none transition-transform duration-200 data-[ending-style]:translate-y-full data-[starting-style]:translate-y-full"
           >
-            Close
-          </button>
-        </div>
+            <div className="mx-auto mb-2 h-1.5 w-10 shrink-0 rounded-full bg-neutral-300" aria-hidden="true" />
+
+            <div className="flex items-center justify-between border-b border-neutral-200 pb-3">
+              <Drawer.Title className="text-base font-semibold text-neutral-900">Amounts</Drawer.Title>
+              <Drawer.Close
+                aria-label="Close amounts"
+                className="min-h-11 rounded-lg px-3 py-2 text-sm font-medium text-neutral-600 hover:bg-neutral-100"
+              >
+                Close
+              </Drawer.Close>
+            </div>
 
         {/* Scale & weight controls (§3.3.1, §3.3.3) */}
         <div className="flex flex-col gap-3 border-b border-neutral-200 py-3">
@@ -169,7 +175,8 @@ export function MeasurementsDrawer({
                 –
               </button>
               <span className="min-w-22 text-center text-sm font-medium text-neutral-800 tabular-nums">
-                {formattedTargetServings} {Math.abs(targetServings - 1) < 0.01 ? 'serving' : 'servings'}
+                {isIntegerTargetServings ? <AnimatedNumber value={roundedTargetServings} /> : formattedTargetServings}{' '}
+                {Math.abs(targetServings - 1) < 0.01 ? 'serving' : 'servings'}
               </span>
               <button
                 type="button"
@@ -214,7 +221,8 @@ export function MeasurementsDrawer({
         </div>
 
         {/* Flat ingredient list in display_order (§3.3.3) */}
-        <ul className="divide-y divide-neutral-100 overflow-y-auto py-1">
+        <Drawer.Content className="flex-1 overflow-y-auto">
+        <ul className="divide-y divide-neutral-100 py-1">
           {ingredients.map((ing, idx) => {
             const override = rowOverrides[idx] ?? null
             const scaled = formatScaledIngredient(
@@ -263,6 +271,7 @@ export function MeasurementsDrawer({
             )
           })}
         </ul>
+        </Drawer.Content>
 
         {/* Undismissable prose-mismatch note while scale !== 1x (§3.3.3, RE-5) */}
         {isScaled && (
@@ -286,8 +295,10 @@ export function MeasurementsDrawer({
             </span>
           </div>
         )}
-      </div>
-    </div>
+          </Drawer.Popup>
+        </Drawer.Viewport>
+      </Drawer.Portal>
+    </Drawer.Root>
   )
 }
 

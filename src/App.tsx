@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
+import { Dialog } from '@base-ui/react/dialog'
 import { checkSession, subscribeUnauthorized } from './lib/api'
 import { PasscodeGate } from './components/PasscodeGate'
 import { TabBar } from './components/TabBar'
@@ -96,50 +97,43 @@ function AppRoutes({ onUnauthorized }: { onUnauthorized: () => void }) {
         </div>
         {isDetail && !isDesktop && <RecipeDetail slug={route.slug} onUnauthorized={onUnauthorized} />}
         {isDetail && isDesktop && (
-          // Same backdrop-click-to-close convention as every other sheet
-          // in this app (AddToPlanSheet, QuickAdd): a `fixed inset-0`
-          // click-catcher behind a card that stops its own clicks from
-          // bubbling. `overflow-y-auto` on the backdrop itself (not a
-          // second scroll container inside the card) so a long recipe
-          // scrolls the whole dialog, backdrop included, rather than
-          // trapping scroll inside a fixed-height card.
+          // Upgraded from hand-rolled backdrop div to @base-ui/react/dialog
+          // for proper focus trapping, scroll locking, and Escape-to-close.
+          // Closing goes BACK rather than forward (2026-09-14) so opening a
+          // recipe from Pick on an iPad returns to the pick session rather
+          // than stranding you on /recipes.
           //
-          // Closing goes BACK rather than forward (2026-09-14). The
-          // backdrop used to `navigate('/recipes')`, which PUSHES a new
-          // history entry: open a recipe from Pick on an iPad and the
-          // library renders underneath, so dismissing the dialog landed
-          // you on Recipes with the pick session two entries back and no
-          // visible route to it. Reported as being "stranded" in a recipe
-          // with only the + menu to get back. Same rule as Recipe
-          // Detail's own back button (RecipeDetail.tsx's handleBack), so
-          // the two close affordances now agree; the `/recipes` fallback
-          // survives for a deep link or a cold reload, where there is no
-          // in-app history to return to.
-          //
-          // Known gap, not fixed here: no focus trap and no Escape-to-
-          // close. Escape was deliberately left out rather than risking a
-          // global keydown listener racing against Cook Mode's or
-          // AddToPlanSheet's own key handling, which this pass did not
-          // audit closely enough to be sure wouldn't double-fire. Closing
-          // via the backdrop or Recipe Detail's own visible back button
-          // (no longer `lg:hidden` — see RecipeDetail.tsx) is sufficient
-          // for now; a real focus trap is a follow-up if this turns out
-          // to matter for keyboard/screen-reader use.
-          <div
-            className="fixed inset-0 z-30 overflow-y-auto bg-neutral-900/40 lg:left-60"
-            onClick={closePeek}
-            role="presentation"
+          // When CookMode is open inside RecipeDetail, ignore Escape here so
+          // CookMode (or its inner MeasurementsDrawer/overview sheet) handles
+          // Escape first instead of dismissing the underlying peek dialog.
+          <Dialog.Root
+            open
+            onOpenChange={(nextOpen, eventDetails) => {
+              if (!nextOpen) {
+                if (
+                  eventDetails?.reason === 'escape-key' &&
+                  typeof document !== 'undefined' &&
+                  document.querySelector('[data-cook-mode="true"]')
+                ) {
+                  eventDetails.cancel()
+                  return
+                }
+                closePeek()
+              }
+            }}
           >
-            <div
-              className="mx-auto my-10 w-[calc(100%-2rem)] max-w-2xl overflow-hidden rounded-[28px] bg-neutral-0 shadow-2xl shadow-neutral-900/25"
-              onClick={(e) => e.stopPropagation()}
-              role="dialog"
-              aria-modal="true"
-              aria-label="Recipe details"
-            >
-              <RecipeDetail slug={route.slug} onUnauthorized={onUnauthorized} />
-            </div>
-          </div>
+            <Dialog.Portal>
+              <Dialog.Backdrop className="fixed inset-0 z-30 bg-neutral-900/40 lg:left-60" />
+              <Dialog.Viewport className="fixed inset-0 z-30 overflow-y-auto lg:left-60">
+                <Dialog.Popup
+                  aria-label="Recipe details"
+                  className="mx-auto my-10 w-[calc(100%-2rem)] max-w-2xl overflow-hidden rounded-[28px] bg-neutral-0 shadow-2xl shadow-neutral-900/25 outline-none"
+                >
+                  <RecipeDetail slug={route.slug} onUnauthorized={onUnauthorized} />
+                </Dialog.Popup>
+              </Dialog.Viewport>
+            </Dialog.Portal>
+          </Dialog.Root>
         )}
       </>
     )

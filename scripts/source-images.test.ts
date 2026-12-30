@@ -7,6 +7,7 @@ import {
   looksLikeNonPhoto,
   buildDishCoreQuery,
   buildFallbackQuery,
+  withTimeout,
 } from './source-images.ts'
 
 describe('tokenizeTitle', () => {
@@ -204,5 +205,16 @@ describe('buildFallbackQuery', () => {
 
   it('returns null when stripping changes nothing', () => {
     expect(buildFallbackQuery('Turkey Hash', 'American')).toBeNull()
+  })
+})
+
+describe('withTimeout', () => {
+  it('resolves with the promise value when it finishes in time', async () => {
+    await expect(withTimeout(Promise.resolve('ok'), 200, 'fast')).resolves.toBe('ok')
+  })
+
+  it('rejects with a descriptive timeout error when the deadline expires', async () => {
+    const never = new Promise<string>(() => {})
+    await expect(withTimeout(never, 20, 'slow-recipe')).rejects.toThrow('slow-recipe timed out after 20ms')
   })
 })

@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
+import { Drawer } from '@base-ui/react/drawer'
 import {
   fetchIngredientDetail,
   searchIngredients,
@@ -423,40 +424,47 @@ export function IngredientDetailModal({ ingredientId, onClose }: { ingredientId:
   const visibleUsedIn = showAllUsedIn ? usedInRecipes : usedInRecipes.slice(0, 6)
 
   return (
-    <div
-      className="fixed inset-x-0 z-40 flex flex-col justify-end bg-neutral-900/40 sm:items-center sm:justify-center"
-      style={{ top: viewportOffsetTop, height: viewportHeight }}
-      onClick={onClose}
-      role="presentation"
+    <Drawer.Root
+      open
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) onClose()
+      }}
+      swipeDirection="down"
     >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={`${title} details`}
-        className="flex w-full flex-col rounded-t-2xl bg-neutral-0 pb-[env(safe-area-inset-bottom)] sm:max-w-md sm:rounded-2xl sm:pb-0"
-        style={{ maxHeight: viewportHeight * 0.8 }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between border-b border-neutral-200 p-4">
-          <h2 className="text-base font-medium text-neutral-800">{title}</h2>
-          <div className="flex items-center gap-2">
-            {status === 'ready' &&
-              (editing ? (
-                <button type="button" onClick={() => setEditing(false)} className="inline-flex min-h-11 items-center px-2 text-sm text-neutral-700 hover:text-neutral-700">
-                  Cancel
-                </button>
-              ) : (
-                <button type="button" onClick={() => setEditing(true)} className="inline-flex min-h-11 items-center px-2 text-sm font-medium text-accent-800 hover:underline">
-                  Edit
-                </button>
-              ))}
-            <button type="button" onClick={onClose} className="inline-flex min-h-11 items-center px-2 text-sm text-neutral-700 hover:text-neutral-700">
-              Close
-            </button>
-          </div>
-        </div>
+      <Drawer.Portal>
+        <Drawer.Backdrop className="fixed inset-0 z-40 bg-neutral-900/40 backdrop-blur-[1px] transition-opacity duration-200 data-[ending-style]:opacity-0 data-[starting-style]:opacity-0" />
+        <Drawer.Viewport
+          className="fixed inset-x-0 z-50 flex items-end justify-center sm:items-center"
+          style={{ top: viewportOffsetTop, height: viewportHeight }}
+        >
+          <Drawer.Popup
+            aria-label={`${title} details`}
+            className="flex w-full flex-col overflow-hidden rounded-t-[30px] bg-neutral-0 pb-[env(safe-area-inset-bottom)] shadow-2xl shadow-neutral-900/25 outline-none transition-transform duration-200 data-[ending-style]:translate-y-full data-[starting-style]:translate-y-full sm:max-w-md sm:rounded-[30px] sm:pb-0"
+            style={{ maxHeight: viewportHeight * 0.85 }}
+          >
+            <div className="flex justify-center pt-2.5 pb-1 sm:hidden" aria-hidden="true">
+              <span className="h-1.5 w-10 rounded-full bg-neutral-300" />
+            </div>
+            <div className="flex items-center justify-between border-b border-neutral-200 px-4 pt-2 pb-3 sm:pt-4">
+              <Drawer.Title className="text-base font-medium text-neutral-800">{title}</Drawer.Title>
+              <div className="flex items-center gap-2">
+                {status === 'ready' &&
+                  (editing ? (
+                    <button type="button" onClick={() => setEditing(false)} className="inline-flex min-h-11 items-center px-2 text-sm text-neutral-700 hover:text-neutral-700">
+                      Cancel
+                    </button>
+                  ) : (
+                    <button type="button" onClick={() => setEditing(true)} className="inline-flex min-h-11 items-center px-2 text-sm font-medium text-accent-800 hover:underline">
+                      Edit
+                    </button>
+                  ))}
+                <Drawer.Close className="inline-flex min-h-11 items-center px-2 text-sm text-neutral-700 hover:text-neutral-900">
+                  Close
+                </Drawer.Close>
+              </div>
+            </div>
 
-        <div className="flex flex-1 flex-col gap-3 overflow-y-auto p-4">
+            <Drawer.Content className="flex flex-1 flex-col gap-3 overflow-y-auto p-4">
           {editing && detail ? (
             <EditPanel detail={detail} onSaved={handleSaved} onMerged={handleMerged} onClose={onClose} />
           ) : (
@@ -551,8 +559,10 @@ export function IngredientDetailModal({ ingredientId, onClose }: { ingredientId:
               )}
             </>
           )}
-        </div>
-      </div>
-    </div>
+            </Drawer.Content>
+          </Drawer.Popup>
+        </Drawer.Viewport>
+      </Drawer.Portal>
+    </Drawer.Root>
   )
 }

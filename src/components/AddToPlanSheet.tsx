@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Drawer } from '@base-ui/react/drawer'
 import { fetchRecipes, submitOp, type RecipeComponentView, type Slot } from '../lib/api'
 import { inferSlot, SLOT_LABELS, SLOT_ORDER } from '../lib/slots'
 import { IconClose } from './BlendIcons'
@@ -65,76 +66,92 @@ export function AddToPlanSheet({
     onAdded()
   }
 
-  if (componentPrompt) {
-    return (
-      <div className="fixed inset-0 z-30 flex flex-col justify-end bg-neutral-900/40 sm:items-center sm:justify-center">
-        <div className="blend-rise w-full rounded-t-[34px] bg-neutral-50 p-5 pb-8 sm:max-w-sm sm:rounded-[34px]">
-          <p className="text-sm leading-[1.5] font-semibold text-neutral-800">
-            This recipe needs <span className="font-bold">{componentPrompt.title}</span>, which isn't in stock. Add it to batch prep too?
-          </p>
-          <div className="mt-4 flex gap-2">
-            <button
-              type="button"
-              onClick={() => handleAddComponent(false)}
-              className="flex-1 rounded-full bg-neutral-200 px-4 py-3.5 text-sm font-bold text-neutral-800"
-            >
-              Not now
-            </button>
-            <button
-              type="button"
-              onClick={() => handleAddComponent(true)}
-              className="flex-1 rounded-full bg-accent-700 px-4 py-3.5 text-sm font-bold text-white"
-            >
-              Add to batch prep
-            </button>
-          </div>
-        </div>
-      </div>
-    )
-  }
-
   return (
-    <div className="fixed inset-0 z-30 flex flex-col justify-end bg-neutral-900/40 sm:items-center sm:justify-center" onClick={onClose}>
-      <div className="blend-rise w-full rounded-t-[34px] bg-neutral-50 p-4 pb-8 sm:max-w-sm sm:rounded-[34px]" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between gap-2.5">
-          <h2 className="text-[22px]">Add to the pool</h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Cancel"
-            className="flex h-11 w-11 items-center justify-center rounded-full bg-neutral-200 text-neutral-700"
+    <Drawer.Root
+      open
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) onClose()
+      }}
+      swipeDirection="down"
+    >
+      <Drawer.Portal>
+        <Drawer.Backdrop className="fixed inset-0 z-40 bg-neutral-900/40 backdrop-blur-[1px] transition-opacity duration-200 data-[ending-style]:opacity-0 data-[starting-style]:opacity-0" />
+        <Drawer.Viewport className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4">
+          <Drawer.Popup
+            aria-label={componentPrompt ? 'Add component to batch prep' : 'Add to the pool'}
+            className="flex w-full flex-col rounded-t-[30px] bg-neutral-50 shadow-2xl shadow-neutral-900/25 outline-none transition-transform duration-200 data-[ending-style]:translate-y-full data-[starting-style]:translate-y-full sm:max-w-sm sm:rounded-[30px]"
+            style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 20px)' }}
           >
-            <IconClose />
-          </button>
-        </div>
+            <div className="flex justify-center pt-2.5 pb-1 sm:hidden" aria-hidden="true">
+              <span className="h-1.5 w-10 rounded-full bg-neutral-300" />
+            </div>
 
-        <p className="mt-4 mb-2 text-[10.5px] font-extrabold tracking-[0.1em] text-neutral-600">WHICH MEAL</p>
-        <div className="flex flex-wrap gap-2">
-          {SLOT_ORDER.map((value) => (
-            <button
-              key={value}
-              type="button"
-              aria-pressed={slot === value}
-              onClick={() => setSlot(value)}
-              className={`rounded-full px-3.5 py-3 text-[13px] font-bold ${
-                slot === value ? 'bg-sage-700 text-white' : 'bg-neutral-0 text-neutral-700'
-              }`}
-            >
-              {SLOT_LABELS[value]}
-            </button>
-          ))}
-        </div>
+            {componentPrompt ? (
+              <div className="p-5 pt-3">
+                <Drawer.Title className="sr-only">Add component to batch prep</Drawer.Title>
+                <p className="text-sm leading-[1.5] font-semibold text-neutral-800">
+                  This recipe needs <span className="font-bold">{componentPrompt.title}</span>, which isn't in stock. Add it to batch prep too?
+                </p>
+                <div className="mt-4 flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleAddComponent(false)}
+                    className="flex-1 rounded-full bg-neutral-200 px-4 py-3.5 text-sm font-bold text-neutral-800 hover:bg-neutral-300"
+                  >
+                    Not now
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleAddComponent(true)}
+                    className="flex-1 rounded-full bg-accent-700 px-4 py-3.5 text-sm font-bold text-white hover:bg-accent-800"
+                  >
+                    Add to batch prep
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="p-4 pt-2">
+                <div className="flex items-center justify-between gap-2.5">
+                  <Drawer.Title className="font-display text-[22px] font-bold">Add to the pool</Drawer.Title>
+                  <Drawer.Close
+                    aria-label="Cancel"
+                    className="flex h-11 w-11 items-center justify-center rounded-full bg-neutral-200 text-neutral-700 hover:bg-neutral-300"
+                  >
+                    <IconClose />
+                  </Drawer.Close>
+                </div>
 
-        <button
-          type="button"
-          disabled={submitting}
-          onClick={handleAdd}
-          className="font-display mt-5 w-full rounded-full bg-accent-700 px-4 py-4 text-[16px] text-white disabled:opacity-50"
-        >
-          {submitting ? 'Adding…' : 'Add to the pool'}
-        </button>
-      </div>
-    </div>
+                <p className="mt-4 mb-2 text-[10.5px] font-extrabold tracking-[0.1em] text-neutral-600">WHICH MEAL</p>
+                <div className="flex flex-wrap gap-2">
+                  {SLOT_ORDER.map((value) => (
+                    <button
+                      key={value}
+                      type="button"
+                      aria-pressed={slot === value}
+                      onClick={() => setSlot(value)}
+                      className={`rounded-full px-3.5 py-3 text-[13px] font-bold ${
+                        slot === value ? 'bg-sage-700 text-white' : 'bg-neutral-0 text-neutral-700'
+                      }`}
+                    >
+                      {SLOT_LABELS[value]}
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={handleAdd}
+                  className="font-display mt-5 w-full rounded-full bg-accent-700 px-4 py-4 text-[16px] text-white hover:bg-accent-800 disabled:opacity-50"
+                >
+                  {submitting ? 'Adding…' : 'Add to the pool'}
+                </button>
+              </div>
+            )}
+          </Drawer.Popup>
+        </Drawer.Viewport>
+      </Drawer.Portal>
+    </Drawer.Root>
   )
 }
 

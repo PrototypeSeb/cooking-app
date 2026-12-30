@@ -1,5 +1,36 @@
 # Progress
 
+## Session 24 — App-Wide Base UI Drawer/Dialog Rollout & Real-Photo Sourcing Hardening (2026-12-30, deployed `1b33bcd1`)
+
+### Shipped
+
+- **Baseline committed & pushed:** Verified and pushed Session 23 to `origin/main` as `ab070e8`.
+- **7 bottom sheets upgraded to `@base-ui/react/drawer`:**
+  - `src/components/PlusMenu.tsx` (swipe-down, focus trap, scroll lock, mobile drag handle).
+  - `src/components/AddToPlanSheet.tsx` (single `Drawer.Root` covering both slot picker and `componentPrompt` batch-prep follow-up).
+  - `src/components/MeasurementsDrawer.tsx` (plus `<AnimatedNumber />` on integer servings; kept `toLocaleString()` on whole-dish kcal).
+  - `src/components/NutritionGapsSheet.tsx` (retained `<h2>` heading so `aria-label="Nutrition data and gaps"` is not overridden by Base UI's `aria-labelledby`).
+  - `src/components/QuickAdd.tsx` (preserved `useVisualViewport()` sizing for iOS software keyboard).
+  - `src/components/IngredientDetailModal.tsx` (preserved `useVisualViewport()` and `window` Escape listener).
+  - `SubstitutePicker` in `src/pages/Grocery.tsx` (preserved `useVisualViewport()`).
+- **Desktop Recipe Peek upgraded to `@base-ui/react/dialog` (`src/App.tsx`):**
+  - Replaced the hand-rolled `fixed inset-0` peek overlay with `Dialog.Root`/`Portal`/`Backdrop`/`Viewport`/`Popup`, preserving `lg:left-60`, full-viewport scroll, `aria-label="Recipe details"`, and history-back close.
+  - Added `data-cook-mode="true"` and `if (e.defaultPrevented) return` on `Escape` in `src/components/CookMode.tsx`, plus a nested-Escape guard in `App.tsx` so Escape closes Cook Mode (or its inner sheet) first without closing the underlying peek dialog.
+  - Added a focused desktop peek Escape-to-close test in `src/App.test.tsx`.
+- **Live Grocery counters:** Wrapped store, aisle, and nested aisle unchecked count badges with `<AnimatedNumber />` in `src/pages/Grocery.tsx`.
+- **Real-photo sourcing script hardened (`scripts/source-images.ts`, `scripts/source-images.test.ts`):**
+  - Added Node `.env` auto-loading (never prints secret values), exported `withTimeout` (+ 2 unit tests), sent `Connection: 'close'` on fetches to prevent Node 24 undici keep-alive stalls, canceled unused/429/error response bodies, bounded text/json/buffer reads, added a 25s per-recipe watchdog timeout, and checkpoint-saved `data/images-sourced/candidates.json` every 15 recipes.
+  - Real-photo candidate fetch: stopped cleanly at item 19/131 after anonymous Openverse/Commons began timing out on every item from 10–18 (25s watchdog). Regenerated `data/images-sourced/review.html` from the 5 checkpointed recipes in `candidates.json` (`Cajun Chicken Pasta`, `Turkey Hash`, `Trail Mix in a Glass`, `White Bean Chicken Chili`, `Top O' The Mornin'`). Setting a free `PEXELS_API_KEY` or `UNSPLASH_ACCESS_KEY` in `.env` will bypass anonymous rate limits for full coverage. Strictly human approval per `D-6` / `D-32` (no images auto-applied).
+- **Legacy ingredients cleaned up in remote D1 (`#390–393`):** Updated `#390` (`. ground coriander` → `Ground Coriander`, `Spices`), `#391` (`yellow onion` → `Yellow Onion`, `Vegetable`), `#392` (`fresh red chiles` → `Fresh Red Chiles`, `Vegetable`), and `#393` (`c. tomato puree` → `Tomato Puree`, `Flavors`, canonical key `tomato puree`) with `default_store = 'Food Lion'`, `grocery_location`, and backfilled `pantry_state` (`status = 'out_of_stock'`). Verified **`0` ingredients missing `pantry_state`** across all `529` master ingredients (preserving all 76 recipe refs and 2 grocery refs).
+
+### Verification & Deploy
+
+- `npm run check`: **0 TS errors** (client, worker, scripts), **0 oxlint errors**, **101/101 test files, 1,705/1,705 tests passed**.
+- `npm run build`: **528ms**, **37 precached entries (1,013.00 KiB)**.
+- `npm run deploy`: **Worker version `1b33bcd1-97eb-4442-925a-7a5ac1b55470`** (zero D1 migrations, zero IndexedDB changes).
+
+---
+
 ## Session 23 — Meal Type Filter, Pantry CategoryGrid, Grocery Staples Drawer & Meal Prep Manual Bulk Import (2026-12-30, deployed `17cf83f6`)
 
 ### Shipped

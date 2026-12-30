@@ -77,4 +77,32 @@ describe('App', () => {
     expect(await screen.findByRole('complementary', { name: 'Sidebar' })).toBeInTheDocument()
     expect(screen.getAllByRole('navigation', { name: 'Primary' })).toHaveLength(2)
   })
+
+  it('opens the desktop recipe peek as a dialog and closes on Escape', async () => {
+    const origMatchMedia = window.matchMedia
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query.includes('1024px'),
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }))
+    try {
+      vi.spyOn(api, 'checkSession').mockResolvedValue(true)
+      vi.spyOn(api, 'fetchRecipes').mockResolvedValue([])
+      vi.spyOn(api, 'fetchRecipeDetail').mockRejectedValue(new Error('offline'))
+      window.history.pushState(null, '', '/recipes/test-soup')
+
+      render(<App />)
+      expect(await screen.findByRole('dialog', { name: 'Recipe details' })).toBeInTheDocument()
+
+      fireEvent.keyDown(document, { key: 'Escape' })
+      await waitFor(() => expect(window.location.pathname).toBe('/recipes'))
+    } finally {
+      window.matchMedia = origMatchMedia
+    }
+  })
 })
